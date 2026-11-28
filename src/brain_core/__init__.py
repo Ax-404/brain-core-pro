@@ -1,3 +1,3 @@
 """Paquet racine de brain-core-pro."""
 
-__all__ = ["forge"]
+__all__ = ["contracts", "forge"]

@@ -13,3 +13,4 @@ Ce document consigne les faits durables du dépôt. Il doit être complété san
 - Fichiers de gouvernance, fusionnés seulement par le propriétaire : `docs/faits-durables.md`, `docs/politique-autonomie.yml`, `docs/routage-runtime.yml`, `docs/regles-anti-slop.yml`, `pyproject.toml`, `scripts/ci/`, `.github/workflows/`.
 - Identité de commit de ce dépôt : `brain-pro-dev-bot[bot] <362340953+brain-pro-dev-bot[bot]@users.noreply.github.com>`. Travail par branche et pull request seulement.
 - Harnais par défaut : Cursor, remplaçable sur l'issue. Pas de code de harnais dans cette PR.
+- Contrats de la boucle (`brain_core.contracts`) : coupe-circuit `brain/stop`, contrôle de fusion exigé `brain-pro-ci/verification` avec approbation explicite du propriétaire, garde-fou de déploiement refusant par défaut sans staging validé et oui explicite du propriétaire, preuve de clôture sans fermeture automatique, et adaptateur d'exécution neutre avec implémentation nulle.
