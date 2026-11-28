@@ -1,0 +1,197 @@
+"""Tests unitaires pour active.py, gitea.py et github.py sans réseau."""
+
+from __future__ import annotations
+
+import unittest
+
+from brain_core.forge import active as active_module
+from brain_core.forge.active import InvalidActiveForgeError, get_active_forge
+from brain_core.forge.gitea import (
+    BACKUP_PR_LABEL,
+    GiteaBackupForge,
+    interpret_gitea_issue,
+)
+from brain_core.forge.github import (
+    GitHubForge,
+    MissingGitHubTokenError,
+    TransportRequest,
+)
+from brain_core.forge.ports import (
+    Forge,
+    InvalidPullRequestError,
+    UnsupportedForgeOperationError,
+)
+from brain_core.forge.sync_key import SYNC_BOT_AUTHOR
+
+
+class TestActiveForge(unittest.TestCase):
+    def test_defaults_to_github_when_unset(self) -> None:
+        self.assertEqual(get_active_forge({}), "github")
+
+    def test_accepts_github_and_gitea(self) -> None:
+        self.assertEqual(get_active_forge({"FORGE_ACTIVE": "github"}), "github")
+        self.assertEqual(get_active_forge({"FORGE_ACTIVE": "gitea"}), "gitea")
+
+    def test_rejects_unknown_or_empty_value(self) -> None:
+        with self.assertRaises(InvalidActiveForgeError):
+            get_active_forge({"FORGE_ACTIVE": "gitlab"})
+        with self.assertRaises(InvalidActiveForgeError):
+            get_active_forge({"FORGE_ACTIVE": ""})
+
+    def test_no_switch_function_exposed(self) -> None:
+        public_names = [name for name in dir(active_module) if not name.startswith("_")]
+        for forbidden in ("switch", "failover", "fallback", "toggle", "set_active"):
+            for name in public_names:
+                self.assertNotIn(forbidden, name.lower())
+
+    def test_forge_protocol_exposes_only_safe_operations(self) -> None:
+        protocol_attrs = getattr(Forge, "__protocol_attrs__", None)
+        self.assertEqual(
+            protocol_attrs,
+            {
+                "list_issues",
+                "get_issue",
+                "create_issue",
+                "add_comment",
+                "open_pull_request",
+            },
+        )
+
+
+class TestGiteaBackupAdapter(unittest.TestCase):
+    def test_reads_pr_as_issue_with_label_and_metadata(self) -> None:
+        sha = "1234567890abcdef1234567890abcdef12345678"
+        raw_pr_issue = {
+            "number": 73,
+            "title": "Ajout couche forge",
+            "state": "open",
+            "user": {"login": SYNC_BOT_AUTHOR},
+            "labels": [{"name": BACKUP_PR_LABEL}, {"name": "brain/proposition"}],
+            "body": (
+                "<!-- github-sync:issue=12;type=pull-request;author=Ax-404 -->\n"
+                f"<!-- github-sync:pr;base=main;head=feat/forge;state=open;sha={sha} -->\n"
+                "Détails PR."
+            ),
+        }
+        issue = interpret_gitea_issue(raw_pr_issue)
+        self.assertTrue(issue.is_pull_request)
+        self.assertIsNotNone(issue.pr_metadata)
+        assert issue.pr_metadata is not None
+        self.assertEqual(issue.pr_metadata.base, "main")
+        self.assertEqual(issue.pr_metadata.head, "feat/forge")
+        self.assertEqual(issue.pr_metadata.state, "open")
+        self.assertEqual(issue.pr_metadata.sha, sha)
+
+    def test_issue_with_pr_label_without_metadata_is_not_pr(self) -> None:
+        raw_issue = {
+            "number": 74,
+            "title": "Issue étiquetée sans métadonnées",
+            "state": "open",
+            "user": {"login": SYNC_BOT_AUTHOR},
+            "labels": [{"name": BACKUP_PR_LABEL}],
+            "body": "<!-- github-sync:issue=13;type=pull-request;author=Ax-404 -->",
+        }
+        issue = interpret_gitea_issue(raw_issue)
+        self.assertFalse(issue.is_pull_request)
+        self.assertIsNone(issue.pr_metadata)
+
+    def test_gitea_backup_forge_refuses_real_pr_on_mirror(self) -> None:
+        forge = GiteaBackupForge()
+        self.assertIsInstance(forge, Forge)
+        with self.assertRaises(UnsupportedForgeOperationError):
+            forge.open_pull_request(
+                title="PR test",
+                body="Corps",
+                head="feat/secours",
+                base="main",
+            )
+
+    def test_gitea_backup_forge_refuses_same_head_and_base(self) -> None:
+        forge = GiteaBackupForge()
+        with self.assertRaises(InvalidPullRequestError):
+            forge.open_pull_request(
+                title="PR invalide",
+                body="Corps",
+                head="main",
+                base="main",
+            )
+
+
+class TestGitHubAdapter(unittest.TestCase):
+    def test_delegates_to_injected_transport_and_reads_env_token_at_call_time(self) -> None:
+        recorded: list[TransportRequest] = []
+        env: dict[str, str] = {}
+
+        def fake_transport(req: TransportRequest) -> object:
+            recorded.append(req)
+            if req.method == "GET" and req.path.endswith("/issues"):
+                return [
+                    {
+                        "number": 5,
+                        "title": "Mission initiale",
+                        "body": "Texte",
+                        "state": "open",
+                        "user": {"login": "Ax-404"},
+                        "labels": [{"name": "brain/mission-go"}],
+                    }
+                ]
+            if req.method == "POST" and req.path.endswith("/pulls"):
+                return {"number": 9, "title": "PR retour", "state": "open"}
+            raise AssertionError(f"Requête inattendue : {req}")
+
+        forge = GitHubForge(
+            owner="Ax-404",
+            repo="brain-core-pro",
+            transport=fake_transport,
+            environ=env,
+        )
+        self.assertIsInstance(forge, Forge)
+
+        with self.assertRaises(MissingGitHubTokenError):
+            forge.list_issues()
+
+        test_token = "jeton-factice-exemple-invalid"
+        env["GITHUB_TOKEN"] = test_token
+
+        issues = forge.list_issues(labels=("brain/mission-go",))
+        self.assertEqual(len(issues), 1)
+        self.assertEqual(issues[0].number, 5)
+        self.assertEqual(recorded[0].headers["Authorization"], f"Bearer {test_token}")
+        self.assertNotIn(test_token, repr(recorded[0]))
+        self.assertNotIn(test_token, repr(forge))
+
+        pr = forge.open_pull_request(
+            title="PR retour",
+            body="Contenu",
+            head="feat/retour",
+            base="main",
+        )
+        self.assertEqual(pr.number, 9)
+        self.assertEqual(recorded[1].path, "/repos/Ax-404/brain-core-pro/pulls")
+
+    def test_refuses_open_pull_request_when_head_equals_base_without_calling_transport(self) -> None:
+        called = False
+
+        def forbidden_transport(req: TransportRequest) -> object:
+            nonlocal called
+            called = True
+            return {}
+
+        forge = GitHubForge(
+            owner="Ax-404",
+            repo="brain-core-pro",
+            transport=forbidden_transport,
+            token="jeton-argument-factice",
+        )
+        with self.assertRaises(InvalidPullRequestError):
+            forge.open_pull_request(
+                title="PR interdite",
+                body="Ne doit pas passer",
+                head="main",
+                base="main",
+            )
+        self.assertFalse(called)
+
+
+if __name__ == "__main__":
+    unittest.main()

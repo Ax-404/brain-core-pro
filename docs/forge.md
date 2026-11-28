@@ -1,0 +1,102 @@
+# Contrat de la couche forge
+
+Ce document décrit le contrat de `brain_core.forge`. Cette couche encapsule les interactions avec la forge principale (GitHub) et la forge de secours (Gitea), sans aucun appel réseau par défaut et sans bascule automatique.
+
+## 1. Interface (`brain_core.forge.ports`)
+
+Le protocole `Forge` expose exactement cinq opérations :
+
+- `list_issues(state="open", labels=None)`
+- `get_issue(number)`
+- `create_issue(title, body, labels=())`
+- `add_comment(issue_number, body)`
+- `open_pull_request(title, body, head, base)`
+
+Règles de sécurité du port :
+
+- `open_pull_request` refuse toute demande dont la branche de tête (`head`) est égale à la branche de base (`base`), ou dont l'une des branches est vide.
+- Il n'existe aucune méthode pour écrire un fichier ou modifier une référence directement sur la branche par défaut.
+
+## 2. Forge active (`brain_core.forge.active`)
+
+La fonction `get_active_forge` lit la variable d'environnement `FORGE_ACTIVE`.
+
+- Valeurs acceptées : `github` (valeur par défaut si la variable est absente) ou `gitea`.
+- Toute autre valeur est rejetée par une erreur.
+- Aucune fonction de bascule automatique n'existe dans le code. Le passage sur le secours est manuel et exige un accord écrit du propriétaire.
+
+## 3. Les deux adaptateurs
+
+### GitHub (`brain_core.forge.github`)
+
+`GitHubForge` implémente le protocole `Forge` en déléguant chaque requête à un transport callable injecté.
+
+- Aucun appel réseau n'est effectué par défaut.
+- Le jeton est lu depuis l'argument passé à l'adaptateur ou depuis la variable d'environnement `GITHUB_TOKEN` au moment de l'appel, jamais depuis une constante.
+- Le jeton n'est jamais journalisé ni affiché dans la représentation des objets ou des requêtes.
+
+### Gitea (`brain_core.forge.gitea`)
+
+`GiteaBackupForge` et les fonctions `interpret_gitea_issue` / `interpret_gitea_comment` constituent un adaptateur pur sans appel réseau : ils interprètent uniquement des objets déjà lus.
+
+- Une pull request côté secours est représentée par une issue portant l'étiquette `github/pull-request` accompagnée d'une ligne de métadonnées PR valide.
+- `open_pull_request` signale explicitement qu'une vraie pull request ne peut pas être créée sur un miroir de secours.
+
+## 4. Clé de synchronisation et métadonnées (`brain_core.forge.sync_key`)
+
+L'analyse est stricte. Une clé n'est considérée comme fiable que si deux conditions cumulatives sont réunies :
+
+1. L'auteur côté forge de secours est exactement `github-sync`.
+2. La clé occupe exactement la première ligne du texte.
+
+Dans tout autre cas, la clé est ignorée.
+
+Formats acceptés :
+
+- Issue (première ligne uniquement) :
+  ```text
+  <!-- github-sync:issue=42;type=issue;author=Ax-404 -->
+  <!-- github-sync:issue=43;type=pull-request;author=alice-test -->
+  ```
+  Types autorisés : `issue` ou `pull-request`.
+
+- Commentaire (première ligne uniquement) :
+  ```text
+  <!-- github-sync:comment=9001;kind=comment;issue=42;author=Ax-404 -->
+  <!-- github-sync:comment=9002;kind=review-comment;issue=43;author=bob-test -->
+  ```
+  Types (`kind`) autorisés : `comment` ou `review-comment`.
+
+- Métadonnées de pull request (ligne séparée, auteur côté secours `github-sync`) :
+  ```text
+  <!-- github-sync:pr;base=main;head=feat/exemple;state=open;sha=0123456789abcdef0123456789abcdef01234567 -->
+  ```
+  États autorisés : `open`, `closed`, `merged`. Le champ `sha` comporte exactement 40 caractères hexadécimaux.
+
+**Note sur la convention locale** : la ponctuation exacte de cette ligne de métadonnées de PR (`;`, `=`, préfixe `github-sync:pr`) est une convention propre à ce dépôt. Les quatre champs (`base`, branche source `head`, état `state`, commit de tête `sha`) proviennent de l'exploitant, mais la ponctuation exacte n'a pas été relue sur un exemple réel.
+
+## 5. Filtre d'auteur (`brain_core.forge.author`)
+
+Le filtre s'applique aux deux forges avec un login autorisé configurable (par défaut `Ax-404`) :
+
+- Sur `github` : l'auteur comparé est directement l'auteur de l'issue ou du commentaire.
+- Sur `gitea` (secours) : si une clé de synchronisation fiable est présente, le login comparé est le champ `author=` de la clé ; sinon, c'est l'auteur de la forge de secours.
+
+Tout autre auteur est refusé et ne part pas vers un agent.
+
+Le filtre codé dans cette couche est le login d'auteur ; l'étiquette `brain/mission-go` est consignée, mais le compte qui l'a posée n'est pas dans la charge copiée, donc elle n'ouvre pas le passage à elle seule.
+
+## 6. Correspondance d'issues (`brain_core.forge.mapping`)
+
+Les numéros d'issues ne sont jamais recopiés d'une forge à l'autre, car les séquences numériques des deux forges divergent.
+
+La correspondance retourne uniquement le numéro GitHub lu dans la clé de synchronisation fiable, ou `None` si aucune clé fiable n'est présente.
+
+## 7. Retour depuis le secours (`brain_core.forge.return_copy`)
+
+À partir d'issues du secours déjà interprétées (et d'éventuelles propositions de commits réalisés pendant l'usage du secours), `build_return_plan` produit un plan purement descriptif (`ReturnPlan`) contenant :
+
+- Des actions `RecreateIssueAction` pour recréer les issues sur GitHub en conservant leur clé de synchronisation dans le texte afin de préserver la correspondance.
+- Des actions `OpenPullRequestAction` pour proposer les commits et pull requests via une branche de tête strictement différente de la branche de base.
+
+Aucune action d'écriture directe sur la branche par défaut n'existe dans le plan. La fonction `apply_return_plan` exécute ce plan en n'appelant que `create_issue` et `open_pull_request` du port `Forge`.
