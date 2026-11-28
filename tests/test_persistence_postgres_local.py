@@ -146,7 +146,22 @@ class _LocalUnixPostgresConnection:
         self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self._sock.connect(str(socket_path))
         self._in_transaction = False
+        self._tx_status = "I"
+        self._backend_pid: int | None = None
         self._startup(user=user, database=database)
+
+    @property
+    def transaction_status(self) -> str:
+        """Statut transactionnel retourné par PostgreSQL dans ReadyForQuery ('I', 'T', 'E')."""
+        return self._tx_status
+
+    @property
+    def in_transaction(self) -> bool:
+        return self._in_transaction or self._tx_status != "I"
+
+    @property
+    def backend_pid(self) -> int | None:
+        return self._backend_pid
 
     def _read_message(self) -> tuple[str, bytes]:
         header = _recv_exact(self._sock, 5)
@@ -200,6 +215,9 @@ class _LocalUnixPostgresConnection:
                         offset += col_len
                         values.append(_decode_pg_value(raw, column_oids[idx]))
                 rows.append(tuple(values))
+            elif msg_type == "K":  # BackendKeyData
+                if len(payload) >= 8:
+                    self._backend_pid = struct.unpack("!II", payload[:8])[0]
             elif msg_type == "E":  # ErrorResponse
                 fields: dict[str, str] = {}
                 offset = 0
@@ -210,6 +228,8 @@ class _LocalUnixPostgresConnection:
                     offset = end + 1
                 error_message = fields.get("M", "Erreur PostgreSQL.")
             elif msg_type == "Z":  # ReadyForQuery
+                if payload:
+                    self._tx_status = chr(payload[0])
                 if error_message is not None:
                     raise _LocalPgError(error_message)
                 return rows
@@ -362,13 +382,63 @@ class TestPostgresLocalInstance(unittest.TestCase):
         conn.commit()
         return {str(row[0]) for row in rows}
 
+    def _assert_not_in_transaction(
+        self,
+        conn: _LocalUnixPostgresConnection,
+        observer: _LocalUnixPostgresConnection,
+        *,
+        context: str,
+    ) -> None:
+        self.assertFalse(
+            conn.in_transaction,
+            msg=f"Transaction laissée ouverte côté client après {context}.",
+        )
+        self.assertEqual(
+            conn.transaction_status,
+            "I",
+            msg=f"Statut ReadyForQuery PostgreSQL différent de 'I' après {context}.",
+        )
+        self.assertIsNotNone(conn.backend_pid)
+        cur = observer.cursor()
+        try:
+            cur.execute(
+                "SELECT state FROM pg_stat_activity WHERE pid = %s",
+                (conn.backend_pid,),
+            )
+            row = cur.fetchone()
+        finally:
+            cur.close()
+        observer.commit()
+        self.assertIsNotNone(row)
+        assert row is not None
+        self.assertEqual(
+            str(row[0]),
+            "idle",
+            msg=f"Session PostgreSQL en état {row[0]!r} (attendu 'idle') après {context}.",
+        )
+
     def test_reversible_migrations_and_constraints_and_repository(self) -> None:
         conn = self._connect()
+        observer = self._connect()
         runner = MigrationRunner(conn)
 
-        # 1. Montée complète 0001 -> 0002 puis idempotence.
+        # 0. Lecture initiale des versions appliquées / en attente sans fuite de transaction.
+        self.assertEqual(runner.applied_versions(), {})
+        self._assert_not_in_transaction(conn, observer, context="applied_versions() initial")
+        self.assertEqual([m.version for m in runner.pending_migrations()], ["0001", "0002"])
+        self._assert_not_in_transaction(conn, observer, context="pending_migrations() initial")
+
+        # 1. Montée complète 0001 -> 0002 puis idempotence (no-op).
         self.assertEqual(runner.upgrade(), ("0001", "0002"))
+        self._assert_not_in_transaction(conn, observer, context="upgrade() appliqué")
         self.assertEqual(runner.upgrade(), ())
+        self._assert_not_in_transaction(conn, observer, context="upgrade() no-op")
+        self.assertEqual(list(runner.applied_versions().keys()), ["0001", "0002"])
+        self._assert_not_in_transaction(conn, observer, context="applied_versions() après upgrade")
+        self.assertEqual(runner.pending_migrations(), ())
+        self._assert_not_in_transaction(conn, observer, context="pending_migrations() vide")
+        self.assertEqual(runner.downgrade(target_version="0002"), ())
+        self._assert_not_in_transaction(conn, observer, context="downgrade(target_version='0002') no-op")
         self.assertEqual(
             self._public_tables(conn),
             {
@@ -381,8 +451,9 @@ class TestPostgresLocalInstance(unittest.TestCase):
             },
         )
 
-        # 2. Descente partielle (0002 uniquement), puis descente complète vers 0000.
+        # 2. Descente partielle (0002 uniquement), puis descente complète vers 0000 et no-op.
         self.assertEqual(runner.downgrade(steps=1), ("0002",))
+        self._assert_not_in_transaction(conn, observer, context="downgrade(steps=1)")
         self.assertEqual(
             self._public_tables(conn),
             {"schema_migrations", "tracked_issues", "tracked_pull_requests"},
@@ -391,11 +462,25 @@ class TestPostgresLocalInstance(unittest.TestCase):
             runner.downgrade(target_version=INITIAL_EMPTY_VERSION),
             ("0001",),
         )
+        self._assert_not_in_transaction(conn, observer, context="downgrade(target_version='0000')")
+        self.assertEqual(
+            runner.downgrade(target_version=INITIAL_EMPTY_VERSION),
+            (),
+        )
+        self._assert_not_in_transaction(
+            conn,
+            observer,
+            context="downgrade(target_version='0000') no-op",
+        )
+        self.assertEqual(runner.downgrade(steps=1), ())
+        self._assert_not_in_transaction(conn, observer, context="downgrade(steps=1) no-op")
         self.assertEqual(self._public_tables(conn), {"schema_migrations"})
 
         # 3. Réapplication par étapes 0001 puis 0002.
         self.assertEqual(runner.upgrade(target_version="0001"), ("0001",))
+        self._assert_not_in_transaction(conn, observer, context="upgrade(target_version='0001')")
         self.assertEqual(runner.upgrade(), ("0002",))
+        self._assert_not_in_transaction(conn, observer, context="upgrade() vers 0002")
 
         # 4. Vérification des contraintes CHECK directement dans PostgreSQL.
         cur = conn.cursor()
@@ -456,14 +541,17 @@ class TestPostgresLocalInstance(unittest.TestCase):
             repository="Ax-404/brain-core-pro",
             sync_issue_number=14,
         )
+        self._assert_not_in_transaction(conn, observer, context="find_issues_by_sync_number()")
         self.assertEqual([item.forge for item in matched], ["gitea", "github"])
         open_github = repo.list_issues(
             forge="github",
             repository="Ax-404/brain-core-pro",
             state="open",
         )
+        self._assert_not_in_transaction(conn, observer, context="list_issues(filtré)")
         self.assertEqual([item.issue_number for item in open_github], [14])
         self.assertEqual(len(repo.list_issues()), 2)
+        self._assert_not_in_transaction(conn, observer, context="list_issues()")
 
         pr = repo.upsert_pull_request(
             forge="github",
@@ -482,6 +570,7 @@ class TestPostgresLocalInstance(unittest.TestCase):
             repository="Ax-404/brain-core-pro",
             pr_number=21,
         )
+        self._assert_not_in_transaction(conn, observer, context="get_pull_request()")
         self.assertEqual(fetched_pr, pr)
 
         run = repo.record_execution_run(
@@ -503,11 +592,32 @@ class TestPostgresLocalInstance(unittest.TestCase):
                 ),
             ),
         )
+        evidences = repo.list_verification_evidences(execution_run_id=run.id)
+        self._assert_not_in_transaction(conn, observer, context="list_verification_evidences()")
+        self.assertEqual(len(evidences), 1)
+
         runs = repo.list_execution_runs(issue_id=gh_issue.id)
+        self._assert_not_in_transaction(
+            conn,
+            observer,
+            context="list_execution_runs(include_verifications=True)",
+        )
         self.assertEqual(len(runs), 1)
         self.assertEqual(runs[0].id, run.id)
         self.assertEqual(len(runs[0].verifications), 1)
         self.assertEqual(runs[0].verifications[0].outcome, "passed")
+
+        runs_without_verifications = repo.list_execution_runs(
+            issue_id=gh_issue.id,
+            include_verifications=False,
+        )
+        self._assert_not_in_transaction(
+            conn,
+            observer,
+            context="list_execution_runs(include_verifications=False)",
+        )
+        self.assertEqual(len(runs_without_verifications), 1)
+        self.assertEqual(runs_without_verifications[0].verifications, ())
 
         proof = repo.record_closure_proof(
             issue_id=gh_issue.id,
@@ -534,16 +644,18 @@ class TestPostgresLocalInstance(unittest.TestCase):
             cur.close()
         conn.rollback()
 
-        # L'issue reste ouverte et la preuve valide est lisible.
+        # L'issue reste ouverte et la preuve valide est lisible sans transaction pendante.
         still_open = repo.get_issue(
             forge="github",
             repository="Ax-404/brain-core-pro",
             issue_number=14,
         )
+        self._assert_not_in_transaction(conn, observer, context="get_issue()")
         self.assertIsNotNone(still_open)
         assert still_open is not None
         self.assertEqual(still_open.state, "open")
         self.assertEqual(len(repo.list_closure_proofs(issue_id=gh_issue.id)), 1)
+        self._assert_not_in_transaction(conn, observer, context="list_closure_proofs()")
 
 
 if __name__ == "__main__":

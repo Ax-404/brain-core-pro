@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
+import importlib.resources
+import importlib.util
 import re
+import shutil
+import subprocess
+import sys
 import tempfile
+import tomllib
 import unittest
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +31,7 @@ from brain_core.persistence import (
     load_migrations,
     open_connection,
     redact_dsn,
+    transaction,
 )
 
 
@@ -34,6 +42,7 @@ class _FakeMigrationCursor:
         self.closed = False
 
     def execute(self, query: str, params: Any = None) -> None:
+        self._conn.in_transaction = True
         self._conn.executed.append((query, params))
         normalized = " ".join(query.strip().split())
 
@@ -79,12 +88,14 @@ class _FakeMigrationCursor:
 
 
 class _FakeMigrationConnection:
-    def __init__(self, *, fail_on_substring: str | None = None) -> None:
+    def __init__(self, *, fail_on_substring: str | None = None, autocommit: bool = False) -> None:
         self.committed_applied: dict[str, str] = {}
         self.pending_applied: dict[str, str] = {}
         self.tracking_table_created = False
         self.commits = 0
         self.rollbacks = 0
+        self.in_transaction = False
+        self.autocommit = autocommit
         self.closed = False
         self.executed: list[tuple[str, Any]] = []
         self.fail_on_substring = fail_on_substring
@@ -94,10 +105,12 @@ class _FakeMigrationConnection:
 
     def commit(self) -> None:
         self.committed_applied = dict(self.pending_applied)
+        self.in_transaction = False
         self.commits += 1
 
     def rollback(self) -> None:
         self.pending_applied = dict(self.committed_applied)
+        self.in_transaction = False
         self.rollbacks += 1
 
     def close(self) -> None:
@@ -177,7 +190,23 @@ class TestDatabaseConfig(unittest.TestCase):
 
 class TestMigrationsLoader(unittest.TestCase):
     def test_repository_migrations_start_at_0001_and_are_reversible(self) -> None:
+        default_migrations = load_migrations()
         migrations = load_migrations(MIGRATIONS_DIR)
+        self.assertEqual(default_migrations, migrations)
+        self.assertEqual(MIGRATIONS_DIR.name, "sql")
+        self.assertFalse(
+            (MIGRATIONS_DIR.parent / "migrations").is_dir(),
+            msg="Aucun répertoire 'migrations/' ne doit entrer en collision avec migrations.py.",
+        )
+
+        # Les ressources SQL doivent être accessibles via importlib.resources.
+        sql_resources = importlib.resources.files("brain_core.persistence").joinpath("sql")
+        self.assertTrue(sql_resources.is_dir())
+        resource_names = sorted(
+            entry.name for entry in sql_resources.iterdir() if entry.name.endswith(".sql")
+        )
+        self.assertGreaterEqual(len(resource_names), 4)
+
         self.assertGreaterEqual(len(migrations), 2)
         self.assertEqual(migrations[0].version, "0001")
         self.assertEqual(
@@ -198,6 +227,89 @@ class TestMigrationsLoader(unittest.TestCase):
                     migration.down_sql,
                     msg=f"La descente de {migration.version} doit supprimer {table_name}.",
                 )
+
+    def test_pyproject_declares_sql_package_data(self) -> None:
+        repo_root = Path(__file__).resolve().parent.parent
+        pyproject = tomllib.loads((repo_root / "pyproject.toml").read_text(encoding="utf-8"))
+        package_data = (
+            pyproject.get("tool", {})
+            .get("setuptools", {})
+            .get("package-data", {})
+        )
+        self.assertIn("sql/*.sql", package_data.get("brain_core.persistence", ()))
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("setuptools") is not None,
+        "setuptools indisponible dans l'interpréteur de test.",
+    )
+    def test_migrations_packaged_and_loadable_from_non_editable_wheel(self) -> None:
+        repo_root = Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory(prefix="bc_wheel_") as tmpdir:
+            tmp_path = Path(tmpdir)
+            pkg_src = tmp_path / "pkg"
+            pkg_src.mkdir()
+            shutil.copy2(repo_root / "pyproject.toml", pkg_src / "pyproject.toml")
+            shutil.copy2(repo_root / "README.md", pkg_src / "README.md")
+            shutil.copytree(
+                repo_root / "src",
+                pkg_src / "src",
+                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+            )
+
+            wheel_dir = tmp_path / "wheels"
+            wheel_dir.mkdir()
+            build_res = subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    (
+                        "from setuptools import build_meta; "
+                        f"build_meta.build_wheel({str(wheel_dir)!r})"
+                    ),
+                ],
+                cwd=pkg_src,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(build_res.returncode, 0, msg=build_res.stderr)
+
+            wheels = list(wheel_dir.glob("*.whl"))
+            self.assertEqual(len(wheels), 1)
+            with zipfile.ZipFile(wheels[0]) as zf:
+                names = set(zf.namelist())
+                self.assertIn("brain_core/persistence/sql/0001_initial_schema.up.sql", names)
+                self.assertIn("brain_core/persistence/sql/0001_initial_schema.down.sql", names)
+                self.assertIn("brain_core/persistence/sql/0002_execution_and_closure.up.sql", names)
+                self.assertIn("brain_core/persistence/sql/0002_execution_and_closure.down.sql", names)
+                self.assertFalse(
+                    any(name.startswith("brain_core/persistence/migrations/") for name in names),
+                )
+
+                installed_dir = tmp_path / "installed"
+                zf.extractall(installed_dir)
+
+            probe = subprocess.run(
+                [
+                    sys.executable,
+                    "-I",
+                    "-c",
+                    (
+                        "import json, sys; "
+                        f"sys.path.insert(0, {str(installed_dir)!r}); "
+                        "import brain_core.persistence as p; "
+                        "loaded = p.load_migrations(); "
+                        "print(json.dumps({'file': p.__file__, 'versions': [m.version for m in loaded]}))"
+                    ),
+                ],
+                cwd=tmp_path,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(probe.returncode, 0, msg=probe.stderr)
+            self.assertIn(str(installed_dir), probe.stdout)
+            self.assertIn('"versions": ["0001", "0002"]', probe.stdout)
 
     def test_loader_rejects_bad_numbering_gaps_and_missing_pairs(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -256,17 +368,47 @@ class TestMigrationRunnerOffline(unittest.TestCase):
 
         # Montée complète puis réexécution idempotente.
         self.assertEqual(runner.upgrade(), ("0002",))
+        self.assertFalse(conn.in_transaction)
         self.assertEqual(runner.upgrade(), ())
+        self.assertFalse(conn.in_transaction)
         self.assertEqual(list(runner.applied_versions().keys()), ["0001", "0002"])
+        self.assertFalse(conn.in_transaction)
+        self.assertEqual(runner.pending_migrations(), ())
+        self.assertFalse(conn.in_transaction)
+
+        # Descente sans effet sur la version courante.
+        self.assertEqual(runner.downgrade(target_version="0002"), ())
+        self.assertFalse(conn.in_transaction)
 
         # Descente d'un cran par défaut (0002 seulement).
         self.assertEqual(runner.downgrade(), ("0002",))
+        self.assertFalse(conn.in_transaction)
         self.assertEqual(list(runner.applied_versions().keys()), ["0001"])
+        self.assertFalse(conn.in_transaction)
 
-        # Remontée puis descente complète vers 0000.
+        # Remontée puis descente complète vers 0000 puis descente sans effet.
         self.assertEqual(runner.upgrade(), ("0002",))
         self.assertEqual(runner.downgrade(target_version=INITIAL_EMPTY_VERSION), ("0002", "0001"))
+        self.assertFalse(conn.in_transaction)
+        self.assertEqual(runner.downgrade(target_version=INITIAL_EMPTY_VERSION), ())
+        self.assertFalse(conn.in_transaction)
+        self.assertEqual(runner.downgrade(steps=1), ())
+        self.assertFalse(conn.in_transaction)
         self.assertEqual(runner.applied_versions(), {})
+        self.assertFalse(conn.in_transaction)
+
+    def test_transaction_context_respects_autocommit(self) -> None:
+        auto_conn = _FakeMigrationConnection(autocommit=True)
+        with transaction(auto_conn):
+            cursor = auto_conn.cursor()
+            cursor.close()
+        self.assertEqual(auto_conn.commits, 0)
+        self.assertEqual(auto_conn.rollbacks, 0)
+
+        with self.assertRaises(RuntimeError):
+            with transaction(auto_conn):
+                raise RuntimeError("Erreur avec autocommit")
+        self.assertEqual(auto_conn.rollbacks, 0)
 
     def test_detects_divergent_checksum_and_rolls_back_on_error(self) -> None:
         conn = _FakeMigrationConnection()

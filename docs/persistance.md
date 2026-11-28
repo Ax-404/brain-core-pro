@@ -19,7 +19,7 @@ BRAIN_CORE_DATABASE_URL=postgresql://utilisateur@db.example.invalid:5432/brain_c
 
 ## 2. Migrations réversibles (`brain_core.persistence.migrations`)
 
-Les migrations SQL vivent dans `src/brain_core/persistence/migrations/` avec une numérotation neuve commençant à `0001`.
+Les migrations SQL vivent dans `src/brain_core/persistence/sql/` (empaquetées dans le wheel et chargées via `importlib.resources`) avec une numérotation neuve commençant à `0001`.
 Chaque version comprend obligatoirement une paire `NNNN_nom.up.sql` et `NNNN_nom.down.sql` :
 
 - `0001_initial_schema` : tables `tracked_issues` et `tracked_pull_requests` (issues et pull requests séparées, contrainte `head_branch <> base_branch`, correspondance optionnelle `sync_issue_number`).

@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 import hashlib
+from importlib import resources
+from importlib.resources.abc import Traversable
 from pathlib import Path
 import re
 
@@ -12,7 +14,9 @@ from brain_core.persistence.connection import ConnectionProtocol, transaction
 from brain_core.persistence.errors import MigrationChecksumError, MigrationError
 
 
-MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
+MIGRATIONS_PACKAGE = "brain_core.persistence"
+MIGRATIONS_SUBDIR = "sql"
+MIGRATIONS_DIR = Path(__file__).resolve().parent / MIGRATIONS_SUBDIR
 SCHEMA_MIGRATIONS_TABLE = "schema_migrations"
 INITIAL_EMPTY_VERSION = "0000"
 
@@ -90,19 +94,26 @@ def _validate_migration_sequence(migrations: Sequence[Migration]) -> tuple[Migra
     return ordered
 
 
-def load_migrations(directory: Path = MIGRATIONS_DIR) -> tuple[Migration, ...]:
+def _default_migrations_root() -> Traversable:
+    return resources.files(MIGRATIONS_PACKAGE).joinpath(MIGRATIONS_SUBDIR)
+
+
+def load_migrations(directory: Path | str | None = None) -> tuple[Migration, ...]:
     """Charge et valide les paires ``NNNN_nom.up.sql`` / ``NNNN_nom.down.sql``."""
-    root = Path(directory)
+    root: Traversable = _default_migrations_root() if directory is None else Path(directory)
     if not root.is_dir():
         raise MigrationError(f"Répertoire de migrations introuvable : {root}.")
 
-    sql_files = sorted(path for path in root.iterdir() if path.is_file() and path.suffix == ".sql")
-    grouped: dict[str, dict[str, tuple[str, Path]]] = {}
-    for file_path in sql_files:
-        match = _MIGRATION_FILE_RE.fullmatch(file_path.name)
+    sql_files = sorted(
+        (entry for entry in root.iterdir() if entry.is_file() and entry.name.endswith(".sql")),
+        key=lambda entry: entry.name,
+    )
+    grouped: dict[str, dict[str, tuple[str, Traversable]]] = {}
+    for file_entry in sql_files:
+        match = _MIGRATION_FILE_RE.fullmatch(file_entry.name)
         if match is None:
             raise MigrationError(
-                f"Nom de fichier de migration non conforme : {file_path.name!r}."
+                f"Nom de fichier de migration non conforme : {file_entry.name!r}."
             )
         version, name, direction = match.groups()
         if version == INITIAL_EMPTY_VERSION:
@@ -112,7 +123,7 @@ def load_migrations(directory: Path = MIGRATIONS_DIR) -> tuple[Migration, ...]:
             raise MigrationError(
                 f"Fichier {direction} en double pour la version {version}."
             )
-        bucket[direction] = (name, file_path)
+        bucket[direction] = (name, file_entry)
 
     migrations: list[Migration] = []
     for version in sorted(grouped):
@@ -121,18 +132,18 @@ def load_migrations(directory: Path = MIGRATIONS_DIR) -> tuple[Migration, ...]:
             raise MigrationError(
                 f"La migration {version} doit posséder à la fois un fichier .up.sql et .down.sql."
             )
-        up_name, up_path = bucket["up"]
-        down_name, down_path = bucket["down"]
+        up_name, up_entry = bucket["up"]
+        down_name, down_entry = bucket["down"]
         if up_name != down_name:
             raise MigrationError(
                 f"Noms incohérents pour la migration {version} : {up_name!r} vs {down_name!r}."
             )
-        up_sql = up_path.read_text(encoding="utf-8")
-        down_sql = down_path.read_text(encoding="utf-8")
+        up_sql = up_entry.read_text(encoding="utf-8")
+        down_sql = down_entry.read_text(encoding="utf-8")
         if not up_sql.strip():
-            raise MigrationError(f"Le script de montée est vide : {up_path.name}.")
+            raise MigrationError(f"Le script de montée est vide : {up_entry.name}.")
         if not down_sql.strip():
-            raise MigrationError(f"Le script de descente est vide : {down_path.name}.")
+            raise MigrationError(f"Le script de descente est vide : {down_entry.name}.")
         migrations.append(
             Migration(
                 version=version,
@@ -183,14 +194,15 @@ class MigrationRunner:
     def applied_versions(self) -> dict[str, str]:
         """Retourne ``{version: checksum}`` pour les migrations déjà appliquées."""
         self.ensure_tracking_table()
-        cursor = self._connection.cursor()
-        try:
-            cursor.execute(
-                f"SELECT version, checksum FROM {SCHEMA_MIGRATIONS_TABLE} ORDER BY version ASC"
-            )
-            rows = cursor.fetchall()
-        finally:
-            cursor.close()
+        with transaction(self._connection):
+            cursor = self._connection.cursor()
+            try:
+                cursor.execute(
+                    f"SELECT version, checksum FROM {SCHEMA_MIGRATIONS_TABLE} ORDER BY version ASC"
+                )
+                rows = cursor.fetchall()
+            finally:
+                cursor.close()
         return {str(row[0]): str(row[1]) for row in rows}
 
     def verify_applied_checksums(

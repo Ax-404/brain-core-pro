@@ -28,6 +28,7 @@ class _RecordingCursor:
         self.closed = False
 
     def execute(self, query: str, params: Any = None) -> None:
+        self._conn.in_transaction = True
         self._conn.queries.append((query, params))
         if self._conn.fail_on_call is not None and len(self._conn.queries) == self._conn.fail_on_call:
             raise RuntimeError("Défaillance simulée en milieu de transaction.")
@@ -57,6 +58,7 @@ class _RecordingConnection:
         self.queries: list[tuple[str, Any]] = []
         self.commits = 0
         self.rollbacks = 0
+        self.in_transaction = False
         self.closed = False
         self.fail_on_call = fail_on_call
 
@@ -64,9 +66,11 @@ class _RecordingConnection:
         return _RecordingCursor(self)
 
     def commit(self) -> None:
+        self.in_transaction = False
         self.commits += 1
 
     def rollback(self) -> None:
+        self.in_transaction = False
         self.rollbacks += 1
 
     def close(self) -> None:
@@ -178,6 +182,7 @@ class TestPostgresRepositoryOffline(unittest.TestCase):
             issue_number=42,
         )
         self.assertEqual(fetched, created)
+        self.assertFalse(conn.in_transaction)
 
         found = repo.find_issues_by_sync_number(
             repository="Ax-404/brain-core-pro",
@@ -185,6 +190,7 @@ class TestPostgresRepositoryOffline(unittest.TestCase):
             forge="github",
         )
         self.assertEqual(found, [created])
+        self.assertFalse(conn.in_transaction)
 
     def test_upsert_pull_request_rejects_same_branch_before_touching_db(self) -> None:
         conn = _RecordingConnection()
@@ -310,6 +316,7 @@ class TestPostgresRepositoryOffline(unittest.TestCase):
 
         proofs = repo.list_closure_proofs(issue_id=10)
         self.assertEqual(proofs, [proof])
+        self.assertFalse(conn.in_transaction)
 
     def test_list_issues_and_input_validation_reject_bad_arguments(self) -> None:
         conn = _RecordingConnection(queued_results=[[]])
@@ -319,9 +326,21 @@ class TestPostgresRepositoryOffline(unittest.TestCase):
             repo.list_issues(forge="github", repository="Ax-404/brain-core-pro", state="open"),
             [],
         )
+        self.assertFalse(conn.in_transaction)
         query, params = conn.queries[0]
         self.assertIn("WHERE forge = %s AND repository = %s AND state = %s", query)
         self.assertEqual(params, ("github", "Ax-404/brain-core-pro", "open"))
+
+        failing_read_conn = _RecordingConnection(fail_on_call=1)
+        failing_read_repo = PostgresRepository(failing_read_conn)
+        with self.assertRaises(RuntimeError):
+            failing_read_repo.get_pull_request(
+                forge="github",
+                repository="Ax-404/brain-core-pro",
+                pr_number=1,
+            )
+        self.assertFalse(failing_read_conn.in_transaction)
+        self.assertEqual(failing_read_conn.rollbacks, 1)
 
         with self.assertRaises(InvalidPersistenceDataError):
             repo.upsert_issue(

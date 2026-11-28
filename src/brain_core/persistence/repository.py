@@ -255,19 +255,20 @@ class PostgresRepository:
         require_non_empty_str(repository, field_name="repository")
         require_positive_int(issue_number, field_name="issue_number")
 
-        cursor = self._connection.cursor()
-        try:
-            cursor.execute(
-                "SELECT id, forge, repository, issue_number, sync_issue_number, "
-                "title, body, author, state, labels, is_pull_request, url, "
-                "created_at, updated_at "
-                "FROM tracked_issues "
-                "WHERE forge = %s AND repository = %s AND issue_number = %s",
-                (forge, repository, issue_number),
-            )
-            row = cursor.fetchone()
-        finally:
-            cursor.close()
+        with transaction(self._connection):
+            cursor = self._connection.cursor()
+            try:
+                cursor.execute(
+                    "SELECT id, forge, repository, issue_number, sync_issue_number, "
+                    "title, body, author, state, labels, is_pull_request, url, "
+                    "created_at, updated_at "
+                    "FROM tracked_issues "
+                    "WHERE forge = %s AND repository = %s AND issue_number = %s",
+                    (forge, repository, issue_number),
+                )
+                row = cursor.fetchone()
+            finally:
+                cursor.close()
         return None if row is None else _row_to_issue(row)
 
     def find_issues_by_sync_number(
@@ -296,12 +297,13 @@ class PostgresRepository:
             f"WHERE {' AND '.join(clauses)} "
             "ORDER BY forge ASC, issue_number ASC"
         )
-        cursor = self._connection.cursor()
-        try:
-            cursor.execute(query, tuple(params))
-            rows = cursor.fetchall()
-        finally:
-            cursor.close()
+        with transaction(self._connection):
+            cursor = self._connection.cursor()
+            try:
+                cursor.execute(query, tuple(params))
+                rows = cursor.fetchall()
+            finally:
+                cursor.close()
         return [_row_to_issue(row) for row in rows]
 
     def list_issues(
@@ -335,12 +337,13 @@ class PostgresRepository:
             f"FROM tracked_issues{where_sql} "
             "ORDER BY forge ASC, repository ASC, issue_number ASC"
         )
-        cursor = self._connection.cursor()
-        try:
-            cursor.execute(query, tuple(params) if params else None)
-            rows = cursor.fetchall()
-        finally:
-            cursor.close()
+        with transaction(self._connection):
+            cursor = self._connection.cursor()
+            try:
+                cursor.execute(query, tuple(params) if params else None)
+                rows = cursor.fetchall()
+            finally:
+                cursor.close()
         return [_row_to_issue(row) for row in rows]
 
     def upsert_pull_request(
@@ -428,18 +431,19 @@ class PostgresRepository:
         require_non_empty_str(repository, field_name="repository")
         require_positive_int(pr_number, field_name="pr_number")
 
-        cursor = self._connection.cursor()
-        try:
-            cursor.execute(
-                "SELECT id, forge, repository, pr_number, issue_id, title, "
-                "head_branch, base_branch, head_sha, state, url, created_at, updated_at "
-                "FROM tracked_pull_requests "
-                "WHERE forge = %s AND repository = %s AND pr_number = %s",
-                (forge, repository, pr_number),
-            )
-            row = cursor.fetchone()
-        finally:
-            cursor.close()
+        with transaction(self._connection):
+            cursor = self._connection.cursor()
+            try:
+                cursor.execute(
+                    "SELECT id, forge, repository, pr_number, issue_id, title, "
+                    "head_branch, base_branch, head_sha, state, url, created_at, updated_at "
+                    "FROM tracked_pull_requests "
+                    "WHERE forge = %s AND repository = %s AND pr_number = %s",
+                    (forge, repository, pr_number),
+                )
+                row = cursor.fetchone()
+            finally:
+                cursor.close()
         return None if row is None else _row_to_pull_request(row)
 
     def record_execution_run(
@@ -553,19 +557,20 @@ class PostgresRepository:
         """Retourne les preuves de vérification d'une exécution donnée."""
         require_positive_int(execution_run_id, field_name="execution_run_id")
 
-        cursor = self._connection.cursor()
-        try:
-            cursor.execute(
-                "SELECT id, execution_run_id, check_name, outcome, summary, "
-                "reference, recorded_at "
-                "FROM verification_evidences "
-                "WHERE execution_run_id = %s "
-                "ORDER BY recorded_at ASC, id ASC",
-                (execution_run_id,),
-            )
-            rows = cursor.fetchall()
-        finally:
-            cursor.close()
+        with transaction(self._connection):
+            cursor = self._connection.cursor()
+            try:
+                cursor.execute(
+                    "SELECT id, execution_run_id, check_name, outcome, summary, "
+                    "reference, recorded_at "
+                    "FROM verification_evidences "
+                    "WHERE execution_run_id = %s "
+                    "ORDER BY recorded_at ASC, id ASC",
+                    (execution_run_id,),
+                )
+                rows = cursor.fetchall()
+            finally:
+                cursor.close()
         return [_row_to_verification(row) for row in rows]
 
     def list_execution_runs(
@@ -581,19 +586,20 @@ class PostgresRepository:
             field_name="include_verifications",
         )
 
-        cursor = self._connection.cursor()
-        try:
-            cursor.execute(
-                "SELECT id, issue_id, pull_request_id, adapter_name, branch, "
-                "base_branch, status, executed, summary, reference_url, created_at "
-                "FROM execution_runs "
-                "WHERE issue_id = %s "
-                "ORDER BY created_at DESC, id DESC",
-                (issue_id,),
-            )
-            run_rows = cursor.fetchall()
-        finally:
-            cursor.close()
+        with transaction(self._connection):
+            cursor = self._connection.cursor()
+            try:
+                cursor.execute(
+                    "SELECT id, issue_id, pull_request_id, adapter_name, branch, "
+                    "base_branch, status, executed, summary, reference_url, created_at "
+                    "FROM execution_runs "
+                    "WHERE issue_id = %s "
+                    "ORDER BY created_at DESC, id DESC",
+                    (issue_id,),
+                )
+                run_rows = cursor.fetchall()
+            finally:
+                cursor.close()
 
         results: list[ExecutionRunRecord] = []
         for row in run_rows:
@@ -658,17 +664,18 @@ class PostgresRepository:
         """Retourne les preuves de clôture enregistrées pour une issue."""
         require_positive_int(issue_id, field_name="issue_id")
 
-        cursor = self._connection.cursor()
-        try:
-            cursor.execute(
-                "SELECT id, issue_id, pull_request_id, summary, commit_sha, "
-                "valid, closes_automatically, reasons, recorded_at "
-                "FROM closure_proofs "
-                "WHERE issue_id = %s "
-                "ORDER BY recorded_at DESC, id DESC",
-                (issue_id,),
-            )
-            rows = cursor.fetchall()
-        finally:
-            cursor.close()
+        with transaction(self._connection):
+            cursor = self._connection.cursor()
+            try:
+                cursor.execute(
+                    "SELECT id, issue_id, pull_request_id, summary, commit_sha, "
+                    "valid, closes_automatically, reasons, recorded_at "
+                    "FROM closure_proofs "
+                    "WHERE issue_id = %s "
+                    "ORDER BY recorded_at DESC, id DESC",
+                    (issue_id,),
+                )
+                rows = cursor.fetchall()
+            finally:
+                cursor.close()
         return [_row_to_closure_proof(row) for row in rows]

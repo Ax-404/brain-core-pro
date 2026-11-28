@@ -173,14 +173,21 @@ class ConnectionProtocol(Protocol):
 
 @contextmanager
 def transaction(connection: ConnectionProtocol) -> Iterator[ConnectionProtocol]:
-    """Exécute un bloc dans une transaction avec commit ou rollback explicite."""
+    """Exécute un bloc dans une transaction avec commit ou rollback explicite.
+
+    Si la connexion expose ``autocommit=True``, aucune clôture de transaction
+    supplémentaire n'est envoyée.
+    """
+    autocommit = bool(getattr(connection, "autocommit", False))
     try:
         yield connection
     except Exception:
-        connection.rollback()
+        if not autocommit:
+            connection.rollback()
         raise
     else:
-        connection.commit()
+        if not autocommit:
+            connection.commit()
 
 
 def open_connection(
