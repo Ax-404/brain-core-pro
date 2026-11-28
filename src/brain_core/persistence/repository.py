@@ -1,0 +1,674 @@
+"""Dépôt PostgreSQL paramétré pour les entités de brain-core-pro."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+import json
+from typing import Any
+
+from brain_core.persistence.connection import ConnectionProtocol, transaction
+from brain_core.persistence.errors import (
+    InvalidPersistenceDataError,
+    PersistenceError,
+)
+from brain_core.persistence.models import (
+    VALID_EXECUTION_STATUSES,
+    VALID_FORGES,
+    VALID_ISSUE_STATES,
+    VALID_PR_STATES,
+    ClosureProofRecord,
+    ExecutionRunRecord,
+    TrackedIssueRecord,
+    TrackedPullRequestRecord,
+    VerificationEvidenceInput,
+    VerificationEvidenceRecord,
+    require_choice,
+    require_distinct_branches,
+    require_non_empty_str,
+    require_optional_sha40,
+    require_positive_int,
+    require_strict_bool,
+)
+
+
+def _decode_str_tuple(raw: Any, *, field_name: str) -> tuple[str, ...]:
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise PersistenceError(
+                f"Contenu JSON invalide pour la colonne {field_name!r}."
+            ) from exc
+    else:
+        parsed = raw
+
+    if not isinstance(parsed, (list, tuple)) or not all(
+        isinstance(item, str) for item in parsed
+    ):
+        raise PersistenceError(
+            f"La colonne {field_name!r} doit contenir une liste JSON de chaînes."
+        )
+    return tuple(parsed)
+
+
+def _normalize_str_sequence(
+    values: Sequence[str],
+    *,
+    field_name: str,
+) -> tuple[str, ...]:
+    if isinstance(values, (str, bytes)):
+        raise InvalidPersistenceDataError(
+            f"Le champ {field_name!r} doit être une séquence de chaînes, pas une chaîne brute."
+        )
+    items = tuple(values)
+    if not all(isinstance(item, str) for item in items):
+        raise InvalidPersistenceDataError(
+            f"Tous les éléments de {field_name!r} doivent être des chaînes."
+        )
+    return items
+
+
+def _row_to_issue(row: tuple[Any, ...]) -> TrackedIssueRecord:
+    return TrackedIssueRecord(
+        id=int(row[0]),
+        forge=str(row[1]),
+        repository=str(row[2]),
+        issue_number=int(row[3]),
+        sync_issue_number=None if row[4] is None else int(row[4]),
+        title=str(row[5]),
+        body=str(row[6]),
+        author=str(row[7]),
+        state=str(row[8]),
+        labels=_decode_str_tuple(row[9], field_name="labels"),
+        is_pull_request=bool(row[10]),
+        url=None if row[11] is None else str(row[11]),
+        created_at=row[12],
+        updated_at=row[13],
+    )
+
+
+def _row_to_pull_request(row: tuple[Any, ...]) -> TrackedPullRequestRecord:
+    return TrackedPullRequestRecord(
+        id=int(row[0]),
+        forge=str(row[1]),
+        repository=str(row[2]),
+        pr_number=int(row[3]),
+        issue_id=None if row[4] is None else int(row[4]),
+        title=str(row[5]),
+        head_branch=str(row[6]),
+        base_branch=str(row[7]),
+        head_sha=None if row[8] is None else str(row[8]),
+        state=str(row[9]),
+        url=None if row[10] is None else str(row[10]),
+        created_at=row[11],
+        updated_at=row[12],
+    )
+
+
+def _row_to_verification(row: tuple[Any, ...]) -> VerificationEvidenceRecord:
+    return VerificationEvidenceRecord(
+        id=int(row[0]),
+        execution_run_id=int(row[1]),
+        check_name=str(row[2]),
+        outcome=str(row[3]),
+        summary=str(row[4]),
+        reference=None if row[5] is None else str(row[5]),
+        recorded_at=row[6],
+    )
+
+
+def _row_to_execution_run(
+    row: tuple[Any, ...],
+    *,
+    verifications: tuple[VerificationEvidenceRecord, ...] = (),
+) -> ExecutionRunRecord:
+    return ExecutionRunRecord(
+        id=int(row[0]),
+        issue_id=int(row[1]),
+        pull_request_id=None if row[2] is None else int(row[2]),
+        adapter_name=str(row[3]),
+        branch=str(row[4]),
+        base_branch=str(row[5]),
+        status=str(row[6]),
+        executed=bool(row[7]),
+        summary=str(row[8]),
+        reference_url=None if row[9] is None else str(row[9]),
+        created_at=row[10],
+        verifications=verifications,
+    )
+
+
+def _row_to_closure_proof(row: tuple[Any, ...]) -> ClosureProofRecord:
+    closes_automatically = row[6]
+    if closes_automatically is not False:
+        raise PersistenceError(
+            "Invariant violé : une preuve de clôture en base ne peut pas avoir "
+            "closes_automatically=True."
+        )
+    return ClosureProofRecord(
+        id=int(row[0]),
+        issue_id=int(row[1]),
+        pull_request_id=None if row[2] is None else int(row[2]),
+        summary=str(row[3]),
+        commit_sha=None if row[4] is None else str(row[4]),
+        valid=bool(row[5]),
+        closes_automatically=False,
+        reasons=_decode_str_tuple(row[7], field_name="reasons"),
+        recorded_at=row[8],
+    )
+
+
+class PostgresRepository:
+    """Accès PostgreSQL paramétré pour les entités suivies par brain-core-pro."""
+
+    def __init__(self, connection: ConnectionProtocol) -> None:
+        if not isinstance(connection, ConnectionProtocol):
+            raise PersistenceError(
+                "La connexion fournie doit respecter ConnectionProtocol."
+            )
+        self._connection = connection
+
+    def upsert_issue(
+        self,
+        *,
+        forge: str,
+        repository: str,
+        issue_number: int,
+        title: str,
+        body: str,
+        author: str,
+        state: str = "open",
+        labels: Sequence[str] = (),
+        is_pull_request: bool = False,
+        sync_issue_number: int | None = None,
+        url: str | None = None,
+    ) -> TrackedIssueRecord:
+        """Insère ou met à jour une issue identifiée par (forge, repository, issue_number)."""
+        require_choice(forge, allowed=VALID_FORGES, field_name="forge")
+        require_non_empty_str(repository, field_name="repository")
+        require_positive_int(issue_number, field_name="issue_number")
+        if not isinstance(title, str):
+            raise InvalidPersistenceDataError("Le champ 'title' doit être une chaîne.")
+        if not isinstance(body, str):
+            raise InvalidPersistenceDataError("Le champ 'body' doit être une chaîne.")
+        require_non_empty_str(author, field_name="author")
+        require_choice(state, allowed=VALID_ISSUE_STATES, field_name="state")
+        normalized_labels = _normalize_str_sequence(labels, field_name="labels")
+        require_strict_bool(is_pull_request, field_name="is_pull_request")
+        if sync_issue_number is not None:
+            require_positive_int(sync_issue_number, field_name="sync_issue_number")
+        if url is not None:
+            require_non_empty_str(url, field_name="url")
+
+        query = (
+            "INSERT INTO tracked_issues ("
+            "forge, repository, issue_number, sync_issue_number, title, body, "
+            "author, state, labels, is_pull_request, url"
+            ") VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s) "
+            "ON CONFLICT (forge, repository, issue_number) DO UPDATE SET "
+            "sync_issue_number = EXCLUDED.sync_issue_number, "
+            "title = EXCLUDED.title, "
+            "body = EXCLUDED.body, "
+            "author = EXCLUDED.author, "
+            "state = EXCLUDED.state, "
+            "labels = EXCLUDED.labels, "
+            "is_pull_request = EXCLUDED.is_pull_request, "
+            "url = EXCLUDED.url, "
+            "updated_at = NOW() "
+            "RETURNING id, forge, repository, issue_number, sync_issue_number, "
+            "title, body, author, state, labels, is_pull_request, url, "
+            "created_at, updated_at"
+        )
+        params = (
+            forge,
+            repository,
+            issue_number,
+            sync_issue_number,
+            title,
+            body,
+            author,
+            state,
+            json.dumps(list(normalized_labels)),
+            is_pull_request,
+            url,
+        )
+        with transaction(self._connection):
+            cursor = self._connection.cursor()
+            try:
+                cursor.execute(query, params)
+                row = cursor.fetchone()
+            finally:
+                cursor.close()
+        if row is None:
+            raise PersistenceError("Aucune ligne retournée lors de l'upsert d'issue.")
+        return _row_to_issue(row)
+
+    def get_issue(
+        self,
+        *,
+        forge: str,
+        repository: str,
+        issue_number: int,
+    ) -> TrackedIssueRecord | None:
+        """Retourne une issue suivie ou ``None`` si elle est absente."""
+        require_choice(forge, allowed=VALID_FORGES, field_name="forge")
+        require_non_empty_str(repository, field_name="repository")
+        require_positive_int(issue_number, field_name="issue_number")
+
+        cursor = self._connection.cursor()
+        try:
+            cursor.execute(
+                "SELECT id, forge, repository, issue_number, sync_issue_number, "
+                "title, body, author, state, labels, is_pull_request, url, "
+                "created_at, updated_at "
+                "FROM tracked_issues "
+                "WHERE forge = %s AND repository = %s AND issue_number = %s",
+                (forge, repository, issue_number),
+            )
+            row = cursor.fetchone()
+        finally:
+            cursor.close()
+        return None if row is None else _row_to_issue(row)
+
+    def find_issues_by_sync_number(
+        self,
+        *,
+        repository: str,
+        sync_issue_number: int,
+        forge: str | None = None,
+    ) -> list[TrackedIssueRecord]:
+        """Recherche les issues associées à un numéro GitHub issu d'une clé de synchronisation."""
+        require_non_empty_str(repository, field_name="repository")
+        require_positive_int(sync_issue_number, field_name="sync_issue_number")
+
+        clauses = ["repository = %s", "sync_issue_number = %s"]
+        params: list[Any] = [repository, sync_issue_number]
+        if forge is not None:
+            require_choice(forge, allowed=VALID_FORGES, field_name="forge")
+            clauses.append("forge = %s")
+            params.append(forge)
+
+        query = (
+            "SELECT id, forge, repository, issue_number, sync_issue_number, "
+            "title, body, author, state, labels, is_pull_request, url, "
+            "created_at, updated_at "
+            "FROM tracked_issues "
+            f"WHERE {' AND '.join(clauses)} "
+            "ORDER BY forge ASC, issue_number ASC"
+        )
+        cursor = self._connection.cursor()
+        try:
+            cursor.execute(query, tuple(params))
+            rows = cursor.fetchall()
+        finally:
+            cursor.close()
+        return [_row_to_issue(row) for row in rows]
+
+    def list_issues(
+        self,
+        *,
+        forge: str | None = None,
+        repository: str | None = None,
+        state: str | None = None,
+    ) -> list[TrackedIssueRecord]:
+        """Liste les issues suivies selon des filtres optionnels."""
+        clauses: list[str] = []
+        params: list[Any] = []
+        if forge is not None:
+            require_choice(forge, allowed=VALID_FORGES, field_name="forge")
+            clauses.append("forge = %s")
+            params.append(forge)
+        if repository is not None:
+            require_non_empty_str(repository, field_name="repository")
+            clauses.append("repository = %s")
+            params.append(repository)
+        if state is not None:
+            require_choice(state, allowed=VALID_ISSUE_STATES, field_name="state")
+            clauses.append("state = %s")
+            params.append(state)
+
+        where_sql = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        query = (
+            "SELECT id, forge, repository, issue_number, sync_issue_number, "
+            "title, body, author, state, labels, is_pull_request, url, "
+            "created_at, updated_at "
+            f"FROM tracked_issues{where_sql} "
+            "ORDER BY forge ASC, repository ASC, issue_number ASC"
+        )
+        cursor = self._connection.cursor()
+        try:
+            cursor.execute(query, tuple(params) if params else None)
+            rows = cursor.fetchall()
+        finally:
+            cursor.close()
+        return [_row_to_issue(row) for row in rows]
+
+    def upsert_pull_request(
+        self,
+        *,
+        forge: str,
+        repository: str,
+        pr_number: int,
+        title: str,
+        head_branch: str,
+        base_branch: str,
+        state: str = "open",
+        issue_id: int | None = None,
+        head_sha: str | None = None,
+        url: str | None = None,
+    ) -> TrackedPullRequestRecord:
+        """Insère ou met à jour une pull request avec ``head_branch != base_branch``."""
+        require_choice(forge, allowed=VALID_FORGES, field_name="forge")
+        require_non_empty_str(repository, field_name="repository")
+        require_positive_int(pr_number, field_name="pr_number")
+        if not isinstance(title, str):
+            raise InvalidPersistenceDataError("Le champ 'title' doit être une chaîne.")
+        require_distinct_branches(
+            head_branch=head_branch,
+            base_branch=base_branch,
+        )
+        require_choice(state, allowed=VALID_PR_STATES, field_name="state")
+        if issue_id is not None:
+            require_positive_int(issue_id, field_name="issue_id")
+        require_optional_sha40(head_sha, field_name="head_sha")
+        if url is not None:
+            require_non_empty_str(url, field_name="url")
+
+        query = (
+            "INSERT INTO tracked_pull_requests ("
+            "forge, repository, pr_number, issue_id, title, head_branch, "
+            "base_branch, head_sha, state, url"
+            ") VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            "ON CONFLICT (forge, repository, pr_number) DO UPDATE SET "
+            "issue_id = EXCLUDED.issue_id, "
+            "title = EXCLUDED.title, "
+            "head_branch = EXCLUDED.head_branch, "
+            "base_branch = EXCLUDED.base_branch, "
+            "head_sha = EXCLUDED.head_sha, "
+            "state = EXCLUDED.state, "
+            "url = EXCLUDED.url, "
+            "updated_at = NOW() "
+            "RETURNING id, forge, repository, pr_number, issue_id, title, "
+            "head_branch, base_branch, head_sha, state, url, created_at, updated_at"
+        )
+        params = (
+            forge,
+            repository,
+            pr_number,
+            issue_id,
+            title,
+            head_branch,
+            base_branch,
+            head_sha,
+            state,
+            url,
+        )
+        with transaction(self._connection):
+            cursor = self._connection.cursor()
+            try:
+                cursor.execute(query, params)
+                row = cursor.fetchone()
+            finally:
+                cursor.close()
+        if row is None:
+            raise PersistenceError(
+                "Aucune ligne retournée lors de l'upsert de pull request."
+            )
+        return _row_to_pull_request(row)
+
+    def get_pull_request(
+        self,
+        *,
+        forge: str,
+        repository: str,
+        pr_number: int,
+    ) -> TrackedPullRequestRecord | None:
+        """Retourne une pull request suivie ou ``None`` si elle est absente."""
+        require_choice(forge, allowed=VALID_FORGES, field_name="forge")
+        require_non_empty_str(repository, field_name="repository")
+        require_positive_int(pr_number, field_name="pr_number")
+
+        cursor = self._connection.cursor()
+        try:
+            cursor.execute(
+                "SELECT id, forge, repository, pr_number, issue_id, title, "
+                "head_branch, base_branch, head_sha, state, url, created_at, updated_at "
+                "FROM tracked_pull_requests "
+                "WHERE forge = %s AND repository = %s AND pr_number = %s",
+                (forge, repository, pr_number),
+            )
+            row = cursor.fetchone()
+        finally:
+            cursor.close()
+        return None if row is None else _row_to_pull_request(row)
+
+    def record_execution_run(
+        self,
+        *,
+        issue_id: int,
+        adapter_name: str,
+        branch: str,
+        base_branch: str,
+        status: str,
+        executed: bool,
+        summary: str,
+        pull_request_id: int | None = None,
+        reference_url: str | None = None,
+        verifications: Sequence[VerificationEvidenceInput] = (),
+    ) -> ExecutionRunRecord:
+        """Enregistre atomiquement une exécution et ses preuves de vérification."""
+        require_positive_int(issue_id, field_name="issue_id")
+        require_non_empty_str(adapter_name, field_name="adapter_name")
+        require_distinct_branches(
+            head_branch=branch,
+            base_branch=base_branch,
+            head_field="branch",
+            base_field="base_branch",
+        )
+        require_choice(status, allowed=VALID_EXECUTION_STATUSES, field_name="status")
+        require_strict_bool(executed, field_name="executed")
+        require_non_empty_str(summary, field_name="summary")
+        if pull_request_id is not None:
+            require_positive_int(pull_request_id, field_name="pull_request_id")
+        if reference_url is not None:
+            require_non_empty_str(reference_url, field_name="reference_url")
+
+        verification_items = tuple(verifications)
+        if not all(
+            isinstance(item, VerificationEvidenceInput) for item in verification_items
+        ):
+            raise InvalidPersistenceDataError(
+                "Chaque vérification doit être une instance de VerificationEvidenceInput."
+            )
+
+        run_query = (
+            "INSERT INTO execution_runs ("
+            "issue_id, pull_request_id, adapter_name, branch, base_branch, "
+            "status, executed, summary, reference_url"
+            ") VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            "RETURNING id, issue_id, pull_request_id, adapter_name, branch, "
+            "base_branch, status, executed, summary, reference_url, created_at"
+        )
+        evidence_query = (
+            "INSERT INTO verification_evidences ("
+            "execution_run_id, check_name, outcome, summary, reference"
+            ") VALUES (%s, %s, %s, %s, %s) "
+            "RETURNING id, execution_run_id, check_name, outcome, summary, "
+            "reference, recorded_at"
+        )
+        with transaction(self._connection):
+            cursor = self._connection.cursor()
+            try:
+                cursor.execute(
+                    run_query,
+                    (
+                        issue_id,
+                        pull_request_id,
+                        adapter_name,
+                        branch,
+                        base_branch,
+                        status,
+                        executed,
+                        summary,
+                        reference_url,
+                    ),
+                )
+                run_row = cursor.fetchone()
+                if run_row is None:
+                    raise PersistenceError(
+                        "Aucune ligne retournée lors de l'enregistrement de l'exécution."
+                    )
+                run_id = int(run_row[0])
+                recorded_evidences: list[VerificationEvidenceRecord] = []
+                for item in verification_items:
+                    cursor.execute(
+                        evidence_query,
+                        (
+                            run_id,
+                            item.check_name,
+                            item.outcome,
+                            item.summary,
+                            item.reference,
+                        ),
+                    )
+                    ev_row = cursor.fetchone()
+                    if ev_row is None:
+                        raise PersistenceError(
+                            "Aucune ligne retournée lors de l'enregistrement d'une vérification."
+                        )
+                    recorded_evidences.append(_row_to_verification(ev_row))
+            finally:
+                cursor.close()
+
+        return _row_to_execution_run(
+            run_row,
+            verifications=tuple(recorded_evidences),
+        )
+
+    def list_verification_evidences(
+        self,
+        *,
+        execution_run_id: int,
+    ) -> list[VerificationEvidenceRecord]:
+        """Retourne les preuves de vérification d'une exécution donnée."""
+        require_positive_int(execution_run_id, field_name="execution_run_id")
+
+        cursor = self._connection.cursor()
+        try:
+            cursor.execute(
+                "SELECT id, execution_run_id, check_name, outcome, summary, "
+                "reference, recorded_at "
+                "FROM verification_evidences "
+                "WHERE execution_run_id = %s "
+                "ORDER BY recorded_at ASC, id ASC",
+                (execution_run_id,),
+            )
+            rows = cursor.fetchall()
+        finally:
+            cursor.close()
+        return [_row_to_verification(row) for row in rows]
+
+    def list_execution_runs(
+        self,
+        *,
+        issue_id: int,
+        include_verifications: bool = True,
+    ) -> list[ExecutionRunRecord]:
+        """Retourne les exécutions associées à une issue, des plus récentes aux plus anciennes."""
+        require_positive_int(issue_id, field_name="issue_id")
+        require_strict_bool(
+            include_verifications,
+            field_name="include_verifications",
+        )
+
+        cursor = self._connection.cursor()
+        try:
+            cursor.execute(
+                "SELECT id, issue_id, pull_request_id, adapter_name, branch, "
+                "base_branch, status, executed, summary, reference_url, created_at "
+                "FROM execution_runs "
+                "WHERE issue_id = %s "
+                "ORDER BY created_at DESC, id DESC",
+                (issue_id,),
+            )
+            run_rows = cursor.fetchall()
+        finally:
+            cursor.close()
+
+        results: list[ExecutionRunRecord] = []
+        for row in run_rows:
+            run_id = int(row[0])
+            evidences = (
+                tuple(self.list_verification_evidences(execution_run_id=run_id))
+                if include_verifications
+                else ()
+            )
+            results.append(_row_to_execution_run(row, verifications=evidences))
+        return results
+
+    def record_closure_proof(
+        self,
+        *,
+        issue_id: int,
+        summary: str,
+        valid: bool,
+        pull_request_id: int | None = None,
+        commit_sha: str | None = None,
+        reasons: Sequence[str] = (),
+    ) -> ClosureProofRecord:
+        """Enregistre une preuve de clôture sans jamais fermer automatiquement l'issue."""
+        require_positive_int(issue_id, field_name="issue_id")
+        require_non_empty_str(summary, field_name="summary")
+        require_strict_bool(valid, field_name="valid")
+        if pull_request_id is not None:
+            require_positive_int(pull_request_id, field_name="pull_request_id")
+        require_optional_sha40(commit_sha, field_name="commit_sha")
+        normalized_reasons = _normalize_str_sequence(reasons, field_name="reasons")
+
+        query = (
+            "INSERT INTO closure_proofs ("
+            "issue_id, pull_request_id, summary, commit_sha, valid, "
+            "closes_automatically, reasons"
+            ") VALUES (%s, %s, %s, %s, %s, FALSE, %s::jsonb) "
+            "RETURNING id, issue_id, pull_request_id, summary, commit_sha, "
+            "valid, closes_automatically, reasons, recorded_at"
+        )
+        params = (
+            issue_id,
+            pull_request_id,
+            summary,
+            commit_sha,
+            valid,
+            json.dumps(list(normalized_reasons)),
+        )
+        with transaction(self._connection):
+            cursor = self._connection.cursor()
+            try:
+                cursor.execute(query, params)
+                row = cursor.fetchone()
+            finally:
+                cursor.close()
+        if row is None:
+            raise PersistenceError(
+                "Aucune ligne retournée lors de l'enregistrement de la preuve de clôture."
+            )
+        return _row_to_closure_proof(row)
+
+    def list_closure_proofs(self, *, issue_id: int) -> list[ClosureProofRecord]:
+        """Retourne les preuves de clôture enregistrées pour une issue."""
+        require_positive_int(issue_id, field_name="issue_id")
+
+        cursor = self._connection.cursor()
+        try:
+            cursor.execute(
+                "SELECT id, issue_id, pull_request_id, summary, commit_sha, "
+                "valid, closes_automatically, reasons, recorded_at "
+                "FROM closure_proofs "
+                "WHERE issue_id = %s "
+                "ORDER BY recorded_at DESC, id DESC",
+                (issue_id,),
+            )
+            rows = cursor.fetchall()
+        finally:
+            cursor.close()
+        return [_row_to_closure_proof(row) for row in rows]
