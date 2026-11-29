@@ -9,3 +9,4 @@ Structure minimale et couche d'abstraction forge (`brain_core.forge`) sans appel
 - [Faits durables](docs/faits-durables.md)
 - [Contrat de la couche forge](docs/forge.md)
 - [Autonomie](docs/autonomie.md)
+- [Lecture périodique](docs/lecture.md)
