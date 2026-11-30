@@ -1,20 +1,29 @@
 """Commande de lecture périodique, puis un passage par lecture non arrêtée.
 
-La forge et, le cas échéant, la connexion sont injectées. La commande
-n'ouvre pas de transport, n'ouvre pas de base d'elle-même et ne ferme
-pas d'issue. Sans adaptateur, l'orchestrateur conserve l'adaptateur nul.
+Si une forge est injectée, elle est utilisée telle quelle et aucun appel
+réseau n'a lieu. Sinon, quand le propriétaire, le dépôt et le jeton sont
+fournis, la commande construit un GitHubForge avec le transport HTTP.
+La commande n'ouvre pas de base d'elle-même et ne ferme pas d'issue.
+Sans adaptateur, l'orchestrateur conserve l'adaptateur nul.
 Avant d'appeler l'adaptateur, le passage lit la politique. Tant que
 l'action code est A0, il prépare et s'arrête.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+import os
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from brain_core.autonomy import AutonomyLevel, parse_policy
+from brain_core.forge.github import (
+    GITHUB_TOKEN_ENV_VAR,
+    GitHubForge,
+    GitHubTransport,
+    github_http_transport,
+)
 from brain_core.forge.ports import Forge
 from brain_core.lecture import (
     DEFAULT_READ_INTERVAL,
@@ -171,10 +180,55 @@ def run(
     )
 
 
+def resolve_forge(
+    forge: Forge | None = None,
+    *,
+    owner: str | None = None,
+    repository: str | None = None,
+    token: str | None = None,
+    environ: Mapping[str, str] | None = None,
+    transport: GitHubTransport | None = None,
+) -> tuple[Forge, str]:
+    """Choisit la forge de la commande sans ouvrir le réseau ici.
+
+    Une forge injectée est rendue telle quelle. Sans forge, le propriétaire,
+    le dépôt et le jeton (argument ou ``GITHUB_TOKEN``) permettent de
+    construire un GitHubForge. Le transport par défaut est celui de
+    l'API publique ; un essai peut en fournir un autre.
+    """
+    if forge is not None:
+        if not isinstance(repository, str) or not repository.strip():
+            raise SystemExit(2)
+        return forge, repository
+    if (
+        not isinstance(owner, str)
+        or not owner.strip()
+        or not isinstance(repository, str)
+        or not repository.strip()
+        or not _token_provided(token, environ)
+    ):
+        raise SystemExit(2)
+    chosen = github_http_transport if transport is None else transport
+    if not callable(chosen):
+        raise TypeError("Le transport GitHub doit être appelable.")
+    built = GitHubForge(
+        owner=owner,
+        repo=repository,
+        transport=chosen,
+        token=token,
+        environ=environ,
+    )
+    return built, f"{owner.strip()}/{repository.strip()}"
+
+
 def main(
     forge: Forge | None = None,
     *,
     repository: str | None = None,
+    owner: str | None = None,
+    token: str | None = None,
+    environ: Mapping[str, str] | None = None,
+    transport: GitHubTransport | None = None,
     interval: timedelta | None = None,
     sleep: Callable[[timedelta], None] | None = None,
     clock: Callable[[], datetime] | None = None,
@@ -183,12 +237,18 @@ def main(
     policy_text: str | None = None,
     connection: ConnectionProtocol | None = None,
 ) -> None:
-    """Point d'entrée installable. Sans forge injectée, aucun appel n'est fait."""
-    if forge is None or repository is None:
-        raise SystemExit(2)
-    run(
+    """Point d'entrée installable. Sans forge ni jeton, aucun appel n'est fait."""
+    chosen, repository_name = resolve_forge(
         forge,
+        owner=owner,
         repository=repository,
+        token=token,
+        environ=environ,
+        transport=transport,
+    )
+    run(
+        chosen,
+        repository=repository_name,
         interval=interval,
         sleep=sleep,
         clock=clock,
@@ -197,6 +257,14 @@ def main(
         policy_text=policy_text,
         connection=connection,
     )
+
+
+def _token_provided(token: str | None, environ: Mapping[str, str] | None) -> bool:
+    if isinstance(token, str) and bool(token.strip()):
+        return True
+    env = os.environ if environ is None else environ
+    value = env.get(GITHUB_TOKEN_ENV_VAR, "")
+    return isinstance(value, str) and bool(value.strip())
 
 
 def _default_policy_text() -> str:

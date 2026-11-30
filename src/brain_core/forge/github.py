@@ -1,13 +1,20 @@
 """Adaptateur GitHub par délégation à un transport injecté.
 
-Aucun appel réseau n'est effectué par défaut. Le jeton provient uniquement de
-l'argument fourni ou de la variable d'environnement ``GITHUB_TOKEN`` au moment
-de l'appel, jamais d'une constante, et n'est jamais journalisé.
+``GitHubForge`` construit la requête et la donne à une fonction. Sans cette
+fonction, aucun appel n'a lieu. ``github_http_transport`` envoie une requête
+déjà préparée à l'API publique et rend le JSON reçu. Le jeton provient
+uniquement de l'argument ou de la variable d'environnement ``GITHUB_TOKEN``
+au moment de l'appel, jamais d'une constante. Il n'est ni journalisé, ni
+placé dans une représentation.
 """
 
 from __future__ import annotations
 
+import json
 import os
+import urllib.error
+import urllib.parse
+import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -26,6 +33,13 @@ GITHUB_TOKEN_ENV_VAR = "GITHUB_TOKEN"
 
 class MissingGitHubTokenError(ForgeError):
     """Levée lorsqu'aucun jeton GitHub n'est disponible au moment de l'appel."""
+
+
+class GitHubApiError(ForgeError):
+    """Erreur d'appel, sans reprendre le jeton dans le message."""
+
+
+_PUBLIC_API = "https://api.github.com"
 
 
 @dataclass(frozen=True)
@@ -51,6 +65,107 @@ class TransportRequest:
 
 
 GitHubTransport = Callable[[TransportRequest], Any]
+
+
+def join(base: str, path: str) -> str:
+    """Joint la base de l'API publique et le chemin déjà construit."""
+    if path.startswith(("http://", "https://", "//")):
+        raise ForgeError("Le transport n'accepte qu'un chemin déjà préparé.")
+    left = base if base.endswith("/") else f"{base}/"
+    right = path[1:] if path.startswith("/") else path
+    return urllib.parse.urljoin(left, right)
+
+
+def github_http_transport(
+    request: TransportRequest,
+    *,
+    opener: Callable[[urllib.request.Request], Any] | None = None,
+) -> Any:
+    """Envoie la requête déjà préparée.
+
+    L'envoi réel construit ``urllib.request.Request`` puis appelle ``urlopen``
+    et lit le corps. Une réponse HTTP en erreur rend quand même le statut et
+    le corps. Une autre erreur devient une exception dont le message ne
+    contient pas le jeton. L'ouvreur injecté sert aux essais : aucun essai
+    n'ouvre de connexion.
+    """
+    if not isinstance(request, TransportRequest):
+        raise TypeError("Le transport attend une requête déjà préparée.")
+    url = join(_PUBLIC_API, request.path)
+    if request.params:
+        url = f"{url}?{urllib.parse.urlencode(request.params)}"
+    headers = {str(key): str(value) for key, value in request.headers.items()}
+    data: bytes | None = None
+    if request.json_body is not None:
+        data = json.dumps(request.json_body).encode("utf-8")
+        headers.setdefault("Content-Type", "application/json")
+    http_request = urllib.request.Request(
+        url,
+        data=data,
+        headers=headers,
+        method=request.method,
+    )
+    secret = _secret_from_headers(request.headers)
+    send = urllib.request.urlopen if opener is None else opener
+    response: Any = None
+    try:
+        response = send(http_request)
+        raw = response.read()
+    except urllib.error.HTTPError as exc:
+        return _http_error_result(exc, secret)
+    except Exception as exc:
+        raise GitHubApiError(_redact(str(exc), secret)) from None
+    finally:
+        closer = getattr(response, "close", None)
+        if callable(closer):
+            closer()
+    try:
+        parsed: Any = json.loads(_as_text(raw))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise GitHubApiError(_redact(str(exc), secret)) from None
+    return parsed
+
+
+def _http_error_result(exc: urllib.error.HTTPError, secret: str) -> dict[str, Any]:
+    try:
+        raw = exc.read()
+    except Exception as read_error:
+        raise GitHubApiError(_redact(str(read_error), secret)) from None
+    finally:
+        exc.close()
+    try:
+        body = _as_text(raw)
+    except UnicodeDecodeError as decode_error:
+        raise GitHubApiError(_redact(str(decode_error), secret)) from None
+    return {"status": int(exc.code), "body": body}
+
+
+def _as_text(raw: object) -> str:
+    if isinstance(raw, str):
+        return raw
+    if isinstance(raw, bytes):
+        return raw.decode("utf-8")
+    if isinstance(raw, bytearray | memoryview):
+        return bytes(raw).decode("utf-8")
+    raise GitHubApiError("Le corps reçu n'est pas un texte.")
+
+
+def _secret_from_headers(headers: Mapping[str, str]) -> str:
+    for key, value in headers.items():
+        if str(key).lower() != "authorization":
+            continue
+        text = str(value).strip()
+        prefix = "bearer "
+        if text.lower().startswith(prefix):
+            return text[len(prefix):].strip()
+        return text
+    return ""
+
+
+def _redact(message: str, secret: str) -> str:
+    if not secret:
+        return message
+    return message.replace(secret, "***")
 
 
 def _parse_github_issue(raw: Mapping[str, Any]) -> ForgeIssue:
