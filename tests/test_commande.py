@@ -1,0 +1,214 @@
+"""Tests hors réseau de la commande brain-lecture."""
+
+from __future__ import annotations
+
+import ast
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from brain_core.commande import main, run
+from brain_core.contracts import (
+    DEFAULT_AUTHORIZED_AUTHOR,
+    MISSION_GO_LABEL,
+    STOP_LABEL,
+    ExecutionStatus,
+)
+from brain_core.forge.ports import ForgeError, ForgeIssue
+from brain_core.lecture import DEFAULT_READ_INTERVAL, HaltCause
+
+
+ROOT = Path(__file__).resolve().parents[1]
+REPO = "depot/public"
+EPOCH = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+
+class FixedClock:
+    def __call__(self) -> datetime:
+        return EPOCH
+
+
+class ScriptedForge:
+    """Forge en mémoire. Chaque lecture consomme un jeu d'issues."""
+
+    def __init__(self, rounds: list[list[ForgeIssue]], log: list[object]) -> None:
+        self._rounds = rounds
+        self._index = 0
+        self._current: list[ForgeIssue] = []
+        self.log = log
+
+    def list_issues(self, *, state: str = "open", labels: object = None) -> list[ForgeIssue]:
+        del labels
+        self.log.append("list")
+        self._current = self._rounds[self._index]
+        self._index += 1
+        return [issue for issue in self._current if issue.state == state]
+
+    def get_issue(self, number: int) -> ForgeIssue:
+        self.log.append("get")
+        for issue in self._current:
+            if issue.number == number:
+                return issue
+        raise ForgeError("absente")
+
+
+class RecordingAdapter:
+    def __init__(self, log: list[object]) -> None:
+        self.log = log
+        self.calls = 0
+
+    @property
+    def name(self) -> str:
+        return "enregistre"
+
+    def execute(self, request: object) -> object:
+        self.calls += 1
+        self.log.append("tick")
+        from brain_core.contracts import ExecutionRequest, ExecutionResult
+
+        if not isinstance(request, ExecutionRequest):
+            raise AssertionError("demande inattendue")
+        return ExecutionResult(
+            issue=request.mission.issue,
+            status=ExecutionStatus.SUCCEEDED,
+            executed=True,
+            summary="Passage enregistré.",
+        )
+
+
+def _issue(number: int, labels: tuple[str, ...]) -> ForgeIssue:
+    return ForgeIssue(
+        number=number,
+        title="Mission publique",
+        body="Description publique.",
+        author=DEFAULT_AUTHORIZED_AUTHOR,
+        state="open",
+        labels=labels,
+    )
+
+
+def _sleep(log: list[object]) -> object:
+    def sleeper(duration: timedelta) -> None:
+        log.append(("sleep", duration))
+
+    return sleeper
+
+
+class TestLectureCommand(unittest.TestCase):
+    def test_reads_then_ticks_and_stops_on_the_existing_stop_label(self) -> None:
+        log: list[object] = []
+        interval = timedelta(seconds=7)
+        forge = ScriptedForge(
+            [
+                [_issue(1, (MISSION_GO_LABEL,))],
+                [_issue(2, (STOP_LABEL,))],
+            ],
+            log,
+        )
+        adapter = RecordingAdapter(log)
+        result = run(
+            forge,
+            repository=REPO,
+            interval=interval,
+            sleep=_sleep(log),
+            clock=FixedClock(),
+            adapter=adapter,
+        )
+        self.assertEqual(
+            log,
+            ["list", "get", "tick", ("sleep", interval), "list", "get"],
+        )
+        self.assertEqual(adapter.calls, 1)
+        self.assertTrue(result.halted)
+        self.assertEqual(result.halt_cause, HaltCause.STOP_ISSUE)
+        self.assertEqual(result.interval, interval)
+        self.assertEqual(len(result.cycles), 2)
+        self.assertEqual(len(result.ticks), 1)
+        self.assertFalse(result.cycles[0].halted)
+        self.assertTrue(result.cycles[1].halted)
+        self.assertEqual(result.ticks[0].execution is None, False)
+        self.assertEqual(result.ticks[0].execution.summary, "Passage enregistré.")  # type: ignore[union-attr]
+
+    def test_stop_on_the_first_reading_does_not_tick_or_wait(self) -> None:
+        log: list[object] = []
+        forge = ScriptedForge([[_issue(4, (STOP_LABEL,))]], log)
+        result = run(
+            forge,
+            repository=REPO,
+            interval=timedelta(seconds=3),
+            sleep=_sleep(log),
+            clock=FixedClock(),
+        )
+        self.assertEqual(log, ["list", "get"])
+        self.assertEqual(result.ticks, ())
+        self.assertEqual(result.halt_cause, HaltCause.STOP_ISSUE)
+
+    def test_default_interval_is_five_minutes_and_wait_uses_only_that_duration(self) -> None:
+        log: list[object] = []
+        forge = ScriptedForge(
+            [
+                [_issue(1, (MISSION_GO_LABEL,))],
+                [_issue(9, (STOP_LABEL,))],
+            ],
+            log,
+        )
+        result = run(
+            forge,
+            repository=REPO,
+            sleep=_sleep(log),
+            clock=FixedClock(),
+        )
+        self.assertEqual(DEFAULT_READ_INTERVAL, timedelta(minutes=5))
+        self.assertEqual(result.interval, DEFAULT_READ_INTERVAL)
+        self.assertIn(("sleep", DEFAULT_READ_INTERVAL), log)
+        self.assertNotIn(("sleep", timedelta(minutes=1)), log)
+        self.assertEqual(result.ticks[0].execution.status, ExecutionStatus.NOOP)  # type: ignore[union-attr]
+        self.assertIn("nul", result.ticks[0].execution.summary)  # type: ignore[union-attr]
+
+    def test_read_error_stops_without_a_tick(self) -> None:
+        log: list[object] = []
+
+        class FailingForge(ScriptedForge):
+            def list_issues(self, *, state: str = "open", labels: object = None) -> list[ForgeIssue]:
+                del state, labels
+                self.log.append("list")
+                raise ForgeError("lecture impossible")
+
+        result = run(
+            FailingForge([], log),
+            repository=REPO,
+            sleep=_sleep(log),
+            clock=FixedClock(),
+        )
+        self.assertEqual(log, ["list"])
+        self.assertEqual(result.halt_cause, HaltCause.READ_ERROR)
+        self.assertEqual(result.ticks, ())
+
+    def test_entry_point_without_a_forge_makes_no_call(self) -> None:
+        with self.assertRaises(SystemExit) as caught:
+            main()
+        self.assertEqual(caught.exception.code, 2)
+
+    def test_sources_do_not_open_a_client_or_the_harness(self) -> None:
+        path = ROOT / "src" / "brain_core" / "commande.py"
+        content = path.read_text(encoding="utf-8")
+        tree = ast.parse(content)
+        modules: list[str] = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                modules.extend(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                modules.append(node.module or "")
+        joined = " ".join(modules)
+        self.assertNotIn("harnais", joined)
+        self.assertNotIn("gitea", joined)
+        self.assertNotIn("persistence", joined)
+        self.assertNotIn("urllib", joined)
+        self.assertNotIn("socket", content)
+        self.assertNotIn("webhook", content.lower())
+        project = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn('brain-lecture = "brain_core.commande:main"', project)
+
+
+if __name__ == "__main__":
+    unittest.main()
