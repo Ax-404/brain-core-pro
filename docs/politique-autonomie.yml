@@ -1,2 +1,10 @@
 palier_par_defaut: A0
 auto_merge: false
+issue: A0
+code: A0
+approve: A0
+merge: A0
+deploy: A0
+policy_change: A0
+scope_change: A0
+mission_launch: A0

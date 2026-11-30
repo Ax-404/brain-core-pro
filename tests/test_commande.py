@@ -6,6 +6,7 @@ import ast
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 
 from brain_core.commande import main, run
 from brain_core.contracts import (
@@ -87,6 +88,60 @@ def _issue(number: int, labels: tuple[str, ...]) -> ForgeIssue:
     )
 
 
+def _policy(*, code: str = "A0") -> str:
+    return (
+        "palier_par_defaut: A0\n"
+        "auto_merge: false\n"
+        "issue: A0\n"
+        f"code: {code}\n"
+        "approve: A0\n"
+        "merge: A0\n"
+        "deploy: A0\n"
+        "policy_change: A0\n"
+        "scope_change: A0\n"
+        "mission_launch: A0\n"
+    )
+
+
+class _FakeCursor:
+    def __init__(self, conn: _FakeConnection) -> None:
+        self._conn = conn
+        self._rows: list[tuple[Any, ...]] = []
+
+    def execute(self, query: str, params: Any = None) -> None:
+        self._conn.queries.append((query, params))
+        self._rows = self._conn.queued.pop(0) if self._conn.queued else []
+
+    def fetchone(self) -> tuple[Any, ...] | None:
+        return self._rows[0] if self._rows else None
+
+    def fetchall(self) -> list[tuple[Any, ...]]:
+        return list(self._rows)
+
+    def close(self) -> None:
+        return None
+
+
+class _FakeConnection:
+    def __init__(self, queued: list[list[tuple[Any, ...]]]) -> None:
+        self.queued = queued
+        self.queries: list[tuple[str, Any]] = []
+        self.commits = 0
+        self.rollbacks = 0
+
+    def cursor(self) -> _FakeCursor:
+        return _FakeCursor(self)
+
+    def commit(self) -> None:
+        self.commits += 1
+
+    def rollback(self) -> None:
+        self.rollbacks += 1
+
+    def close(self) -> None:
+        return None
+
+
 def _sleep(log: list[object]) -> object:
     def sleeper(duration: timedelta) -> None:
         log.append(("sleep", duration))
@@ -113,6 +168,7 @@ class TestLectureCommand(unittest.TestCase):
             sleep=_sleep(log),
             clock=FixedClock(),
             adapter=adapter,
+            policy_text=_policy(code="A2"),
         )
         self.assertEqual(
             log,
@@ -157,6 +213,7 @@ class TestLectureCommand(unittest.TestCase):
             repository=REPO,
             sleep=_sleep(log),
             clock=FixedClock(),
+            policy_text=_policy(code="A2"),
         )
         self.assertEqual(DEFAULT_READ_INTERVAL, timedelta(minutes=5))
         self.assertEqual(result.interval, DEFAULT_READ_INTERVAL)
@@ -184,6 +241,92 @@ class TestLectureCommand(unittest.TestCase):
         self.assertEqual(result.halt_cause, HaltCause.READ_ERROR)
         self.assertEqual(result.ticks, ())
 
+    def test_a0_prepares_and_does_not_call_the_adapter(self) -> None:
+        log: list[object] = []
+        forge = ScriptedForge([[_issue(1, (MISSION_GO_LABEL,))]], log)
+        adapter = RecordingAdapter(log)
+        result = run(
+            forge,
+            repository=REPO,
+            sleep=_sleep(log),
+            clock=FixedClock(),
+            adapter=adapter,
+            policy_text=_policy(code="A0"),
+        )
+        self.assertEqual(log, ["list", "get"])
+        self.assertEqual(adapter.calls, 0)
+        self.assertTrue(result.prepared)
+        self.assertFalse(result.launched)
+        self.assertFalse(result.halted)
+        self.assertEqual(result.ticks, ())
+        self.assertIsNone(result.recorded)
+
+    def test_a0_records_the_decision_on_an_injected_connection(self) -> None:
+        log: list[object] = []
+        forge = ScriptedForge([[_issue(1, (MISSION_GO_LABEL,))]], log)
+        adapter = RecordingAdapter(log)
+        now = EPOCH
+        connection = _FakeConnection(
+            [
+                [
+                    (
+                        1,
+                        "github",
+                        REPO,
+                        1,
+                        None,
+                        "Mission publique",
+                        "Description publique.",
+                        DEFAULT_AUTHORIZED_AUTHOR,
+                        "open",
+                        ("brain/mission-go",),
+                        False,
+                        None,
+                        now,
+                        now,
+                    )
+                ],
+                [
+                    (
+                        7,
+                        1,
+                        None,
+                        "passage",
+                        "mission/1",
+                        "main",
+                        "skipped",
+                        False,
+                        "Préparé sans exécution : l'action code est A0.",
+                        None,
+                        now,
+                    )
+                ],
+            ]
+        )
+        result = run(
+            forge,
+            repository=REPO,
+            sleep=_sleep(log),
+            clock=FixedClock(),
+            adapter=adapter,
+            policy_text=_policy(code="A0"),
+            connection=connection,
+        )
+        self.assertEqual(adapter.calls, 0)
+        self.assertTrue(result.prepared)
+        self.assertIsNotNone(result.recorded)
+        self.assertIs(result.recorded.executed, False)  # type: ignore[union-attr]
+        self.assertEqual(result.recorded.status, "skipped")  # type: ignore[union-attr]
+        inserted = [
+            params
+            for query, params in connection.queries
+            if "INSERT INTO execution_runs" in query
+        ]
+        self.assertEqual(len(inserted), 1)
+        self.assertIs(inserted[0][6], False)
+        self.assertGreaterEqual(connection.commits, 1)
+        self.assertEqual(connection.rollbacks, 0)
+
     def test_entry_point_without_a_forge_makes_no_call(self) -> None:
         with self.assertRaises(SystemExit) as caught:
             main()
@@ -202,8 +345,8 @@ class TestLectureCommand(unittest.TestCase):
         joined = " ".join(modules)
         self.assertNotIn("harnais", joined)
         self.assertNotIn("gitea", joined)
-        self.assertNotIn("persistence", joined)
         self.assertNotIn("urllib", joined)
+        self.assertNotIn("open_connection", content)
         self.assertNotIn("socket", content)
         self.assertNotIn("webhook", content.lower())
         project = (ROOT / "pyproject.toml").read_text(encoding="utf-8")

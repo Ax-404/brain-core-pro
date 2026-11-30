@@ -2,6 +2,8 @@
 
 Le palier par défaut est A0. La fusion automatique est refusée : aucune
 valeur vraie n'est acceptée, ni à la construction ni à la lecture du texte.
+La lecture n'applique pas les 10 fusions ni les 3 jours : elle ne change
+aucun palier.
 """
 
 from __future__ import annotations
@@ -13,7 +15,20 @@ from brain_core.autonomy.levels import DEFAULT_AUTONOMY_LEVEL, AutonomyLevel
 from brain_core.autonomy.validation import require_strict_bool
 
 
-_POLICY_KEYS = frozenset({"palier_par_defaut", "auto_merge"})
+_ACTION_ORDER = (
+    "issue",
+    "code",
+    "approve",
+    "merge",
+    "deploy",
+    "policy_change",
+    "scope_change",
+    "mission_launch",
+)
+_FLEXIBLE_ACTIONS = frozenset({"issue", "code", "approve", "merge"})
+_A0_OR_A2 = frozenset({AutonomyLevel.A0, AutonomyLevel.A2})
+_POLICY_KEYS = frozenset({"palier_par_defaut", "auto_merge", *_ACTION_ORDER})
+_DEFAULT_ACTIONS = tuple((name, DEFAULT_AUTONOMY_LEVEL) for name in _ACTION_ORDER)
 
 
 @dataclass(frozen=True)
@@ -22,6 +37,7 @@ class AutonomyPolicy:
 
     level: AutonomyLevel = DEFAULT_AUTONOMY_LEVEL
     auto_merge: bool = False
+    actions: tuple[tuple[str, AutonomyLevel], ...] = _DEFAULT_ACTIONS
 
     def __post_init__(self) -> None:
         if not isinstance(self.level, AutonomyLevel):
@@ -31,19 +47,38 @@ class AutonomyPolicy:
         require_strict_bool(self.auto_merge, field_name="auto_merge")
         if self.auto_merge is not False:
             raise InvalidAutonomyError("La fusion automatique est interdite.")
+        if (
+            not isinstance(self.actions, tuple)
+            or len(self.actions) != len(_ACTION_ORDER)
+        ):
+            raise InvalidAutonomyError("Les paliers par action sont invalides.")
+        for index, (name, level) in enumerate(self.actions):
+            if name != _ACTION_ORDER[index] or not isinstance(level, AutonomyLevel):
+                raise InvalidAutonomyError("Les paliers par action sont invalides.")
+            _require_action_level(name, level)
+
+    def level_for(self, action: str) -> AutonomyLevel:
+        """Retourne le palier écrit pour une action connue."""
+        for name, level in self.actions:
+            if name == action:
+                return level
+        raise InvalidAutonomyError("Action de politique inconnue.")
 
 
 def parse_policy(text: str) -> AutonomyPolicy:
     """Lit un texte de politique limité aux clés connues.
 
     Les clés absentes valent A0 et ``auto_merge: false``. Toute demande de
-    fusion automatique est rejetée. Cette lecture n'applique aucune montée.
+    fusion automatique est rejetée. ``issue``, ``code``, ``approve`` et
+    ``merge`` acceptent A0 ou A2. Les quatre autres actions n'acceptent
+    que A0. Cette lecture n'applique aucune montée.
     """
     if not isinstance(text, str):
         raise InvalidAutonomyError("La politique doit être un texte.")
 
     found_level: AutonomyLevel | None = None
     found_auto_merge: bool | None = None
+    found_actions: dict[str, AutonomyLevel] = {}
     seen: set[str] = set()
     for line_number, raw_line in enumerate(text.splitlines(), start=1):
         line = raw_line.strip()
@@ -72,12 +107,46 @@ def parse_policy(text: str) -> AutonomyPolicy:
                 raise InvalidAutonomyError(
                     f"Palier de politique inconnu ({line_number})."
                 ) from exc
-        elif value != "false":
-            raise InvalidAutonomyError("La fusion automatique est interdite.")
-        else:
+        elif key == "auto_merge":
+            if value != "false":
+                raise InvalidAutonomyError("La fusion automatique est interdite.")
             found_auto_merge = False
+        else:
+            found_actions[key] = _parse_action_value(key, value, line_number)
 
+    actions = tuple(
+        (name, found_actions.get(name, DEFAULT_AUTONOMY_LEVEL))
+        for name in _ACTION_ORDER
+    )
     return AutonomyPolicy(
         level=DEFAULT_AUTONOMY_LEVEL if found_level is None else found_level,
         auto_merge=False if found_auto_merge is None else found_auto_merge,
+        actions=actions,
     )
+
+
+def _parse_action_value(action: str, value: str, line_number: int) -> AutonomyLevel:
+    try:
+        level = AutonomyLevel(value)
+    except ValueError as exc:
+        raise InvalidAutonomyError(
+            f"Palier de politique inconnu ({line_number})."
+        ) from exc
+    try:
+        _require_action_level(action, level)
+    except InvalidAutonomyError as exc:
+        raise InvalidAutonomyError(
+            f"Palier refusé pour l'action {action} ({line_number})."
+        ) from exc
+    return level
+
+
+def _require_action_level(action: str, level: AutonomyLevel) -> None:
+    if action in _FLEXIBLE_ACTIONS:
+        if level not in _A0_OR_A2:
+            raise InvalidAutonomyError(
+                "Cette action n'accepte que les paliers A0 et A2."
+            )
+        return
+    if level is not AutonomyLevel.A0:
+        raise InvalidAutonomyError("Cette action n'accepte que le palier A0.")
