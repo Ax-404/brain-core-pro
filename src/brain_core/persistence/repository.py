@@ -976,3 +976,81 @@ class PostgresRepository:
                     )
             finally:
                 cursor.close()
+
+    def save_routing_trace(self, payload: dict[str, object]) -> None:
+        """Enregistre une trace de routage déjà acceptée, sans secret."""
+        repository = require_non_empty_str(payload.get("repository"), field_name="repository")
+        if "://" in repository:
+            raise InvalidPersistenceDataError("Le dépôt ne peut pas porter d'adresse.")
+        issue_number = require_positive_int(payload.get("issue_number"), field_name="issue_number")
+        proposal = require_choice(
+            payload.get("proposal"),
+            allowed=frozenset({"default", "grok-4.7"}),
+            field_name="proposal",
+        )
+        choice = require_choice(
+            payload.get("choice"),
+            allowed=frozenset({"default", "grok-4.7"}),
+            field_name="choice",
+        )
+        gap = require_choice(
+            payload.get("gap"),
+            allowed=frozenset({"", "choix-different"}),
+            field_name="gap",
+        )
+        reason = payload.get("reason")
+        if reason is not None:
+            reason = require_non_empty_str(reason, field_name="reason")
+            if "://" in reason:
+                raise InvalidPersistenceDataError("La raison ne peut pas porter d'adresse.")
+        if gap == "choix-different" and reason is None:
+            raise InvalidPersistenceDataError("Un écart exige une raison.")
+        if gap == "" and choice != proposal:
+            raise InvalidPersistenceDataError("L'écart ne correspond pas au choix.")
+        if gap == "choix-different" and choice == proposal:
+            raise InvalidPersistenceDataError("L'écart ne correspond pas au choix.")
+        author_model = require_choice(
+            payload.get("author_model"),
+            allowed=frozenset({"default", "grok-4.7"}),
+            field_name="author_model",
+        )
+        if author_model != choice:
+            raise InvalidPersistenceDataError("Le modèle de l'auteur est le choix.")
+        reviewer_model = require_non_empty_str(
+            payload.get("reviewer_model"),
+            field_name="reviewer_model",
+        )
+        if "://" in reviewer_model or reviewer_model in {author_model, proposal}:
+            raise InvalidPersistenceDataError(
+                "Le modèle du relecteur doit différer de celui de l'auteur."
+            )
+        explicit_validation = require_strict_bool(
+            payload.get("explicit_validation"),
+            field_name="explicit_validation",
+        )
+        if choice != "default" and not explicit_validation:
+            raise InvalidPersistenceDataError(
+                "Un choix risqué exige une validation explicite."
+            )
+        with transaction(self._connection):
+            cursor = self._connection.cursor()
+            try:
+                cursor.execute(
+                    "INSERT INTO routing_traces ("
+                    "repository, issue_number, proposal, choice, gap, reason, "
+                    "author_model, reviewer_model, explicit_validation"
+                    ") VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                    (
+                        repository,
+                        issue_number,
+                        proposal,
+                        choice,
+                        gap,
+                        reason,
+                        author_model,
+                        reviewer_model,
+                        explicit_validation,
+                    ),
+                )
+            finally:
+                cursor.close()
