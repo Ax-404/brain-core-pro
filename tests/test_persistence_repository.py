@@ -372,6 +372,7 @@ class TestMissionLoopPersistence(unittest.TestCase):
                 "execution_status": None,
                 "executed": False,
                 "execution_summary": None,
+                "verifications": (),
                 "summary": "Autorisation de la mission.",
             }
         )
@@ -391,6 +392,7 @@ class TestMissionLoopPersistence(unittest.TestCase):
                     None,
                     False,
                     None,
+                    [],
                     "Autorisation de la mission.",
                 )
             ]
@@ -400,8 +402,69 @@ class TestMissionLoopPersistence(unittest.TestCase):
         assert loaded is not None
         self.assertEqual(loaded["phase"], "authorization")
         self.assertEqual(loaded["labels"], ("brain/mission-go",))
+        self.assertEqual(loaded["verifications"], ())
         self.assertIs(loaded["verification_passed"], False)
         self.assertGreaterEqual(connection.commits, 1)
+
+    def test_carried_verification_is_reread_without_a_network(self) -> None:
+        connection = _RecordingConnection([[]])
+        repo = PostgresRepository(connection)
+        carried = (
+            {
+                "check_name": "controle",
+                "outcome": "passed",
+                "summary": "Contrôle déjà porté par le résultat.",
+            },
+        )
+        repo.save_open_loop(
+            {
+                "repository": "example.invalid/org/projet",
+                "issue_number": 2,
+                "title": "Titre",
+                "body": "Texte conservé comme donnée.",
+                "author": "Ax-404",
+                "labels": ("brain/mission-go",),
+                "phase": "verification",
+                "verification_passed": True,
+                "finished": False,
+                "execution_status": "succeeded",
+                "executed": True,
+                "execution_summary": "Exécution déjà faite.",
+                "verifications": carried,
+                "summary": "Vérification de l'exécution.",
+            }
+        )
+        _query, params = connection.queries[-1]
+        self.assertIn("controle", params[-2])
+        connection.queued_results.append(
+            [
+                (
+                    "example.invalid/org/projet",
+                    2,
+                    "Titre",
+                    "Texte conservé comme donnée.",
+                    "Ax-404",
+                    ["brain/mission-go"],
+                    "verification",
+                    True,
+                    "succeeded",
+                    True,
+                    "Exécution déjà faite.",
+                    [
+                        {
+                            "check_name": "controle",
+                            "outcome": "passed",
+                            "summary": "Contrôle déjà porté par le résultat.",
+                        }
+                    ],
+                    "Vérification de l'exécution.",
+                )
+            ]
+        )
+        loaded = repo.load_open_loop()
+        self.assertIsNotNone(loaded)
+        assert loaded is not None
+        self.assertEqual(loaded["verifications"], carried)
 
 
 if __name__ == "__main__":

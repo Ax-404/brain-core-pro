@@ -17,6 +17,8 @@ from brain_core.contracts import (
     ExecutionStatus,
     IssueRef,
     Mission,
+    VerificationEvidence,
+    VerificationOutcome,
     evaluate_closure_proof,
 )
 from brain_core.orchestrateur.errors import InvalidOrchestrateurError
@@ -164,8 +166,59 @@ def loop_payload(loop: OpenLoop) -> dict[str, object]:
         "execution_status": None if execution is None else execution.status.value,
         "executed": False if execution is None else execution.executed,
         "execution_summary": None if execution is None else execution.summary,
+        "verifications": _verification_payload(execution),
         "summary": loop.summary,
     }
+
+
+def _verification_payload(
+    execution: ExecutionResult | None,
+) -> tuple[dict[str, str], ...]:
+    if execution is None:
+        return ()
+    return tuple(
+        {
+            "check_name": item.check_name,
+            "outcome": item.outcome.value,
+            "summary": item.summary,
+        }
+        for item in execution.verifications
+    )
+
+
+def _verifications_from_saved(raw: Mapping[str, object]) -> tuple[VerificationEvidence, ...]:
+    items = raw.get("verifications", ())
+    if not isinstance(items, tuple):
+        raise InvalidOrchestrateurError("Les vérifications enregistrées sont invalides.")
+    built: list[VerificationEvidence] = []
+    for item in items:
+        if not isinstance(item, Mapping):
+            raise InvalidOrchestrateurError("Les vérifications enregistrées sont invalides.")
+        check_name = item.get("check_name")
+        outcome_name = item.get("outcome")
+        summary = item.get("summary")
+        if (
+            not isinstance(check_name, str)
+            or not check_name.strip()
+            or not isinstance(outcome_name, str)
+            or not isinstance(summary, str)
+            or not summary.strip()
+        ):
+            raise InvalidOrchestrateurError("Les vérifications enregistrées sont invalides.")
+        try:
+            outcome = VerificationOutcome(outcome_name)
+        except ValueError as exc:
+            raise InvalidOrchestrateurError(
+                "Les vérifications enregistrées sont invalides."
+            ) from exc
+        built.append(
+            VerificationEvidence(
+                check_name=check_name,
+                outcome=outcome,
+                summary=summary,
+            )
+        )
+    return tuple(built)
 
 
 def _verification_passed(result: ExecutionResult | None) -> bool:
@@ -232,4 +285,5 @@ def _execution_from_saved(mission: Mission, raw: Mapping[str, object]) -> Execut
         status=status,
         executed=executed,
         summary=summary,
+        verifications=_verifications_from_saved(raw),
     )

@@ -13,6 +13,7 @@ from brain_core.persistence.errors import (
 )
 from brain_core.persistence.models import (
     VALID_EXECUTION_STATUSES,
+    VALID_VERIFICATION_OUTCOMES,
     VALID_FORGES,
     VALID_ISSUE_STATES,
     VALID_PR_STATES,
@@ -49,6 +50,67 @@ def _decode_str_tuple(raw: Any, *, field_name: str) -> tuple[str, ...]:
             f"La colonne {field_name!r} doit contenir une liste JSON de chaînes."
         )
     return tuple(parsed)
+
+
+def _decode_verifications(raw: Any) -> tuple[dict[str, str], ...]:
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise PersistenceError(
+                "Contenu JSON invalide pour la colonne 'verifications'."
+            ) from exc
+    else:
+        parsed = raw
+    if not isinstance(parsed, (list, tuple)):
+        raise PersistenceError("La colonne 'verifications' doit contenir une liste JSON.")
+    items: list[dict[str, str]] = []
+    for item in parsed:
+        if not isinstance(item, dict):
+            raise PersistenceError("Une vérification enregistrée est invalide.")
+        check_name = item.get("check_name")
+        outcome = item.get("outcome")
+        summary = item.get("summary")
+        if (
+            not isinstance(check_name, str)
+            or not check_name.strip()
+            or outcome not in VALID_VERIFICATION_OUTCOMES
+            or not isinstance(summary, str)
+            or not summary.strip()
+        ):
+            raise PersistenceError("Une vérification enregistrée est invalide.")
+        items.append(
+            {
+                "check_name": check_name,
+                "outcome": str(outcome),
+                "summary": summary,
+            }
+        )
+    return tuple(items)
+
+
+def _normalize_verifications(raw: object) -> tuple[dict[str, str], ...]:
+    if not isinstance(raw, tuple):
+        raise InvalidPersistenceDataError("Les vérifications doivent être un tuple.")
+    normalized: list[dict[str, str]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            raise InvalidPersistenceDataError("Une vérification enregistrée est invalide.")
+        normalized.append(
+            {
+                "check_name": require_non_empty_str(
+                    item.get("check_name"),
+                    field_name="check_name",
+                ),
+                "outcome": require_choice(
+                    item.get("outcome"),
+                    allowed=VALID_VERIFICATION_OUTCOMES,
+                    field_name="outcome",
+                ),
+                "summary": require_non_empty_str(item.get("summary"), field_name="summary"),
+            }
+        )
+    return tuple(normalized)
 
 
 def _normalize_str_sequence(
@@ -684,7 +746,8 @@ class PostgresRepository:
         """Relit la boucle non terminée, ou None s'il n'y en a pas."""
         query = (
             "SELECT repository, issue_number, title, body, author, labels, phase, "
-            "verification_passed, execution_status, executed, execution_summary, summary "
+            "verification_passed, execution_status, executed, execution_summary, "
+            "verifications, summary "
             "FROM mission_loops WHERE finished = FALSE "
             "ORDER BY id DESC LIMIT 1"
         )
@@ -711,7 +774,8 @@ class PostgresRepository:
             "execution_status": None if row[8] is None else str(row[8]),
             "executed": row[9],
             "execution_summary": None if row[10] is None else str(row[10]),
-            "summary": str(row[11]),
+            "verifications": _decode_verifications(row[11]),
+            "summary": str(row[12]),
         }
 
     def save_open_loop(self, payload: dict[str, object]) -> None:
@@ -753,6 +817,11 @@ class PostgresRepository:
                 execution_summary,
                 field_name="execution_summary",
             )
+        verifications = _normalize_verifications(payload.get("verifications", ()))
+        if execution_status is None and verifications:
+            raise InvalidPersistenceDataError(
+                "Une vérification exige un résultat d'exécution."
+            )
         summary = require_non_empty_str(payload.get("summary"), field_name="summary")
         values = (
             repository,
@@ -767,6 +836,7 @@ class PostgresRepository:
             execution_status,
             executed,
             execution_summary,
+            json.dumps(list(verifications)),
             summary,
         )
         with transaction(self._connection):
@@ -781,8 +851,8 @@ class PostgresRepository:
                         "INSERT INTO mission_loops ("
                         "repository, issue_number, title, body, author, labels, phase, "
                         "verification_passed, finished, execution_status, executed, "
-                        "execution_summary, summary"
-                        ") VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s)",
+                        "execution_summary, verifications, summary"
+                        ") VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s::jsonb, %s)",
                         values,
                     )
                 else:
@@ -791,7 +861,8 @@ class PostgresRepository:
                         "repository = %s, issue_number = %s, title = %s, body = %s, "
                         "author = %s, labels = %s::jsonb, phase = %s, "
                         "verification_passed = %s, finished = %s, execution_status = %s, "
-                        "executed = %s, execution_summary = %s, summary = %s, "
+                        "executed = %s, execution_summary = %s, verifications = %s::jsonb, "
+                        "summary = %s, "
                         "updated_at = NOW() WHERE id = %s",
                         (*values, int(existing[0])),
                     )

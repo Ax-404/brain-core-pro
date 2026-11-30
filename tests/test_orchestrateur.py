@@ -487,6 +487,58 @@ class TestDeterministicLoop(unittest.TestCase):
         self.assertEqual(journal.saved[-1]["phase"], "verification")
         self.assertEqual(result.active.issue.number, 2)  # type: ignore[union-attr]
 
+    def test_resume_closes_from_a_verification_already_on_the_result(self) -> None:
+        saved = {
+            "repository": REPO,
+            "issue_number": 2,
+            "title": "Titre",
+            "body": "donnée",
+            "author": DEFAULT_AUTHORIZED_AUTHOR,
+            "labels": (MISSION_GO_LABEL,),
+            "phase": "verification",
+            "verification_passed": True,
+            "execution_status": "succeeded",
+            "executed": True,
+            "execution_summary": "Exécution déjà faite.",
+            "verifications": (
+                {
+                    "check_name": "controle",
+                    "outcome": "passed",
+                    "summary": "Contrôle déjà porté par le résultat.",
+                },
+            ),
+            "summary": "Vérification de l'exécution.",
+        }
+        journal = _MemoryJournal(saved)
+        adapter = RecordingAdapter()
+        orchestrateur = Orchestrateur(
+            repository=REPO,
+            forge=MemoryForge([_issue(2), _issue(5)]),
+            adapter=adapter,
+            clock=FixedClock(),
+            journal=journal,
+        )
+        closed = orchestrateur.tick()
+        self.assertIs(closed.phase, LoopPhase.CLOSURE)
+        self.assertFalse(closed.closes_issue)
+        self.assertEqual(adapter.requests, [])
+        self.assertIsNone(orchestrateur.active_mission)
+        carried = journal.saved[-1]["verifications"]
+        self.assertEqual(
+            carried,
+            (
+                {
+                    "check_name": "controle",
+                    "outcome": "passed",
+                    "summary": "Contrôle déjà porté par le résultat.",
+                },
+            ),
+        )
+        following = orchestrateur.tick()
+        self.assertIs(following.phase, LoopPhase.AUTHORIZATION)
+        self.assertEqual(following.active.issue.number, 5)  # type: ignore[union-attr]
+        self.assertEqual(adapter.requests, [])
+
 
 class _MemoryJournal:
     def __init__(self, saved: dict[str, object] | None) -> None:

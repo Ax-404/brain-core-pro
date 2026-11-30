@@ -21,6 +21,7 @@ CREATE TABLE mission_loops (
     execution_summary TEXT NULL CHECK (
         execution_summary IS NULL OR btrim(execution_summary) <> ''
     ),
+    verifications JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(verifications) = 'array'),
     summary TEXT NOT NULL CHECK (btrim(summary) <> ''),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
