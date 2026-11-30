@@ -8,10 +8,12 @@ from brain_core.orchestrateur.errors import (
     InvalidOrchestrateurError,
     OrchestrateurError,
 )
+from brain_core.orchestrateur.boucle import LoopPhase
 from brain_core.orchestrateur.tick import Orchestrateur, TickOutcome, TickResult
 
 __all__ = [
     "InvalidOrchestrateurError",
+    "LoopPhase",
     "Orchestrateur",
     "OrchestrateurError",
     "TickOutcome",

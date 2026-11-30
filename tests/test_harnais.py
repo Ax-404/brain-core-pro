@@ -318,6 +318,7 @@ class TestOrchestratorInjection(unittest.TestCase):
             clock=FixedClock(),
         )
         with patch.object(time, "sleep", side_effect=AssertionError("attente")):
+            orchestrateur.tick()
             result = orchestrateur.tick()
         self.assertTrue(result.started)
         self.assertEqual(result.active.issue.number, 6)  # type: ignore[union-attr]
@@ -340,9 +341,10 @@ class TestOrchestratorInjection(unittest.TestCase):
             adapter=adapter,
             clock=FixedClock(),
         )
+        orchestrateur.tick()
         with self.assertRaises(InvalidOrchestrateurError):
             orchestrateur.tick()
-        self.assertIsNone(orchestrateur.active_mission)
+        self.assertEqual(orchestrateur.active_mission.issue.number, 2)  # type: ignore[union-attr]
         self.assertEqual(fake.calls, [])
 
 
@@ -544,7 +546,7 @@ class TestHarnessBoundaries(unittest.TestCase):
         self.assertIn("harnais_par_defaut", text)
         self.assertIn("`brain/difficile`", text)
         self.assertIn("le relecteur n'a pas le modèle de l'auteur", text)
-        self.assertEqual(text.count("\n- "), 29)
+        self.assertEqual(text.count("\n- "), 30)
         self.assertEqual(
             list(brain_core.__all__),
             [

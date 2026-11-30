@@ -7,7 +7,7 @@ ils ne deviennent ni une commande, ni une branche, ni une preuve.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -20,6 +20,14 @@ from brain_core.contracts import (
     NullExecutionAdapter,
 )
 from brain_core.lecture import CycleReading, HaltCause, read_once
+from brain_core.orchestrateur.boucle import (
+    LoopPhase,
+    OpenLoop,
+    advance,
+    begin,
+    loop_from_saved,
+    loop_payload,
+)
 from brain_core.orchestrateur.errors import InvalidOrchestrateurError
 
 
@@ -42,6 +50,7 @@ class TickResult:
     waiting: tuple[Mission, ...]
     execution: ExecutionResult | None
     halt_cause: HaltCause | None = None
+    phase: LoopPhase | None = None
 
     def __post_init__(self) -> None:
         _require_aware_datetime(self.read_at, field_name="read_at")
@@ -59,6 +68,8 @@ class TickResult:
             raise InvalidOrchestrateurError("Le résultat d'exécution est invalide.")
         if self.halt_cause is not None and not isinstance(self.halt_cause, HaltCause):
             raise InvalidOrchestrateurError("La cause d'arrêt est invalide.")
+        if self.phase is not None and not isinstance(self.phase, LoopPhase):
+            raise InvalidOrchestrateurError("L'étape de boucle est invalide.")
         if self.outcome is TickOutcome.HALTED:
             if self.execution is not None or self.waiting:
                 raise InvalidOrchestrateurError(
@@ -138,6 +149,7 @@ class Orchestrateur:
         clock: Callable[[], datetime] | None = None,
         authorized_authors: Sequence[str] | None = None,
         base_branch: str = "main",
+        journal: object | None = None,
     ) -> None:
         if not isinstance(repository, str) or not repository.strip():
             raise InvalidOrchestrateurError(
@@ -169,7 +181,11 @@ class Orchestrateur:
         self._clock = clock
         self._authorized_authors = authorized_authors
         self._base_branch = base_branch
+        self._journal = journal
         self._active: Mission | None = None
+        self._loop: OpenLoop | None = None
+        self._finished: set[tuple[str, int]] = set()
+        self._loaded = False
 
     def __repr__(self) -> str:
         return f"Orchestrateur(repository={self._repository!r})"
@@ -186,6 +202,7 @@ class Orchestrateur:
                 "Le cycle doit provenir de la lecture déjà en place."
             )
         self._require_repository(reading)
+        self._ensure_loaded()
         if _blocks_launch(reading):
             return TickResult(
                 read_at=reading.read_at,
@@ -194,9 +211,37 @@ class Orchestrateur:
                 waiting=(),
                 execution=None,
                 halt_cause=_halt_cause(reading),
+                phase=None if self._loop is None else self._loop.phase,
             )
         eligible = _eligible_missions(reading)
-        if not eligible:
+        if self._loop is not None and not self._loop.finished:
+            current = _matching(self._loop.mission, eligible)
+            if current is None:
+                self._active = self._loop.mission
+                return TickResult(
+                    read_at=reading.read_at,
+                    outcome=TickOutcome.HELD,
+                    active=self._loop.mission,
+                    waiting=eligible,
+                    execution=None,
+                    phase=self._loop.phase,
+                )
+            loop, execution = advance(self._loop, current, self._execute)
+            self._remember(loop)
+            return TickResult(
+                read_at=reading.read_at,
+                outcome=(
+                    TickOutcome.ACTIVATED if execution is not None else TickOutcome.HELD
+                ),
+                active=current,
+                waiting=_others(current, eligible),
+                execution=execution,
+                phase=loop.phase,
+            )
+        selectable = tuple(
+            mission for mission in eligible if _mission_key(mission) not in self._finished
+        )
+        if not selectable:
             self._active = None
             return TickResult(
                 read_at=reading.read_at,
@@ -205,25 +250,16 @@ class Orchestrateur:
                 waiting=(),
                 execution=None,
             )
-        current = _matching(self._active, eligible)
-        if current is not None:
-            self._active = current
-            return TickResult(
-                read_at=reading.read_at,
-                outcome=TickOutcome.HELD,
-                active=current,
-                waiting=_others(current, eligible),
-                execution=None,
-            )
-        chosen = eligible[0]
-        execution = self._execute(chosen)
-        self._active = chosen
+        chosen = selectable[0]
+        loop = begin(chosen)
+        self._remember(loop)
         return TickResult(
             read_at=reading.read_at,
-            outcome=TickOutcome.ACTIVATED,
+            outcome=TickOutcome.HELD,
             active=chosen,
             waiting=_others(chosen, eligible),
-            execution=execution,
+            execution=None,
+            phase=loop.phase,
         )
 
     def _read_once(self) -> CycleReading:
@@ -243,6 +279,45 @@ class Orchestrateur:
             clock=self._clock,
             authorized_authors=self._authorized_authors,
         )
+
+    def _ensure_loaded(self) -> None:
+        if self._loaded:
+            return
+        self._loaded = True
+        if self._journal is None:
+            return
+        loader = getattr(self._journal, "load_open_loop", None)
+        if not callable(loader):
+            raise InvalidOrchestrateurError(
+                "Le journal de boucle doit relire l'état."
+            )
+        raw = loader()
+        if raw is None:
+            return
+        if not isinstance(raw, Mapping):
+            raise InvalidOrchestrateurError("L'état enregistré est invalide.")
+        self._loop = loop_from_saved(raw)
+        self._active = self._loop.mission
+
+    def _remember(self, loop: OpenLoop) -> None:
+        self._save(loop)
+        if loop.finished:
+            self._finished.add(_mission_key(loop.mission))
+            self._loop = None
+            self._active = None
+            return
+        self._loop = loop
+        self._active = loop.mission
+
+    def _save(self, loop: OpenLoop) -> None:
+        if self._journal is None:
+            return
+        saver = getattr(self._journal, "save_open_loop", None)
+        if not callable(saver):
+            raise InvalidOrchestrateurError(
+                "Le journal de boucle doit enregistrer l'état."
+            )
+        saver(loop_payload(loop))
 
     def _execute(self, mission: Mission) -> ExecutionResult:
         branch = f"mission/{mission.issue.number}"

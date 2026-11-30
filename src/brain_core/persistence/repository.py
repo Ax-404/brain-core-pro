@@ -679,3 +679,121 @@ class PostgresRepository:
             finally:
                 cursor.close()
         return [_row_to_closure_proof(row) for row in rows]
+
+    def load_open_loop(self) -> dict[str, object] | None:
+        """Relit la boucle non terminée, ou None s'il n'y en a pas."""
+        query = (
+            "SELECT repository, issue_number, title, body, author, labels, phase, "
+            "verification_passed, execution_status, executed, execution_summary, summary "
+            "FROM mission_loops WHERE finished = FALSE "
+            "ORDER BY id DESC LIMIT 1"
+        )
+        with transaction(self._connection):
+            cursor = self._connection.cursor()
+            try:
+                cursor.execute(query)
+                row = cursor.fetchone()
+            finally:
+                cursor.close()
+        if row is None:
+            return None
+        if type(row[7]) is not bool or type(row[9]) is not bool:
+            raise PersistenceError("L'état de boucle enregistré est invalide.")
+        return {
+            "repository": str(row[0]),
+            "issue_number": int(row[1]),
+            "title": str(row[2]),
+            "body": str(row[3]),
+            "author": str(row[4]),
+            "labels": _decode_str_tuple(row[5], field_name="labels"),
+            "phase": str(row[6]),
+            "verification_passed": row[7],
+            "execution_status": None if row[8] is None else str(row[8]),
+            "executed": row[9],
+            "execution_summary": None if row[10] is None else str(row[10]),
+            "summary": str(row[11]),
+        }
+
+    def save_open_loop(self, payload: dict[str, object]) -> None:
+        """Enregistre l'unique boucle ouverte, ou la marque terminée."""
+        repository = require_non_empty_str(payload.get("repository"), field_name="repository")
+        issue_number = require_positive_int(payload.get("issue_number"), field_name="issue_number")
+        title = payload.get("title")
+        body = payload.get("body")
+        if not isinstance(title, str) or not isinstance(body, str):
+            raise InvalidPersistenceDataError("Le titre et le corps doivent être des chaînes.")
+        author = require_non_empty_str(payload.get("author"), field_name="author")
+        labels = payload.get("labels")
+        if not isinstance(labels, tuple):
+            raise InvalidPersistenceDataError("Les étiquettes doivent être un tuple.")
+        normalized_labels = _normalize_str_sequence(labels, field_name="labels")
+        phase = require_choice(
+            payload.get("phase"),
+            allowed=frozenset(
+                {"authorization", "execution", "verification", "closure"}
+            ),
+            field_name="phase",
+        )
+        verification_passed = require_strict_bool(
+            payload.get("verification_passed"),
+            field_name="verification_passed",
+        )
+        finished = require_strict_bool(payload.get("finished"), field_name="finished")
+        executed = require_strict_bool(payload.get("executed"), field_name="executed")
+        execution_status = payload.get("execution_status")
+        if execution_status is not None:
+            execution_status = require_choice(
+                execution_status,
+                allowed=VALID_EXECUTION_STATUSES,
+                field_name="execution_status",
+            )
+        execution_summary = payload.get("execution_summary")
+        if execution_summary is not None:
+            execution_summary = require_non_empty_str(
+                execution_summary,
+                field_name="execution_summary",
+            )
+        summary = require_non_empty_str(payload.get("summary"), field_name="summary")
+        values = (
+            repository,
+            issue_number,
+            title,
+            body,
+            author,
+            json.dumps(list(normalized_labels)),
+            phase,
+            verification_passed,
+            finished,
+            execution_status,
+            executed,
+            execution_summary,
+            summary,
+        )
+        with transaction(self._connection):
+            cursor = self._connection.cursor()
+            try:
+                cursor.execute(
+                    "SELECT id FROM mission_loops WHERE finished = FALSE ORDER BY id DESC LIMIT 1"
+                )
+                existing = cursor.fetchone()
+                if existing is None:
+                    cursor.execute(
+                        "INSERT INTO mission_loops ("
+                        "repository, issue_number, title, body, author, labels, phase, "
+                        "verification_passed, finished, execution_status, executed, "
+                        "execution_summary, summary"
+                        ") VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s)",
+                        values,
+                    )
+                else:
+                    cursor.execute(
+                        "UPDATE mission_loops SET "
+                        "repository = %s, issue_number = %s, title = %s, body = %s, "
+                        "author = %s, labels = %s::jsonb, phase = %s, "
+                        "verification_passed = %s, finished = %s, execution_status = %s, "
+                        "executed = %s, execution_summary = %s, summary = %s, "
+                        "updated_at = NOW() WHERE id = %s",
+                        (*values, int(existing[0])),
+                    )
+            finally:
+                cursor.close()
