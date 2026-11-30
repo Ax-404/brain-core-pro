@@ -34,8 +34,11 @@ _GOVERNANCE_LINE = "Fichiers de gouvernance, fusionnés seulement par le propri�
 _KINDS = frozenset({"gouvernance", "standard"})
 _URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://\S+")
 _IPV4 = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+_IPV6 = re.compile(
+    r"(?<![0-9A-Za-z:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![0-9A-Za-z:])"
+)
 _HOST = re.compile(
-    r"\b(?:[A-Za-z0-9-]+\.)+(?:invalid|example|localhost|com|org|net|io|dev|test)\b",
+    r"\b(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,}\b",
     re.IGNORECASE,
 )
 _EMAIL = re.compile(r"\b[^\s@/]+@[^\s@/]+\b")
@@ -255,12 +258,22 @@ def _propose(facts_text: object, *, added: str | None, obsolete: str | None) -> 
     return text
 
 
+def _mask_address(pattern: re.Pattern[str], text: str) -> str:
+    def replace(match: re.Match[str]) -> str:
+        if re.search(r"[0-9A-Fa-f]", match.group(0)) is None:
+            return match.group(0)
+        return "[adresse]"
+
+    return pattern.sub(replace, text)
+
+
 def _mask(text: str) -> str:
     masked = _URL.sub("[adresse]", text)
     for pattern in _secret_patterns():
         masked = pattern.sub("[secret]", masked)
-    masked = _EMAIL.sub("[adresse]", masked)
+    masked = _mask_address(_IPV6, masked)
     masked = _IPV4.sub("[adresse]", masked)
+    masked = _EMAIL.sub("[adresse]", masked)
     masked = _HOST.sub("[hôte]", masked)
     masked = _LOCALHOST.sub("[hôte]", masked)
     return masked

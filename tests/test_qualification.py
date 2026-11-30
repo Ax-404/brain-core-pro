@@ -135,6 +135,36 @@ class TestQualification(unittest.TestCase):
         self.assertIs(marked.wrote_default_branch, False)
         self.assertEqual(POLICY_PATH.read_text(encoding="utf-8"), _policy())
 
+    def test_proposed_text_masks_every_host_and_ipv6_address(self) -> None:
+        before = FACTS_PATH.read_bytes()
+        sent: list[str] = []
+        hosts = ("alpha.beta.fr", "srv.local", "box.internal", HOST)
+        address = "2001:db8::1"
+        original = "- Un fait déjà écrit, à conserver."
+        document = f"{original}\n"
+        added = "Hôtes " + " ".join(hosts) + f" et adresse {address}."
+        proposal = prepare_facts_proposal(
+            document,
+            policy=_policy(),
+            added=added,
+            commenter=sent.append,
+        )
+        self.assertEqual(FACTS_PATH.read_bytes(), before)
+        self.assertEqual(POLICY_PATH.read_text(encoding="utf-8"), _policy())
+        self.assertEqual(sent, [])
+        self.assertIs(proposal.file_modified, False)
+        self.assertIs(proposal.comment_sent, False)
+        self.assertIs(proposal.wrote_default_branch, False)
+        self.assertTrue(proposal.text.startswith(document))
+        self.assertEqual(proposal.text.count(original), 1)
+        addition = proposal.text[len(document) :]
+        for host in hosts:
+            self.assertNotIn(host, addition)
+        self.assertNotIn(address, addition)
+        self.assertNotIn("://", addition)
+        self.assertIn("[hôte]", addition)
+        self.assertIn("[adresse]", addition)
+
     def test_sources_do_not_start_a_harness_or_import_a_private_client(self) -> None:
         path = ROOT / "src" / "brain_core" / "qualification.py"
         content = path.read_text(encoding="utf-8")
