@@ -1,2 +1,106 @@
 secrets_interdits: true
 ecriture_directe_branche_defaut_interdite: true
+
+design:
+  applies_to: interface
+  execute: false
+
+ecriture:
+  termes:
+    modes: [a]
+    bloque: true
+    liste: [robuste, fluide, crucial, "il est important de noter", "plonger dans", "en conclusion", "n'hésitez pas", révolutionnaire, game-changer, seamless, delve, leverage, unlock, elevate, boost, tapestry, pivotal]
+  affirmations:
+    modes: [a, b]
+    bloque: true
+    liste: [production-ready, "entièrement sécurisé", "tests complets"]
+  commit:
+    modes: [a]
+    bloque: true
+    sujet_min: 10
+    sujets: ["Update file", "Fix stuff", "Refactor code"]
+  emoji:
+    modes: [a]
+    bloque: true
+  gras:
+    modes: [a, c]
+    bloque: false
+    max: 1
+  cadratin:
+    modes: [a, b, c]
+    bloque: false
+    max: 2
+  ratio:
+    modes: [a, b, c]
+    bloque: false
+    max: 0.25
+
+code:
+  duplication:
+    modes: [a]
+    bloque: true
+    lignes: 10
+    ratio: 0.03
+  lignes-fichier:
+    modes: [a, c]
+    bloque: false
+    max: 500
+  narratif:
+    modes: [a, b, c]
+    bloque: false
+    liste: ["# Now we", "# Step", "# Here we", "# Loop over", "# Initialize", "# Return the"]
+  fourre-tout:
+    modes: [a, b, c]
+    bloque: false
+    noms: [utils, helpers, manager]
+  todo:
+    modes: [a]
+    bloque: true
+  skip:
+    modes: [a]
+    bloque: true
+    noms: [skip, skipIf, skipUnless, xfail]
+  annotation:
+    modes: [a]
+    bloque: true
+  complexite:
+    modes: [a]
+    bloque: true
+  code-mort:
+    modes: [a]
+    bloque: true
+  capture:
+    modes: [a, b]
+    bloque: true
+  print:
+    modes: [a, b]
+    bloque: true
+  diff-taille:
+    modes: [a, b]
+    bloque: true
+    max: 1300
+  ruff:
+    - code: C901
+      regle: complexite
+      seuil: 10
+    - code: PLR0915
+      regle: complexite
+      seuil: 50
+    - code: PLR0912
+      regle: complexite
+      seuil: 12
+    - code: PLR0913
+      regle: complexite
+      seuil: 6
+    - code: ERA001
+      regle: code-mort
+    - code: BLE001
+      regle: capture
+    - code: S110
+      regle: capture
+    - code: TRY400
+      regle: capture
+    - code: ANN401
+      regle: annotation
+    - code: T20
+      regle: print

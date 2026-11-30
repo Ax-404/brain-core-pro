@@ -1,6 +1,6 @@
 # Règles anti-slop
 
-Ce document développe les deux clés déjà présentes dans `docs/regles-anti-slop.yml`. Il n'ajoute pas de clé. Les autres règles citées ici sont déjà pratiquées par le dépôt ; elles ne deviennent pas une troisième clé.
+Ce document développe `docs/regles-anti-slop.yml`. Les deux drapeaux restent vrais. Le même fichier enregistre les contrôles. Les règles déjà pratiquées par le dépôt ne deviennent pas un autre sujet.
 
 ```yaml
 secrets_interdits: true
@@ -37,12 +37,14 @@ Un document court qui ne dit rien est insuffisant. Un document de référence no
 
 ## 4. Contrôles dans l'intégration continue
 
-Les deux drapeaux ci-dessus restent vrais. Cette section ne leur ajoute pas de clé.
+Les deux drapeaux ci-dessus restent vrais. Les listes et les seuils sont dans le même fichier. Les deux scripts lisent ce fichier : un seuil changé change le contrôle.
 
-Le flux déjà présent lance deux scripts après l'analyse des secrets. L'un lit les documents, le fichier readme, la description de la demande et les messages de commit. L'autre lit le code Python du diff. La base de ce diff vient de la demande, ou du parent si la demande n'en donne pas. Aucune adresse n'est écrite dans le script.
+Le script d'écriture lit le diff depuis la base : documents et readme modifiés, description de la demande, messages de commit. La base vient de la demande, sinon du parent. Une référence qui commence par un tiret est refusée, sans créer de fichier. Le fichier de règles et le code clôturé ne se signalent pas eux-mêmes. Un terme sur plusieurs mots coupé par un saut de ligne reste un terme.
 
-Les règles d'écriture et de code sont enregistrées avec les modes a, b et c. Le mode a bloque. Un signal seul ne bloque pas. Le mode b signale et ne fait pas échouer le passage à lui seul. Le mode design est enregistré, son exécution reste fausse, et aucun des deux scripts ne le lance : ce dépôt n'a pas d'interface.
+Le mode a bloque. Un signal seul ne bloque pas. Le mode b ne fait pas échouer le passage à lui seul. Le design est enregistré, `applies_to` limité à l'interface, `execute` faux. Il ne tourne pas, même demandé : ce dépôt n'a pas d'interface.
 
-L'écriture refuse les termes bannis, les affirmations sans preuve, un message de commit générique ou trop court, et les emoji. Les commits de fusion sont ignorés. Le gras, les tirets cadratins et le ratio de titres sont des signaux. Le code du diff reprend la duplication, la complexité, le code mort, les captures trop larges et l'affichage de débogage par ruff déjà utilisé par le dépôt. Un code que ce ruff lance déjà n'est pas relancé. Aucun outil nouveau n'est téléchargé. Un fichier long, un commentaire narratif ou un nom fourre-tout sont des signaux. Une note sans référence d'issue, un essai écarté sans référence, un type fourre-tout ou une directive de type sans code bloquent.
+L'écriture refuse les termes enregistrés, les affirmations sans preuve, un sujet générique ou de moins de 10 caractères, et les emoji. Les commits de fusion sont ignorés. Le gras est au plus un par paragraphe, hors code, signal. Les tirets cadratins sont au plus deux par paragraphe, signal. Le ratio titres sur lignes de texte est 0,25, hors code clôturé, signal.
+
+Le code refuse une duplication de 10 lignes qui atteint 3 % du diff. La taille du diff compte les ajouts et les suppressions, seuil 1300. ruff déjà présent lance les codes absents du select global : S110, TRY400, ANN401, T20, BLE001, ERA001, C901, PLR0915, PLR0912, PLR0913. Les seuils sont 10, 50, 12 et 6. E couvre E722, F couvre F401 et F841 : ils ne sont pas relancés. Aucun outil nouveau. Un commentaire narratif enregistré, un nom utils, helpers ou manager, ou un fichier au-delà de 500 lignes, sont des signaux. Une note ou un essai `skip`, `skipIf`, `skipUnless`, `xfail` sans référence d'issue bloque. Un type explicite trop large, ou une directive de type sans code, bloque. Une directive de type avec un code passe.
 
 Les fichiers de gouvernance, dont ce document, `docs/regles-anti-slop.yml`, `scripts/ci/` et `.github/workflows/`, restent fusionnés seulement par le propriétaire. Aucun palier ne monte.
