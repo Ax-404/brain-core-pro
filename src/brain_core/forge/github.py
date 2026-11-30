@@ -1,13 +1,20 @@
 """Adaptateur GitHub par délégation à un transport injecté.
 
-Aucun appel réseau n'est effectué par défaut. Le jeton provient uniquement de
-l'argument fourni ou de la variable d'environnement ``GITHUB_TOKEN`` au moment
-de l'appel, jamais d'une constante, et n'est jamais journalisé.
+``GitHubForge`` construit la requête et la donne à une fonction. Sans cette
+fonction, aucun appel n'a lieu. ``github_http_transport`` envoie une requête
+déjà préparée à l'API publique et rend le JSON reçu. Le jeton provient
+uniquement de l'argument ou de la variable d'environnement ``GITHUB_TOKEN``
+au moment de l'appel, jamais d'une constante. Il n'est ni journalisé, ni
+placé dans une représentation.
 """
 
 from __future__ import annotations
 
+import json
 import os
+import urllib.error
+import urllib.parse
+import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -26,6 +33,13 @@ GITHUB_TOKEN_ENV_VAR = "GITHUB_TOKEN"
 
 class MissingGitHubTokenError(ForgeError):
     """Levée lorsqu'aucun jeton GitHub n'est disponible au moment de l'appel."""
+
+
+class GitHubApiError(ForgeError):
+    """Réponse inutilisable de l'API publique, sans reprendre le jeton."""
+
+
+_PUBLIC_API = "https://api.github.com"
 
 
 @dataclass(frozen=True)
@@ -51,6 +65,81 @@ class TransportRequest:
 
 
 GitHubTransport = Callable[[TransportRequest], Any]
+
+
+class _RefuseRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse une redirection afin de ne pas renvoyer les en-têtes ailleurs."""
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: object,
+        code: int,
+        msg: str,
+        headers: object,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        del req, fp, msg, headers, newurl
+        raise GitHubApiError(f"L'API publique a répondu {code}.")
+
+
+def github_http_transport(
+    request: TransportRequest,
+    *,
+    opener: Callable[[urllib.request.Request], Any] | None = None,
+) -> Any:
+    """Envoie la requête déjà préparée et rend le JSON reçu.
+
+    Sans ouvreur injecté, l'envoi passe par la bibliothèque standard. L'ouvreur
+    sert aux essais : aucun essai ne doit ouvrir de connexion.
+    """
+    if not isinstance(request, TransportRequest):
+        raise TypeError("Le transport attend une requête déjà préparée.")
+    if request.path.startswith(("http://", "https://", "//")):
+        raise ForgeError("Le transport n'accepte qu'un chemin déjà préparé.")
+    path = request.path if request.path.startswith("/") else f"/{request.path}"
+    url = f"{_PUBLIC_API}{path}"
+    if request.params:
+        url = f"{url}?{urllib.parse.urlencode(request.params)}"
+    headers = {str(key): str(value) for key, value in request.headers.items()}
+    data: bytes | None = None
+    if request.json_body is not None:
+        data = json.dumps(request.json_body).encode("utf-8")
+        headers.setdefault("Content-Type", "application/json")
+    http_request = urllib.request.Request(
+        url,
+        data=data,
+        headers=headers,
+        method=request.method,
+    )
+    send = _open_public_api if opener is None else opener
+    response: Any = None
+    try:
+        response = send(http_request)
+        raw = response.read()
+    except urllib.error.HTTPError as exc:
+        exc.close()
+        raise GitHubApiError(f"L'API publique a répondu {exc.code}.") from None
+    except OSError:
+        raise GitHubApiError("L'appel à l'API publique a échoué.") from None
+    finally:
+        closer = getattr(response, "close", None)
+        if callable(closer):
+            closer()
+    if isinstance(raw, str):
+        text = raw
+    else:
+        text = bytes(raw).decode("utf-8")
+    try:
+        parsed: Any = json.loads(text)
+    except json.JSONDecodeError:
+        raise GitHubApiError("La réponse de l'API publique n'est pas du JSON.") from None
+    return parsed
+
+
+def _open_public_api(http_request: urllib.request.Request) -> Any:
+    opener = urllib.request.build_opener(_RefuseRedirect)
+    return opener.open(http_request)
 
 
 def _parse_github_issue(raw: Mapping[str, Any]) -> ForgeIssue:

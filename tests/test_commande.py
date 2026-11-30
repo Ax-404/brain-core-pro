@@ -8,7 +8,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from brain_core.commande import main, run
+from brain_core.commande import main, resolve_forge, run
+from brain_core.forge.github import GitHubForge, TransportRequest, github_http_transport
 from brain_core.contracts import (
     DEFAULT_AUTHORIZED_AUTHOR,
     MISSION_GO_LABEL,
@@ -326,6 +327,80 @@ class TestLectureCommand(unittest.TestCase):
         self.assertIs(inserted[0][6], False)
         self.assertGreaterEqual(connection.commits, 1)
         self.assertEqual(connection.rollbacks, 0)
+
+    def test_injected_forge_is_used_and_the_transport_is_not_called(self) -> None:
+        log: list[object] = []
+        forge = ScriptedForge([[_issue(4, (STOP_LABEL,))]], log)
+
+        def transport(_request: TransportRequest) -> object:
+            raise AssertionError("transport")
+
+        main(
+            forge,
+            repository=REPO,
+            owner="Ax-404",
+            token="jeton-factice-exemple",
+            environ={},
+            transport=transport,
+            sleep=_sleep(log),
+            clock=FixedClock(),
+        )
+        self.assertEqual(log, ["list", "get"])
+
+    def test_command_wires_the_prepared_request_to_the_given_transport(self) -> None:
+        recorded: list[TransportRequest] = []
+        token = "jeton-factice-exemple"
+
+        def transport(request: TransportRequest) -> object:
+            recorded.append(request)
+            if request.method == "GET" and request.path.endswith("/issues"):
+                return [
+                    {
+                        "number": 4,
+                        "title": "Arrêt",
+                        "body": "Texte",
+                        "state": "open",
+                        "user": {"login": DEFAULT_AUTHORIZED_AUTHOR},
+                        "labels": [{"name": STOP_LABEL}],
+                    }
+                ]
+            return {
+                "number": 4,
+                "title": "Arrêt",
+                "body": "Texte",
+                "state": "open",
+                "user": {"login": DEFAULT_AUTHORIZED_AUTHOR},
+                "labels": [{"name": STOP_LABEL}],
+            }
+
+        main(
+            owner="Ax-404",
+            repository="brain-core-pro",
+            token=token,
+            environ={},
+            transport=transport,
+            sleep=lambda _delay: None,
+            clock=FixedClock(),
+        )
+        self.assertEqual(
+            [request.path for request in recorded],
+            [
+                "/repos/Ax-404/brain-core-pro/issues",
+                "/repos/Ax-404/brain-core-pro/issues/4",
+            ],
+        )
+        self.assertEqual(recorded[0].headers["Authorization"], f"Bearer {token}")
+        self.assertNotIn(token, repr(recorded[0]))
+        chosen, repository = resolve_forge(
+            owner="Ax-404",
+            repository="brain-core-pro",
+            token=token,
+            environ={},
+        )
+        self.assertIsInstance(chosen, GitHubForge)
+        self.assertIs(chosen._transport, github_http_transport)  # type: ignore[attr-defined]
+        self.assertEqual(repository, "Ax-404/brain-core-pro")
+        self.assertNotIn(token, repr(chosen))
 
     def test_entry_point_without_a_forge_makes_no_call(self) -> None:
         with self.assertRaises(SystemExit) as caught:

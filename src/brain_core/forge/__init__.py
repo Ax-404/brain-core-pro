@@ -21,9 +21,11 @@ from brain_core.forge.gitea import (
 )
 from brain_core.forge.github import (
     GITHUB_TOKEN_ENV_VAR,
+    GitHubApiError,
     GitHubForge,
     MissingGitHubTokenError,
     TransportRequest,
+    github_http_transport,
 )
 from brain_core.forge.mapping import (
     find_github_issue_number,
@@ -73,6 +75,7 @@ __all__ = [
     "ForgeError",
     "ForgeIssue",
     "GITHUB_TOKEN_ENV_VAR",
+    "GitHubApiError",
     "GitHubForge",
     "GiteaBackupForge",
     "InvalidActiveForgeError",
@@ -94,6 +97,7 @@ __all__ = [
     "build_return_plan",
     "find_github_issue_number",
     "get_active_forge",
+    "github_http_transport",
     "interpret_gitea_comment",
     "interpret_gitea_issue",
     "is_author_allowed",
