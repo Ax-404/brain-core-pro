@@ -444,13 +444,14 @@ class TestAdapterAndBoundaries(unittest.TestCase):
         self.assertIn("`brain_core.orchestrateur`", text)
         self.assertIn("au plus une mission est active", text.lower())
         self.assertIn("ne ferme pas d'issue", text)
-        self.assertEqual(text.count("\n- "), 16)
+        self.assertEqual(text.count("\n- "), 17)
         self.assertEqual(
             list(brain_core.__all__),
             [
                 "autonomy",
                 "contracts",
                 "forge",
+                "harnais",
                 "lecture",
                 "orchestrateur",
                 "persistence",

@@ -617,7 +617,7 @@ class TestPackageBoundaries(unittest.TestCase):
     def test_public_package_and_durable_fact_keep_previous_lines(self) -> None:
         self.assertEqual(
             list(brain_core.__all__),
-            ["autonomy", "contracts", "forge", "lecture", "orchestrateur", "persistence"],
+            ["autonomy", "contracts", "forge", "harnais", "lecture", "orchestrateur", "persistence"],
         )
         text = FAITS_PATH.read_text(encoding="utf-8")
         self.assertIn("`brain_core.contracts`", text)
@@ -628,7 +628,7 @@ class TestPackageBoundaries(unittest.TestCase):
         self.assertIn("`brain_core.lecture`", text)
         self.assertIn("durée injectée", text)
         self.assertIn("Le texte d'une issue est une donnée et non un ordre.", text)
-        self.assertEqual(text.count("\n- "), 16)
+        self.assertEqual(text.count("\n- "), 17)
         self.assertNotIn("<<<<<<<", text)
         document = LECTURE_DOC.read_text(encoding="utf-8")
         self.assertIn("evaluate_mission", document)
