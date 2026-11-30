@@ -304,6 +304,27 @@ class GitHubForge:
         )
         return _parse_github_issue(payload)
 
+    def read_check_runs(self, commit_sha: str) -> Any:
+        """Lit l'état des contrôles d'un commit par le transport injecté."""
+        return self._request(
+            method="GET",
+            path=f"/repos/{self._owner}/{self._repo}/commits/{commit_sha}/check-runs",
+        )
+
+    def read_reviews(self, pull_number: int) -> Any:
+        """Lit les revues d'une demande par le transport injecté."""
+        return self._request(
+            method="GET",
+            path=f"/repos/{self._owner}/{self._repo}/pulls/{pull_number}/reviews",
+        )
+
+    def read_comments(self, issue_number: int) -> Any:
+        """Lit les commentaires déjà écrits, pour reconnaître un marqueur."""
+        return self._request(
+            method="GET",
+            path=f"/repos/{self._owner}/{self._repo}/issues/{issue_number}/comments",
+        )
+
     def create_issue(
         self,
         *,
