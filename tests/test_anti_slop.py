@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import io
 import subprocess
+import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 
 from brain_core.anti_slop import (
@@ -50,6 +53,26 @@ def _copies(window: int) -> tuple[CodeFile, ...]:
 
 def _named(rule: str, found: tuple) -> bool:
     return any(item.rule == rule for item in found)
+
+
+def _commit_pair(repo: Path) -> None:
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "main", repo.as_posix()], check=True)
+    subprocess.run(["git", "-C", repo, "config", "user.email", "bot@" + HOST], check=True)
+    subprocess.run(["git", "-C", repo, "config", "user.name", "bot"], check=True)
+    note = repo / "note.txt"
+    note.write_text("un\n", encoding="utf-8")
+    subprocess.run(["git", "-C", repo, "add", "note.txt"], check=True)
+    subprocess.run(["git", "-C", repo, "commit", "-q", "-m", "Premier enregistrement du clone"], check=True)
+    note.write_text("deux\n", encoding="utf-8")
+    subprocess.run(["git", "-C", repo, "commit", "-q", "-am", "Second enregistrement du clone"], check=True)
+
+
+def _run_writing(root: Path, base: str) -> tuple[int, str]:
+    buffer = io.StringIO()
+    with redirect_stdout(buffer):
+        code = main_writing(["--mode", "a", "--base", base], root=root)
+    return code, buffer.getvalue()
 
 
 class TestAntiSlopWriting(unittest.TestCase):
@@ -256,6 +279,32 @@ class TestAntiSlopCode(unittest.TestCase):
         after = subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT)
         self.assertEqual(before, after)
         self.assertFalse((ROOT / "-sortie").exists())
+
+    def test_shallow_clone_with_a_given_base_is_not_silent(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            source = Path(raw) / "source"
+            shallow = Path(raw) / "shallow"
+            _commit_pair(source)
+            local = "file" + ":" + "//" + source.as_posix()
+            subprocess.run(["git", "clone", "--depth", "1", local, shallow.as_posix()], check=True)
+            rules = shallow / "docs"
+            rules.mkdir()
+            text = (ROOT / RULES_FILE).read_text(encoding="utf-8")
+            (rules / "regles-anti-slop.yml").write_text(text, encoding="utf-8")
+            missing = subprocess.run(
+                ["git", "-C", shallow, "rev-parse", "HEAD^"],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(missing.returncode, 0)
+            absent = subprocess.check_output(["git", "-C", source, "rev-parse", "HEAD~1"], text=True).strip()
+            code, output = _run_writing(shallow, absent)
+            self.assertEqual(code, 2)
+            self.assertIn("base absente", output)
+            present = subprocess.check_output(["git", "-C", shallow, "rev-parse", "HEAD"], text=True).strip()
+            ready, ready_output = _run_writing(shallow, present)
+            self.assertEqual(ready, 0)
+            self.assertNotIn("base absente", ready_output)
 
 
 class TestAntiSlopBoundaries(unittest.TestCase):
