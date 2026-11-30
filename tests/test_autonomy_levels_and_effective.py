@@ -256,7 +256,7 @@ class TestAutonomyPackageBoundaries(unittest.TestCase):
         self.assertIn("preuve « staging validé »", text)
         self.assertIn("aucun webhook", text)
         self.assertNotIn("<<<<<<<", text)
-        self.assertEqual(text.count("\n- "), 18)
+        self.assertEqual(text.count("\n- "), 19)
 
 
 if __name__ == "__main__":
