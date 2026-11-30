@@ -18,6 +18,8 @@ from brain_core.contracts import (
     STOP_LABEL,
     ExecutionStatus,
     NullExecutionAdapter,
+    VerificationEvidence,
+    VerificationOutcome,
 )
 from brain_core.forge.ports import ForgeError, ForgeIssue
 from brain_core.lecture import HaltCause, read_once
@@ -114,6 +116,27 @@ class RecordingAdapter:
             status=ExecutionStatus.SUCCEEDED,
             executed=True,
             summary="Exécution enregistrée.",
+        )
+
+
+class VerifiedAdapter(RecordingAdapter):
+    def execute(self, request: object) -> object:
+        self.requests.append(request)
+        mission = request.mission  # type: ignore[attr-defined]
+        from brain_core.contracts import ExecutionResult
+
+        return ExecutionResult(
+            issue=mission.issue,
+            status=ExecutionStatus.SUCCEEDED,
+            executed=True,
+            summary="Exécution enregistrée.",
+            verifications=(
+                VerificationEvidence(
+                    check_name="controle",
+                    outcome=VerificationOutcome.PASSED,
+                    summary="Contrôle déjà porté par le résultat.",
+                ),
+            ),
         )
 
 
@@ -368,7 +391,7 @@ class TestHaltAndGivenCycle(unittest.TestCase):
 
 class TestDeterministicLoop(unittest.TestCase):
     def test_one_loop_reaches_closure_then_the_next_mission_waits_its_turn(self) -> None:
-        adapter = RecordingAdapter()
+        adapter = VerifiedAdapter()
         orchestrateur = Orchestrateur(
             repository=REPO,
             forge=MemoryForge([_issue(2), _issue(5)]),
@@ -386,6 +409,9 @@ class TestDeterministicLoop(unittest.TestCase):
             ],
         )
         self.assertFalse(ticks[-1].closes_issue)
+        carried = ticks[1].execution.verifications  # type: ignore[union-attr]
+        self.assertEqual(carried[0].check_name, "controle")
+        self.assertTrue(carried[0].passed)
         self.assertEqual(
             [request.mission.issue.number for request in adapter.requests],  # type: ignore[attr-defined]
             [2],
@@ -409,6 +435,27 @@ class TestDeterministicLoop(unittest.TestCase):
         self.assertIs(again.phase, LoopPhase.CLOSURE)
         self.assertEqual(again.active.issue.number, 2)  # type: ignore[union-attr]
         self.assertFalse(again.closes_issue)
+
+    def test_success_without_verification_keeps_the_loop_and_the_next_issue_waits(self) -> None:
+        adapter = RecordingAdapter()
+        orchestrateur = Orchestrateur(
+            repository=REPO,
+            forge=MemoryForge([_issue(2), _issue(5)]),
+            adapter=adapter,
+            clock=FixedClock(),
+        )
+        ticks = [orchestrateur.tick() for _ in range(4)]
+        self.assertIs(ticks[1].execution.status, ExecutionStatus.SUCCEEDED)  # type: ignore[union-attr]
+        self.assertTrue(ticks[1].execution.executed)  # type: ignore[union-attr]
+        self.assertEqual(ticks[1].execution.verifications, ())  # type: ignore[union-attr]
+        self.assertIs(ticks[3].phase, LoopPhase.CLOSURE)
+        self.assertFalse(ticks[3].closes_issue)
+        self.assertEqual(orchestrateur.active_mission.issue.number, 2)  # type: ignore[union-attr]
+        again = orchestrateur.tick()
+        self.assertIs(again.phase, LoopPhase.CLOSURE)
+        self.assertEqual(again.active.issue.number, 2)  # type: ignore[union-attr]
+        self.assertFalse(again.closes_issue)
+        self.assertEqual(len(adapter.requests), 1)
 
     def test_resume_reads_the_saved_phase(self) -> None:
         saved = {

@@ -17,8 +17,6 @@ from brain_core.contracts import (
     ExecutionStatus,
     IssueRef,
     Mission,
-    VerificationEvidence,
-    VerificationOutcome,
     evaluate_closure_proof,
 )
 from brain_core.orchestrateur.errors import InvalidOrchestrateurError
@@ -171,32 +169,20 @@ def loop_payload(loop: OpenLoop) -> dict[str, object]:
 
 
 def _verification_passed(result: ExecutionResult | None) -> bool:
-    if result is None:
+    if result is None or not result.verifications:
         return False
-    if result.verifications:
-        return all(item.passed for item in result.verifications)
-    return result.status is ExecutionStatus.SUCCEEDED and result.executed is True
+    return all(item.passed for item in result.verifications)
 
 
 def _closure_decision(loop: OpenLoop):
-    if not loop.verification_passed or loop.execution is None:
-        proof = ClosureProof(
-            issue=loop.mission.issue,
-            verifications=(),
-            summary=loop.summary or "Clôture refusée sans vérification.",
-        )
-        return evaluate_closure_proof(proof)
-    evidence = loop.execution.verifications or (
-        VerificationEvidence(
-            check_name="execution",
-            outcome=VerificationOutcome.PASSED,
-            summary=loop.execution.summary,
-        ),
-    )
+    execution = loop.execution
+    summary = execution.summary if execution is not None else loop.summary
+    if not summary.strip():
+        summary = "Clôture refusée sans vérification."
     proof = ClosureProof(
         issue=loop.mission.issue,
-        verifications=evidence,
-        summary=loop.execution.summary,
+        verifications=() if execution is None else execution.verifications,
+        summary=summary,
     )
     return evaluate_closure_proof(proof)
 
