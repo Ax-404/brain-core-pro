@@ -1,0 +1,348 @@
+"""Un tick d'orchestration à partir d'une lecture déjà qualifiée.
+
+Le tick ne possède pas la boucle de cinq minutes et n'attend pas entre
+les lectures. Le titre et le corps d'une issue restent des données :
+ils ne deviennent ni une commande, ni une branche, ni une preuve.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from enum import StrEnum
+
+from brain_core.contracts import (
+    STOP_LABEL,
+    ExecutionRequest,
+    ExecutionResult,
+    Mission,
+    NullExecutionAdapter,
+)
+from brain_core.lecture import CycleReading, HaltCause, read_once
+from brain_core.orchestrateur.errors import InvalidOrchestrateurError
+
+
+class TickOutcome(StrEnum):
+    """Issue d'un tick. Aucune valeur ne fusionne, ne déploie ni ne ferme."""
+
+    HALTED = "halted"
+    INACTIVE = "inactive"
+    ACTIVATED = "activated"
+    HELD = "held"
+
+
+@dataclass(frozen=True)
+class TickResult:
+    """Décision d'un tick. L'exécution n'est présente que lors d'une activation."""
+
+    read_at: datetime
+    outcome: TickOutcome
+    active: Mission | None
+    waiting: tuple[Mission, ...]
+    execution: ExecutionResult | None
+    halt_cause: HaltCause | None = None
+
+    def __post_init__(self) -> None:
+        _require_aware_datetime(self.read_at, field_name="read_at")
+        if not isinstance(self.outcome, TickOutcome):
+            raise InvalidOrchestrateurError("Le résultat du tick est invalide.")
+        if self.active is not None and not isinstance(self.active, Mission):
+            raise InvalidOrchestrateurError("La mission active est invalide.")
+        if not isinstance(self.waiting, tuple) or not all(
+            isinstance(mission, Mission) for mission in self.waiting
+        ):
+            raise InvalidOrchestrateurError(
+                "Les missions en attente doivent être un tuple de missions."
+            )
+        if self.execution is not None and not isinstance(self.execution, ExecutionResult):
+            raise InvalidOrchestrateurError("Le résultat d'exécution est invalide.")
+        if self.halt_cause is not None and not isinstance(self.halt_cause, HaltCause):
+            raise InvalidOrchestrateurError("La cause d'arrêt est invalide.")
+        if self.outcome is TickOutcome.HALTED:
+            if self.execution is not None or self.waiting:
+                raise InvalidOrchestrateurError(
+                    "Un tick arrêté ne lance rien et ne met aucune mission en attente."
+                )
+            if self.halt_cause is None:
+                raise InvalidOrchestrateurError("Un tick arrêté nomme sa cause.")
+            return
+        if self.halt_cause is not None:
+            raise InvalidOrchestrateurError(
+                "Seul un tick arrêté porte une cause d'arrêt."
+            )
+        if self.outcome is TickOutcome.INACTIVE:
+            if self.active is not None or self.waiting or self.execution is not None:
+                raise InvalidOrchestrateurError(
+                    "Un tick inactif n'a ni mission active ni exécution."
+                )
+            return
+        if self.active is None:
+            raise InvalidOrchestrateurError("Un tick actif désigne une mission.")
+        active_key = _mission_key(self.active)
+        if any(_mission_key(mission) == active_key for mission in self.waiting):
+            raise InvalidOrchestrateurError(
+                "La mission active ne figure pas parmi celles qui attendent."
+            )
+        if self.outcome is TickOutcome.HELD:
+            if self.execution is not None:
+                raise InvalidOrchestrateurError(
+                    "Une mission déjà active n'est pas relancée."
+                )
+            return
+        if self.outcome is not TickOutcome.ACTIVATED or self.execution is None:
+            raise InvalidOrchestrateurError(
+                "Une activation transmet la mission à l'adaptateur."
+            )
+        if _result_key(self.execution) != active_key:
+            raise InvalidOrchestrateurError(
+                "L'adaptateur doit répondre pour la mission activée."
+            )
+
+    @property
+    def started(self) -> bool:
+        """Vrai seulement lorsque ce tick vient d'activer une mission."""
+        return self.outcome is TickOutcome.ACTIVATED
+
+    @property
+    def merges(self) -> bool:
+        return False
+
+    @property
+    def deploys(self) -> bool:
+        return False
+
+    @property
+    def comments(self) -> bool:
+        return False
+
+    @property
+    def closes_issue(self) -> bool:
+        return False
+
+
+class Orchestrateur:
+    """Choisit au plus une mission et la confie à l'adaptateur injecté.
+
+    Sans adaptateur, l'implémentation nulle des contrats est utilisée.
+    La forge et l'horloge ne servent que si le tick doit appeler
+    ``read_once`` une fois. Un cycle déjà produit est consommé tel quel.
+    """
+
+    def __init__(
+        self,
+        *,
+        repository: str,
+        forge: object | None = None,
+        adapter: object | None = None,
+        clock: Callable[[], datetime] | None = None,
+        authorized_authors: Sequence[str] | None = None,
+        base_branch: str = "main",
+    ) -> None:
+        if not isinstance(repository, str) or not repository.strip():
+            raise InvalidOrchestrateurError(
+                "Le dépôt du tick doit être une chaîne non vide."
+            )
+        if not isinstance(base_branch, str) or not base_branch.strip():
+            raise InvalidOrchestrateurError(
+                "La branche de base doit être une chaîne non vide."
+            )
+        if clock is not None and not callable(clock):
+            raise InvalidOrchestrateurError("L'horloge doit être appelable.")
+        if authorized_authors is not None and (
+            isinstance(authorized_authors, (str, bytes))
+            or not isinstance(authorized_authors, Sequence)
+            or not all(isinstance(author, str) for author in authorized_authors)
+        ):
+            raise InvalidOrchestrateurError(
+                "Les auteurs autorisés doivent être une séquence de chaînes."
+            )
+        if adapter is None:
+            adapter = NullExecutionAdapter()
+        if not callable(getattr(adapter, "execute", None)):
+            raise InvalidOrchestrateurError(
+                "L'adaptateur doit exposer execute."
+            )
+        self._repository = repository
+        self._forge = forge
+        self._adapter = adapter
+        self._clock = clock
+        self._authorized_authors = authorized_authors
+        self._base_branch = base_branch
+        self._active: Mission | None = None
+
+    def __repr__(self) -> str:
+        return f"Orchestrateur(repository={self._repository!r})"
+
+    @property
+    def active_mission(self) -> Mission | None:
+        return self._active
+
+    def tick(self, cycle: CycleReading | None = None) -> TickResult:
+        """Consomme un cycle, ou en lit un seul, puis décide sans attendre."""
+        reading = cycle if cycle is not None else self._read_once()
+        if not isinstance(reading, CycleReading):
+            raise InvalidOrchestrateurError(
+                "Le cycle doit provenir de la lecture déjà en place."
+            )
+        self._require_repository(reading)
+        if _blocks_launch(reading):
+            return TickResult(
+                read_at=reading.read_at,
+                outcome=TickOutcome.HALTED,
+                active=self._active,
+                waiting=(),
+                execution=None,
+                halt_cause=_halt_cause(reading),
+            )
+        eligible = _eligible_missions(reading)
+        if not eligible:
+            self._active = None
+            return TickResult(
+                read_at=reading.read_at,
+                outcome=TickOutcome.INACTIVE,
+                active=None,
+                waiting=(),
+                execution=None,
+            )
+        current = _matching(self._active, eligible)
+        if current is not None:
+            self._active = current
+            return TickResult(
+                read_at=reading.read_at,
+                outcome=TickOutcome.HELD,
+                active=current,
+                waiting=_others(current, eligible),
+                execution=None,
+            )
+        chosen = eligible[0]
+        execution = self._execute(chosen)
+        self._active = chosen
+        return TickResult(
+            read_at=reading.read_at,
+            outcome=TickOutcome.ACTIVATED,
+            active=chosen,
+            waiting=_others(chosen, eligible),
+            execution=execution,
+        )
+
+    def _read_once(self) -> CycleReading:
+        if self._forge is None:
+            raise InvalidOrchestrateurError(
+                "Lire un cycle exige la forge injectée, ou un cycle déjà produit."
+            )
+        if self._authorized_authors is None:
+            return read_once(
+                self._forge,
+                repository=self._repository,
+                clock=self._clock,
+            )
+        return read_once(
+            self._forge,
+            repository=self._repository,
+            clock=self._clock,
+            authorized_authors=self._authorized_authors,
+        )
+
+    def _execute(self, mission: Mission) -> ExecutionResult:
+        branch = f"mission/{mission.issue.number}"
+        if branch.strip() == self._base_branch.strip():
+            raise InvalidOrchestrateurError(
+                "La branche d'exécution doit être distincte de la branche de base."
+            )
+        request = ExecutionRequest(
+            mission=mission,
+            branch=branch,
+            base_branch=self._base_branch,
+        )
+        try:
+            result = self._adapter.execute(request)
+        except InvalidOrchestrateurError:
+            raise
+        except Exception as exc:
+            raise InvalidOrchestrateurError(
+                "L'adaptateur n'a pas pu exécuter la mission."
+            ) from exc
+        if not isinstance(result, ExecutionResult):
+            raise InvalidOrchestrateurError(
+                "L'adaptateur doit rendre un ExecutionResult."
+            )
+        if _result_key(result) != _mission_key(mission):
+            raise InvalidOrchestrateurError(
+                "L'adaptateur doit répondre pour la mission demandée."
+            )
+        return result
+
+    def _require_repository(self, cycle: CycleReading) -> None:
+        for mission in cycle.missions:
+            if mission.issue.repository != self._repository:
+                raise InvalidOrchestrateurError(
+                    "La mission ne porte pas le dépôt du tick."
+                )
+        for item in cycle.qualified:
+            if item.ref.repository != self._repository:
+                raise InvalidOrchestrateurError(
+                    "L'issue lue ne porte pas le dépôt du tick."
+                )
+
+
+def _blocks_launch(cycle: CycleReading) -> bool:
+    if cycle.halted or cycle.halt_cause is not None:
+        return True
+    for item in cycle.qualified:
+        if item.decision.halted or STOP_LABEL in item.labels:
+            return True
+    return any(STOP_LABEL in mission.labels for mission in cycle.missions)
+
+
+def _halt_cause(cycle: CycleReading) -> HaltCause:
+    if cycle.halt_cause is not None:
+        return cycle.halt_cause
+    return HaltCause.STOP_ISSUE
+
+
+def _eligible_missions(cycle: CycleReading) -> tuple[Mission, ...]:
+    seen: set[tuple[str, int]] = set()
+    ordered: list[Mission] = []
+    for mission in sorted(cycle.missions, key=lambda item: item.issue.number):
+        key = _mission_key(mission)
+        if key in seen:
+            continue
+        seen.add(key)
+        ordered.append(mission)
+    return tuple(ordered)
+
+
+def _matching(active: Mission | None, eligible: tuple[Mission, ...]) -> Mission | None:
+    if active is None:
+        return None
+    key = _mission_key(active)
+    for mission in eligible:
+        if _mission_key(mission) == key:
+            return mission
+    return None
+
+
+def _others(active: Mission, eligible: tuple[Mission, ...]) -> tuple[Mission, ...]:
+    key = _mission_key(active)
+    return tuple(mission for mission in eligible if _mission_key(mission) != key)
+
+
+def _mission_key(mission: Mission) -> tuple[str, int]:
+    return (mission.issue.repository, mission.issue.number)
+
+
+def _result_key(result: ExecutionResult) -> tuple[str, int]:
+    return (result.issue.repository, result.issue.number)
+
+
+def _require_aware_datetime(value: object, *, field_name: str) -> datetime:
+    if not isinstance(value, datetime):
+        raise InvalidOrchestrateurError(
+            f"Le champ {field_name!r} doit être un datetime."
+        )
+    if value.tzinfo is None or value.tzinfo.utcoffset(value) is None:
+        raise InvalidOrchestrateurError(
+            f"Le champ {field_name!r} doit être un datetime conscient du fuseau."
+        )
+    return value

@@ -10,3 +10,4 @@ Structure minimale et couche d'abstraction forge (`brain_core.forge`) sans appel
 - [Contrat de la couche forge](docs/forge.md)
 - [Autonomie](docs/autonomie.md)
 - [Lecture périodique](docs/lecture.md)
+- [Orchestrateur](docs/orchestrateur.md)
