@@ -1,0 +1,200 @@
+"""Classement d'une demande et proposition de faits, hors réseau."""
+
+from __future__ import annotations
+
+import ast
+import unittest
+from pathlib import Path
+
+from brain_core.autonomy import AutonomyLevel, parse_policy
+from brain_core.qualification import prepare_facts_proposal, qualify_demand
+
+
+ROOT = Path(__file__).resolve().parents[1]
+FACTS_PATH = ROOT / "docs" / "faits-durables.md"
+POLICY_PATH = ROOT / "docs" / "politique-autonomie.yml"
+HOST = "example.invalid"
+
+
+def _facts() -> str:
+    return FACTS_PATH.read_text(encoding="utf-8")
+
+
+def _policy() -> str:
+    return POLICY_PATH.read_text(encoding="utf-8")
+
+
+class TestQualification(unittest.TestCase):
+    def test_governance_file_is_never_auto_mergeable(self) -> None:
+        policy = parse_policy(_policy())
+        self.assertIs(policy.auto_merge, False)
+        self.assertIs(policy.level_for("policy_change"), AutonomyLevel.A0)
+        facts = _facts()
+        for path in (
+            "docs/faits-durables.md",
+            "docs/politique-autonomie.yml",
+            "docs/routage-runtime.yml",
+            "docs/regles-anti-slop.yml",
+            "pyproject.toml",
+            "scripts/ci/scan_secrets.py",
+            ".github/workflows/ci.yml",
+        ):
+            decision = qualify_demand((path,), facts_text=facts, policy=policy)
+            self.assertEqual(decision.kind, "gouvernance", msg=path)
+            self.assertIs(decision.auto_mergeable, False)
+            self.assertIs(decision.merges_automatically, False)
+            self.assertIn("fichier_gouvernance", decision.reasons)
+            self.assertIn("automatic_merge_forbidden", decision.reasons)
+
+    def test_standard_demand_and_unreadable_inputs(self) -> None:
+        facts = _facts()
+        policy = _policy()
+        standard = qualify_demand(
+            ("src/brain_core/lecture/reader.py",),
+            facts_text=facts,
+            policy=policy,
+        )
+        self.assertEqual(standard.kind, "standard")
+        self.assertIs(standard.auto_mergeable, False)
+        self.assertIs(standard.merges_automatically, False)
+        self.assertNotIn("fichier_gouvernance", standard.reasons)
+
+        unread_policy = qualify_demand(
+            ("src/brain_core/lecture/reader.py",),
+            facts_text=facts,
+            policy="auto_merge: true\n",
+        )
+        self.assertEqual(unread_policy.kind, "gouvernance")
+        self.assertIn("politique_illisible", unread_policy.reasons)
+        self.assertIs(unread_policy.auto_mergeable, False)
+
+        empty_list = qualify_demand(
+            ("src/brain_core/lecture/reader.py",),
+            facts_text="Ce document ne liste rien.\n",
+            policy=policy,
+        )
+        self.assertEqual(empty_list.kind, "gouvernance")
+        self.assertIn("liste_vide", empty_list.reasons)
+
+        unreadable = qualify_demand(
+            (f"https://{HOST}/docs/faits-durables.md",),
+            facts_text=facts,
+            policy=policy,
+        )
+        self.assertEqual(unreadable.kind, "gouvernance")
+        self.assertIn("chemin_illisible", unreadable.reasons)
+        absolute = qualify_demand(
+            ("/docs/faits-durables.md",),
+            facts_text=facts,
+            policy=policy,
+        )
+        self.assertEqual(absolute.kind, "gouvernance")
+        self.assertIn("chemin_illisible", absolute.reasons)
+
+    def test_proposal_adds_or_marks_without_erasing_or_writing(self) -> None:
+        before = FACTS_PATH.read_bytes()
+        sent: list[str] = []
+        secret = "gh" + "p_" + "abcdefghijklmnopqrstuvwxyz"
+        added = f"Voir https://{HOST}/note et {HOST} avec {secret}."
+        proposal = prepare_facts_proposal(
+            _facts(),
+            policy=_policy(),
+            added=added,
+            commenter=sent.append,
+        )
+        self.assertEqual(FACTS_PATH.read_bytes(), before)
+        self.assertEqual(sent, [])
+        self.assertIs(proposal.file_modified, False)
+        self.assertIs(proposal.comment_sent, False)
+        self.assertIs(proposal.wrote_default_branch, False)
+        self.assertIs(proposal.level, AutonomyLevel.A0)
+        self.assertTrue(proposal.text.startswith(_facts().rstrip("\n")))
+        self.assertNotIn(HOST, proposal.text[len(_facts()) :])
+        self.assertNotIn("://", proposal.text[len(_facts()) :])
+        self.assertNotIn(secret, proposal.text)
+        self.assertIn("[adresse]", proposal.text)
+        self.assertIn("[hôte]", proposal.text)
+        self.assertIn("[secret]", proposal.text)
+
+        original = "- Un fait ancien à conserver."
+        document = (
+            "- Fichiers de gouvernance, fusionnés seulement par le propriétaire : "
+            "`docs/faits-durables.md`.\n"
+            f"{original}\n"
+        )
+        marked = prepare_facts_proposal(
+            document,
+            policy=_policy(),
+            obsolete=original,
+            commenter=sent.append,
+        )
+        self.assertIn(original, marked.text)
+        self.assertIn(f"{original} (obsolète)", marked.text)
+        self.assertEqual(marked.text.count("\n"), document.count("\n"))
+        self.assertEqual(sent, [])
+        self.assertIs(marked.wrote_default_branch, False)
+        self.assertEqual(POLICY_PATH.read_text(encoding="utf-8"), _policy())
+
+    def test_proposed_text_masks_every_host_and_ipv6_address(self) -> None:
+        before = FACTS_PATH.read_bytes()
+        sent: list[str] = []
+        hosts = ("alpha.beta.fr", "srv.local", "box.internal", HOST)
+        address = "2001:db8::1"
+        original = "- Un fait déjà écrit, à conserver."
+        document = f"{original}\n"
+        added = "Hôtes " + " ".join(hosts) + f" et adresse {address}."
+        proposal = prepare_facts_proposal(
+            document,
+            policy=_policy(),
+            added=added,
+            commenter=sent.append,
+        )
+        self.assertEqual(FACTS_PATH.read_bytes(), before)
+        self.assertEqual(POLICY_PATH.read_text(encoding="utf-8"), _policy())
+        self.assertEqual(sent, [])
+        self.assertIs(proposal.file_modified, False)
+        self.assertIs(proposal.comment_sent, False)
+        self.assertIs(proposal.wrote_default_branch, False)
+        self.assertTrue(proposal.text.startswith(document))
+        self.assertEqual(proposal.text.count(original), 1)
+        addition = proposal.text[len(document) :]
+        for host in hosts:
+            self.assertNotIn(host, addition)
+        self.assertNotIn(address, addition)
+        self.assertNotIn("://", addition)
+        self.assertIn("[hôte]", addition)
+        self.assertIn("[adresse]", addition)
+
+    def test_sources_do_not_start_a_harness_or_import_a_private_client(self) -> None:
+        path = ROOT / "src" / "brain_core" / "qualification.py"
+        content = path.read_text(encoding="utf-8")
+        tree = ast.parse(content)
+        modules: list[str] = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                modules.extend(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                modules.append(node.module or "")
+        joined = " ".join(modules)
+        self.assertNotIn("gitea", joined)
+        self.assertNotIn("harnais", joined)
+        self.assertNotIn("urllib", joined)
+        self.assertNotIn("socket", content)
+        self.assertNotIn("webhook", content.lower())
+        self.assertNotIn("add_comment", content)
+        for line in (
+            "issue: A0",
+            "code: A0",
+            "approve: A0",
+            "merge: A0",
+            "deploy: A0",
+            "policy_change: A0",
+            "scope_change: A0",
+            "mission_launch: A0",
+            "auto_merge: false",
+        ):
+            self.assertIn(line, _policy())
+
+
+if __name__ == "__main__":
+    unittest.main()
