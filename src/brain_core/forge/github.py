@@ -36,7 +36,7 @@ class MissingGitHubTokenError(ForgeError):
 
 
 class GitHubApiError(ForgeError):
-    """Réponse inutilisable de l'API publique, sans reprendre le jeton."""
+    """Erreur d'appel, sans reprendre le jeton dans le message."""
 
 
 _PUBLIC_API = "https://api.github.com"
@@ -67,20 +67,13 @@ class TransportRequest:
 GitHubTransport = Callable[[TransportRequest], Any]
 
 
-class _RefuseRedirect(urllib.request.HTTPRedirectHandler):
-    """Refuse une redirection afin de ne pas renvoyer les en-têtes ailleurs."""
-
-    def redirect_request(
-        self,
-        req: urllib.request.Request,
-        fp: object,
-        code: int,
-        msg: str,
-        headers: object,
-        newurl: str,
-    ) -> urllib.request.Request | None:
-        del req, fp, msg, headers, newurl
-        raise GitHubApiError(f"L'API publique a répondu {code}.")
+def join(base: str, path: str) -> str:
+    """Joint la base de l'API publique et le chemin déjà construit."""
+    if path.startswith(("http://", "https://", "//")):
+        raise ForgeError("Le transport n'accepte qu'un chemin déjà préparé.")
+    left = base if base.endswith("/") else f"{base}/"
+    right = path[1:] if path.startswith("/") else path
+    return urllib.parse.urljoin(left, right)
 
 
 def github_http_transport(
@@ -88,17 +81,17 @@ def github_http_transport(
     *,
     opener: Callable[[urllib.request.Request], Any] | None = None,
 ) -> Any:
-    """Envoie la requête déjà préparée et rend le JSON reçu.
+    """Envoie la requête déjà préparée.
 
-    Sans ouvreur injecté, l'envoi passe par la bibliothèque standard. L'ouvreur
-    sert aux essais : aucun essai ne doit ouvrir de connexion.
+    L'envoi réel construit ``urllib.request.Request`` puis appelle ``urlopen``
+    et lit le corps. Une réponse HTTP en erreur rend quand même le statut et
+    le corps. Une autre erreur devient une exception dont le message ne
+    contient pas le jeton. L'ouvreur injecté sert aux essais : aucun essai
+    n'ouvre de connexion.
     """
     if not isinstance(request, TransportRequest):
         raise TypeError("Le transport attend une requête déjà préparée.")
-    if request.path.startswith(("http://", "https://", "//")):
-        raise ForgeError("Le transport n'accepte qu'un chemin déjà préparé.")
-    path = request.path if request.path.startswith("/") else f"/{request.path}"
-    url = f"{_PUBLIC_API}{path}"
+    url = join(_PUBLIC_API, request.path)
     if request.params:
         url = f"{url}?{urllib.parse.urlencode(request.params)}"
     headers = {str(key): str(value) for key, value in request.headers.items()}
@@ -112,34 +105,67 @@ def github_http_transport(
         headers=headers,
         method=request.method,
     )
-    send = _open_public_api if opener is None else opener
+    secret = _secret_from_headers(request.headers)
+    send = urllib.request.urlopen if opener is None else opener
     response: Any = None
     try:
         response = send(http_request)
         raw = response.read()
     except urllib.error.HTTPError as exc:
-        exc.close()
-        raise GitHubApiError(f"L'API publique a répondu {exc.code}.") from None
-    except OSError:
-        raise GitHubApiError("L'appel à l'API publique a échoué.") from None
+        return _http_error_result(exc, secret)
+    except Exception as exc:
+        raise GitHubApiError(_redact(str(exc), secret)) from None
     finally:
         closer = getattr(response, "close", None)
         if callable(closer):
             closer()
-    if isinstance(raw, str):
-        text = raw
-    else:
-        text = bytes(raw).decode("utf-8")
     try:
-        parsed: Any = json.loads(text)
-    except json.JSONDecodeError:
-        raise GitHubApiError("La réponse de l'API publique n'est pas du JSON.") from None
+        parsed: Any = json.loads(_as_text(raw))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise GitHubApiError(_redact(str(exc), secret)) from None
     return parsed
 
 
-def _open_public_api(http_request: urllib.request.Request) -> Any:
-    opener = urllib.request.build_opener(_RefuseRedirect)
-    return opener.open(http_request)
+def _http_error_result(exc: urllib.error.HTTPError, secret: str) -> dict[str, Any]:
+    try:
+        raw = exc.read()
+    except Exception as read_error:
+        raise GitHubApiError(_redact(str(read_error), secret)) from None
+    finally:
+        exc.close()
+    try:
+        body = _as_text(raw)
+    except UnicodeDecodeError as decode_error:
+        raise GitHubApiError(_redact(str(decode_error), secret)) from None
+    return {"status": int(exc.code), "body": body}
+
+
+def _as_text(raw: object) -> str:
+    if isinstance(raw, str):
+        return raw
+    if isinstance(raw, bytes):
+        return raw.decode("utf-8")
+    if isinstance(raw, bytearray | memoryview):
+        return bytes(raw).decode("utf-8")
+    raise GitHubApiError("Le corps reçu n'est pas un texte.")
+
+
+def _secret_from_headers(headers: Mapping[str, str]) -> str:
+    for key, value in headers.items():
+        if str(key).lower() != "authorization":
+            continue
+        text = str(value).strip()
+        prefix = "bearer "
+        if text.lower().startswith(prefix):
+            return text[len(prefix):].strip()
+        return text
+    return ""
+
+
+def _redact(message: str, secret: str) -> str:
+    if not secret:
+        return message
+    return message.replace(secret, "***")
 
 
 def _parse_github_issue(raw: Mapping[str, Any]) -> ForgeIssue:

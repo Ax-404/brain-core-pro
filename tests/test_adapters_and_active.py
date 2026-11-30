@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import io
 import unittest
+import urllib.error
 import urllib.request
+from email.message import Message
 
 from brain_core.forge import active as active_module
 from brain_core.forge.active import InvalidActiveForgeError, get_active_forge
@@ -18,6 +21,7 @@ from brain_core.forge.github import (
     MissingGitHubTokenError,
     TransportRequest,
     github_http_transport,
+    join,
 )
 from brain_core.forge.ports import (
     Forge,
@@ -268,6 +272,90 @@ class TestGitHubAdapter(unittest.TestCase):
                 ),
                 opener=lambda _request: _Response(),
             )
+
+    def test_join_keeps_the_path_built_by_the_forge(self) -> None:
+        path = "/repos/Ax-404/brain-core-pro/issues"
+        self.assertEqual(
+            join("https://api.github.com", path),
+            "https://api.github.com/repos/Ax-404/brain-core-pro/issues",
+        )
+
+    def test_urlopen_is_the_real_send_and_stays_fake_in_tests(self) -> None:
+        captured: list[urllib.request.Request] = []
+
+        class _Response:
+            def read(self) -> bytes:
+                return b'{"number": 1}'
+
+            def close(self) -> None:
+                return None
+
+        def fake_urlopen(http_request: urllib.request.Request) -> _Response:
+            captured.append(http_request)
+            return _Response()
+
+        original = urllib.request.urlopen
+        urllib.request.urlopen = fake_urlopen  # type: ignore[assignment]
+        try:
+            payload = github_http_transport(
+                TransportRequest(
+                    method="GET",
+                    path="/repos/Ax-404/brain-core-pro/issues",
+                    headers={"Accept": "application/vnd.github+json"},
+                    params={"state": "open"},
+                )
+            )
+        finally:
+            urllib.request.urlopen = original
+        self.assertEqual(payload, {"number": 1})
+        self.assertEqual(
+            captured[0].full_url,
+            f"{join('https://api.github.com', '/repos/Ax-404/brain-core-pro/issues')}?state=open",
+        )
+        self.assertIsInstance(captured[0], urllib.request.Request)
+
+    def test_http_error_still_returns_status_and_body(self) -> None:
+        def opener(http_request: urllib.request.Request) -> object:
+            del http_request
+            raise urllib.error.HTTPError(
+                "https://api.github.com/repos/Ax-404/brain-core-pro/issues",
+                422,
+                "refus",
+                Message(),
+                io.BytesIO(b'{"message":"refus"}'),
+            )
+
+        result = github_http_transport(
+            TransportRequest(
+                method="POST",
+                path="/repos/Ax-404/brain-core-pro/issues",
+                headers={"Accept": "application/vnd.github+json"},
+                json_body={"title": "Titre public"},
+            ),
+            opener=opener,
+        )
+        self.assertEqual(result["status"], 422)
+        self.assertEqual(result["body"], '{"message":"refus"}')
+
+    def test_other_error_hides_the_token(self) -> None:
+        token = "jeton-factice-exemple"
+
+        def opener(http_request: urllib.request.Request) -> object:
+            del http_request
+            raise OSError(f"panne {token} puis {token}")
+
+        with self.assertRaises(GitHubApiError) as caught:
+            github_http_transport(
+                TransportRequest(
+                    method="GET",
+                    path="/repos/Ax-404/brain-core-pro/issues",
+                    headers={"Authorization": f"Bearer {token}"},
+                ),
+                opener=opener,
+            )
+        message = str(caught.exception)
+        self.assertNotIn(token, message)
+        self.assertEqual(message.count("***"), 2)
 
 
 if __name__ == "__main__":

@@ -26,6 +26,7 @@ from brain_core.forge.github import (
     MissingGitHubTokenError,
     TransportRequest,
     github_http_transport,
+    join,
 )
 from brain_core.forge.mapping import (
     find_github_issue_number,
@@ -98,6 +99,7 @@ __all__ = [
     "find_github_issue_number",
     "get_active_forge",
     "github_http_transport",
+    "join",
     "interpret_gitea_comment",
     "interpret_gitea_issue",
     "is_author_allowed",
