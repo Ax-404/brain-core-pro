@@ -86,6 +86,39 @@ class TestLevelsAndPolicy(unittest.TestCase):
         with self.assertRaises(InvalidAutonomyError):
             parse_policy(None)  # type: ignore[arg-type]
 
+    def test_action_levels_accept_only_the_written_values(self) -> None:
+        policy = parse_policy(POLICY_PATH.read_text(encoding="utf-8"))
+        for action in (
+            "issue",
+            "code",
+            "approve",
+            "merge",
+            "deploy",
+            "policy_change",
+            "scope_change",
+            "mission_launch",
+        ):
+            self.assertIs(policy.level_for(action), AutonomyLevel.A0)
+        raised = parse_policy(
+            "issue: A2\ncode: A2\napprove: A2\nmerge: A2\n"
+        )
+        self.assertIs(raised.level_for("code"), AutonomyLevel.A2)
+        self.assertIs(raised.level_for("mission_launch"), AutonomyLevel.A0)
+        self.assertIs(raised.level, AutonomyLevel.A0)
+        for text in (
+            "mission_launch: A2\n",
+            "mission_launch: A1\n",
+            "deploy: A2\n",
+            "policy_change: A3\n",
+            "scope_change: A2\n",
+            "code: A1\n",
+            "code: A3\n",
+            "merge: A1\n",
+        ):
+            with self.subTest(text=text):
+                with self.assertRaises(InvalidAutonomyError):
+                    parse_policy(text)
+
     def test_effective_level_is_the_lowest_of_policy_incident_and_circuit(self) -> None:
         cases = (
             (AutonomyLevel.A2, (), False, AutonomyLevel.A2),
@@ -256,7 +289,7 @@ class TestAutonomyPackageBoundaries(unittest.TestCase):
         self.assertIn("preuve « staging validé »", text)
         self.assertIn("aucun webhook", text)
         self.assertNotIn("<<<<<<<", text)
-        self.assertEqual(text.count("\n- "), 26)
+        self.assertEqual(text.count("\n- "), 27)
 
 
 if __name__ == "__main__":

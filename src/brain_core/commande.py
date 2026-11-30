@@ -1,8 +1,10 @@
-"""Commande de lecture périodique, puis un tick par lecture non arrêtée.
+"""Commande de lecture périodique, puis un passage par lecture non arrêtée.
 
-La forge est injectée. La commande n'ouvre pas de transport, n'écrit pas
-en base, n'applique pas de migration et ne ferme pas d'issue. Sans
-adaptateur, l'orchestrateur conserve l'adaptateur nul.
+La forge et, le cas échéant, la connexion sont injectées. La commande
+n'ouvre pas de transport, n'ouvre pas de base d'elle-même et ne ferme
+pas d'issue. Sans adaptateur, l'orchestrateur conserve l'adaptateur nul.
+Avant d'appeler l'adaptateur, le passage lit la politique. Tant que
+l'action code est A0, il prépare et s'arrête.
 """
 
 from __future__ import annotations
@@ -10,7 +12,9 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from pathlib import Path
 
+from brain_core.autonomy import AutonomyLevel, parse_policy
 from brain_core.forge.ports import Forge
 from brain_core.lecture import (
     DEFAULT_READ_INTERVAL,
@@ -21,17 +25,26 @@ from brain_core.lecture import (
     sleep_for,
 )
 from brain_core.orchestrateur import Orchestrateur, TickResult
+from brain_core.persistence import ConnectionProtocol, ExecutionRunRecord, PostgresRepository
+
+
+_POLICY_PATH = Path(__file__).resolve().parents[2] / "docs" / "politique-autonomie.yml"
+_FORGE_KEY = "github"
+_PREPARED_SUMMARY = "Préparé sans exécution : l'action code est A0."
 
 
 @dataclass(frozen=True)
 class LectureCommandResult:
-    """Lectures jusqu'à l'arrêt, et un tick pour chaque lecture qui continue."""
+    """Lectures jusqu'à l'arrêt, ou une préparation sans exécution."""
 
     interval: timedelta
     halted: bool
     halt_cause: HaltCause | None
     cycles: tuple[CycleReading, ...]
     ticks: tuple[TickResult, ...]
+    prepared: bool = False
+    launched: bool = False
+    recorded: ExecutionRunRecord | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.interval, timedelta) or self.interval <= timedelta(0):
@@ -40,20 +53,36 @@ class LectureCommandResult:
             )
         if not isinstance(self.cycles, tuple) or not self.cycles:
             raise InvalidLectureError(
-                "La commande rend au moins la lecture qui l'arrête."
+                "La commande rend au moins une lecture."
             )
         if not all(isinstance(cycle, CycleReading) for cycle in self.cycles):
             raise InvalidLectureError(
                 "La commande rend des lectures déjà produites."
             )
+        if not isinstance(self.ticks, tuple) or not all(
+            isinstance(tick, TickResult) for tick in self.ticks
+        ):
+            raise InvalidLectureError("Chaque passage rendu est un résultat de tick.")
+        if self.recorded is not None and not isinstance(self.recorded, ExecutionRunRecord):
+            raise InvalidLectureError(
+                "L'enregistrement doit être un résultat du dépôt, ou absent."
+            )
+        if self.prepared:
+            if self.halted or self.halt_cause is not None or self.launched or self.ticks:
+                raise InvalidLectureError(
+                    "Une préparation en A0 n'appelle pas l'adaptateur."
+                )
+            if len(self.cycles) != 1 or self.cycles[0].halted:
+                raise InvalidLectureError(
+                    "Une préparation en A0 suit une lecture qui n'est pas un arrêt."
+                )
+            return
         if any(cycle.halted for cycle in self.cycles[:-1]) or not self.cycles[-1].halted:
             raise InvalidLectureError("Une lecture arrêtée ne continue pas.")
-        if not isinstance(self.ticks, tuple) or len(self.ticks) != len(self.cycles) - 1:
+        if len(self.ticks) != len(self.cycles) - 1:
             raise InvalidLectureError(
                 "Un tick suit chaque lecture qui n'est pas un arrêt."
             )
-        if not all(isinstance(tick, TickResult) for tick in self.ticks):
-            raise InvalidLectureError("Chaque passage rend un résultat de tick.")
         if not self.halted or self.halt_cause is not self.cycles[-1].halt_cause:
             raise InvalidLectureError(
                 "L'arrêt de la commande est celui de la dernière lecture."
@@ -69,12 +98,16 @@ def run(
     clock: Callable[[], datetime] | None = None,
     authorized_authors: Sequence[str] | None = None,
     adapter: object | None = None,
+    policy_text: str | None = None,
+    connection: ConnectionProtocol | None = None,
 ) -> LectureCommandResult:
-    """Lit, passe le cycle à l'orchestrateur, attend, puis relit.
+    """Lit, consulte la politique, puis passe ou s'arrête.
 
     L'intervalle par défaut est celui de la lecture déjà en place. L'attente
-    reçoit exactement cette durée, ou celle qui a été donnée. Une lecture
-    arrêtée ne produit pas de tick et termine la commande.
+    reçoit exactement cette durée, ou celle qui a été donnée, et seulement
+    lorsque l'exécution est lancée. Une lecture arrêtée ne produit pas de
+    tick. Tant que l'action code est A0, l'adaptateur n'est pas appelé.
+    Sans connexion, aucune base n'est ouverte.
     """
     pause = DEFAULT_READ_INTERVAL if interval is None else interval
     if not isinstance(pause, timedelta) or pause <= timedelta(0):
@@ -90,6 +123,10 @@ def run(
     if clock is not None and not callable(clock):
         raise InvalidLectureError("L'horloge doit être appelable.")
 
+    policy = parse_policy(
+        _default_policy_text() if policy_text is None else policy_text
+    )
+    code_level = policy.level_for("code")
     orchestrateur = Orchestrateur(
         repository=repository,
         adapter=adapter,
@@ -108,6 +145,17 @@ def run(
         cycles.append(cycle)
         if cycle.halted:
             break
+        if code_level is AutonomyLevel.A0:
+            return LectureCommandResult(
+                interval=pause,
+                halted=False,
+                halt_cause=None,
+                cycles=tuple(cycles),
+                ticks=(),
+                prepared=True,
+                launched=False,
+                recorded=_record_prepared(connection, cycle),
+            )
         ticks.append(orchestrateur.tick(cycle))
         sleeper(pause)
 
@@ -118,6 +166,8 @@ def run(
         halt_cause=last.halt_cause,
         cycles=tuple(cycles),
         ticks=tuple(ticks),
+        prepared=False,
+        launched=bool(ticks),
     )
 
 
@@ -130,6 +180,8 @@ def main(
     clock: Callable[[], datetime] | None = None,
     authorized_authors: Sequence[str] | None = None,
     adapter: object | None = None,
+    policy_text: str | None = None,
+    connection: ConnectionProtocol | None = None,
 ) -> None:
     """Point d'entrée installable. Sans forge injectée, aucun appel n'est fait."""
     if forge is None or repository is None:
@@ -142,4 +194,56 @@ def main(
         clock=clock,
         authorized_authors=authorized_authors,
         adapter=adapter,
+        policy_text=policy_text,
+        connection=connection,
+    )
+
+
+def _default_policy_text() -> str:
+    return _POLICY_PATH.read_text(encoding="utf-8")
+
+
+def _record_prepared(
+    connection: ConnectionProtocol | None,
+    cycle: CycleReading,
+) -> ExecutionRunRecord | None:
+    if connection is None:
+        return None
+    subject = cycle.missions[0] if cycle.missions else None
+    if subject is None:
+        if not cycle.qualified:
+            return None
+        item = cycle.qualified[0]
+        number = item.ref.number
+        title = item.title
+        body = item.body
+        author = item.author
+        labels = item.labels
+        repository = item.ref.repository
+    else:
+        number = subject.issue.number
+        title = subject.title
+        body = subject.body
+        author = subject.author
+        labels = subject.labels
+        repository = subject.issue.repository
+    store = PostgresRepository(connection)
+    tracked = store.upsert_issue(
+        forge=_FORGE_KEY,
+        repository=repository,
+        issue_number=number,
+        title=title,
+        body=body,
+        author=author,
+        state="open",
+        labels=labels,
+    )
+    return store.record_execution_run(
+        issue_id=tracked.id,
+        adapter_name="passage",
+        branch=f"mission/{number}",
+        base_branch="main",
+        status="skipped",
+        executed=False,
+        summary=_PREPARED_SUMMARY,
     )
