@@ -35,7 +35,7 @@ _ANY = re.compile(
     + _WIDE
     + r"\b)"
 )
-_TYPE_IGNORE = re.compile(r"type:\s*ignore(?!\s*\[)")
+_TYPE_IGNORE = re.compile(r"type:\s*ignore(?!\s*\[[^\[\]]*\S[^\[\]]*\])")
 _DEF_NAME = re.compile(r"(?im)^(?:async\s+def|def|class)\s+([A-Za-z_][A-Za-z0-9_]*)\b")
 _RUFF_CONFIG = {
     "C901": "lint.mccabe.max-complexity",

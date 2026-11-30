@@ -200,6 +200,16 @@ class TestAntiSlopCode(unittest.TestCase):
         self.assertTrue(any(item.rule == "annotation" and item.blocks for item in loose))
         self.assertFalse(_named("annotation", check_code("a", (_py("src/note.py", (coded,)),), RULES)))
 
+    def test_empty_type_ignore_brackets_block(self) -> None:
+        bare = "# type: " + "ignore"
+        coded = bare + "[" + "attr-defined" + "]"
+        empty = bare + "[" + "]"
+        spaced = bare + " " + "[" + "]"
+        self.assertFalse(_named("annotation", check_code("a", (_py("src/note.py", (coded,)),), RULES)))
+        for blank in (bare, empty, spaced):
+            found = check_code("a", (_py("src/note.py", (blank,)),), RULES)
+            self.assertTrue(any(item.rule == "annotation" and item.blocks for item in found))
+
     def test_ruff_hits_follow_recorded_modes(self) -> None:
         pairs = (
             ("T201", "print"),
