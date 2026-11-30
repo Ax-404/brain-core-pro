@@ -8,3 +8,5 @@ deploy: A0
 policy_change: A0
 scope_change: A0
 mission_launch: A0
+# Plage de nuit : Europe/Paris, de 23 h à 8 h, heure d'été comprise.
+# Aucun palier d'action ne change.

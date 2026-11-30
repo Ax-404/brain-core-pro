@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime
 import json
 from typing import Any
 
@@ -864,6 +865,113 @@ class PostgresRepository:
                         "executed = %s, execution_summary = %s, verifications = %s::jsonb, "
                         "summary = %s, "
                         "updated_at = NOW() WHERE id = %s",
+                        (*values, int(existing[0])),
+                    )
+            finally:
+                cursor.close()
+
+    def load_held_launch(self) -> dict[str, object] | None:
+        """Relit la demande retenue, ou None s'il n'y en a pas."""
+        query = (
+            "SELECT repository, issue_number, title, body, author, labels, state, "
+            "hold_until, summary FROM launch_requests WHERE state = 'held' "
+            "ORDER BY id DESC LIMIT 1"
+        )
+        with transaction(self._connection):
+            cursor = self._connection.cursor()
+            try:
+                cursor.execute(query)
+                row = cursor.fetchone()
+            finally:
+                cursor.close()
+        if row is None:
+            return None
+        hold_until = row[7]
+        if not isinstance(hold_until, datetime) or hold_until.tzinfo is None:
+            raise PersistenceError("L'échéance de retenue est invalide.")
+        return {
+            "repository": str(row[0]),
+            "issue_number": int(row[1]),
+            "title": str(row[2]),
+            "body": str(row[3]),
+            "author": str(row[4]),
+            "labels": _decode_str_tuple(row[5], field_name="labels"),
+            "state": str(row[6]),
+            "hold_until": hold_until,
+            "summary": str(row[8]),
+        }
+
+    def save_launch(self, payload: dict[str, object]) -> None:
+        """Enregistre une décision préparée, ou l'unique demande retenue."""
+        repository = require_non_empty_str(payload.get("repository"), field_name="repository")
+        issue_number = require_positive_int(payload.get("issue_number"), field_name="issue_number")
+        title = payload.get("title")
+        body = payload.get("body")
+        if not isinstance(title, str) or not isinstance(body, str):
+            raise InvalidPersistenceDataError("Le titre et le corps doivent être des chaînes.")
+        author = require_non_empty_str(payload.get("author"), field_name="author")
+        labels = payload.get("labels")
+        if not isinstance(labels, tuple):
+            raise InvalidPersistenceDataError("Les étiquettes doivent être un tuple.")
+        normalized_labels = _normalize_str_sequence(labels, field_name="labels")
+        state = require_choice(
+            payload.get("state"),
+            allowed=frozenset({"held", "prepared"}),
+            field_name="state",
+        )
+        hold_until = payload.get("hold_until")
+        if state == "held":
+            if not isinstance(hold_until, datetime) or hold_until.tzinfo is None:
+                raise InvalidPersistenceDataError("La retenue exige une échéance consciente.")
+        elif hold_until is not None:
+            raise InvalidPersistenceDataError("Une décision préparée n'a pas d'échéance.")
+        summary = require_non_empty_str(payload.get("summary"), field_name="summary")
+        values = (
+            repository,
+            issue_number,
+            title,
+            body,
+            author,
+            json.dumps(list(normalized_labels)),
+            state,
+            hold_until,
+            summary,
+        )
+        with transaction(self._connection):
+            cursor = self._connection.cursor()
+            try:
+                if state == "held":
+                    cursor.execute(
+                        "SELECT id, repository, issue_number FROM launch_requests "
+                        "WHERE state = 'held' ORDER BY id DESC LIMIT 1"
+                    )
+                else:
+                    cursor.execute(
+                        "SELECT id, repository, issue_number FROM launch_requests "
+                        "WHERE state = 'held' AND repository = %s AND issue_number = %s",
+                        (repository, issue_number),
+                    )
+                existing = cursor.fetchone()
+                if (
+                    existing is not None
+                    and state == "held"
+                    and (str(existing[1]) != repository or int(existing[2]) != issue_number)
+                ):
+                    raise PersistenceError("Une seule demande retenue.")
+                if existing is None:
+                    cursor.execute(
+                        "INSERT INTO launch_requests ("
+                        "repository, issue_number, title, body, author, labels, state, "
+                        "hold_until, summary"
+                        ") VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s)",
+                        values,
+                    )
+                else:
+                    cursor.execute(
+                        "UPDATE launch_requests SET "
+                        "repository = %s, issue_number = %s, title = %s, body = %s, "
+                        "author = %s, labels = %s::jsonb, state = %s, hold_until = %s, "
+                        "summary = %s, updated_at = NOW() WHERE id = %s",
                         (*values, int(existing[0])),
                     )
             finally:
