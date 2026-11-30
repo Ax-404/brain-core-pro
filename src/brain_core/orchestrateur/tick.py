@@ -233,12 +233,12 @@ class Orchestrateur:
             )
         if self._authorized_authors is None:
             return read_once(
-                self._forge,
+                self._forge,  # type: ignore[arg-type]
                 repository=self._repository,
                 clock=self._clock,
             )
         return read_once(
-            self._forge,
+            self._forge,  # type: ignore[arg-type]
             repository=self._repository,
             clock=self._clock,
             authorized_authors=self._authorized_authors,
@@ -256,7 +256,7 @@ class Orchestrateur:
             base_branch=self._base_branch,
         )
         try:
-            result = self._adapter.execute(request)
+            result = self._adapter.execute(request)  # type: ignore[attr-defined]
         except InvalidOrchestrateurError:
             raise
         except Exception as exc:
