@@ -147,8 +147,10 @@ def run(
         _default_policy_text() if policy_text is None else policy_text
     )
     code_level = policy.level_for("code")
+    journal = PostgresRepository(connection) if connection is not None else None
     orchestrateur = Orchestrateur(
         repository=repository,
+        journal=journal,
         adapter=_chosen_adapter(
             adapter,
             repository=repository,

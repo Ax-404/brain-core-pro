@@ -13,6 +13,7 @@ from brain_core.persistence.errors import (
 )
 from brain_core.persistence.models import (
     VALID_EXECUTION_STATUSES,
+    VALID_VERIFICATION_OUTCOMES,
     VALID_FORGES,
     VALID_ISSUE_STATES,
     VALID_PR_STATES,
@@ -49,6 +50,67 @@ def _decode_str_tuple(raw: Any, *, field_name: str) -> tuple[str, ...]:
             f"La colonne {field_name!r} doit contenir une liste JSON de chaînes."
         )
     return tuple(parsed)
+
+
+def _decode_verifications(raw: Any) -> tuple[dict[str, str], ...]:
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise PersistenceError(
+                "Contenu JSON invalide pour la colonne 'verifications'."
+            ) from exc
+    else:
+        parsed = raw
+    if not isinstance(parsed, (list, tuple)):
+        raise PersistenceError("La colonne 'verifications' doit contenir une liste JSON.")
+    items: list[dict[str, str]] = []
+    for item in parsed:
+        if not isinstance(item, dict):
+            raise PersistenceError("Une vérification enregistrée est invalide.")
+        check_name = item.get("check_name")
+        outcome = item.get("outcome")
+        summary = item.get("summary")
+        if (
+            not isinstance(check_name, str)
+            or not check_name.strip()
+            or outcome not in VALID_VERIFICATION_OUTCOMES
+            or not isinstance(summary, str)
+            or not summary.strip()
+        ):
+            raise PersistenceError("Une vérification enregistrée est invalide.")
+        items.append(
+            {
+                "check_name": check_name,
+                "outcome": str(outcome),
+                "summary": summary,
+            }
+        )
+    return tuple(items)
+
+
+def _normalize_verifications(raw: object) -> tuple[dict[str, str], ...]:
+    if not isinstance(raw, tuple):
+        raise InvalidPersistenceDataError("Les vérifications doivent être un tuple.")
+    normalized: list[dict[str, str]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            raise InvalidPersistenceDataError("Une vérification enregistrée est invalide.")
+        normalized.append(
+            {
+                "check_name": require_non_empty_str(
+                    item.get("check_name"),
+                    field_name="check_name",
+                ),
+                "outcome": require_choice(
+                    item.get("outcome"),
+                    allowed=VALID_VERIFICATION_OUTCOMES,
+                    field_name="outcome",
+                ),
+                "summary": require_non_empty_str(item.get("summary"), field_name="summary"),
+            }
+        )
+    return tuple(normalized)
 
 
 def _normalize_str_sequence(
@@ -679,3 +741,130 @@ class PostgresRepository:
             finally:
                 cursor.close()
         return [_row_to_closure_proof(row) for row in rows]
+
+    def load_open_loop(self) -> dict[str, object] | None:
+        """Relit la boucle non terminée, ou None s'il n'y en a pas."""
+        query = (
+            "SELECT repository, issue_number, title, body, author, labels, phase, "
+            "verification_passed, execution_status, executed, execution_summary, "
+            "verifications, summary "
+            "FROM mission_loops WHERE finished = FALSE "
+            "ORDER BY id DESC LIMIT 1"
+        )
+        with transaction(self._connection):
+            cursor = self._connection.cursor()
+            try:
+                cursor.execute(query)
+                row = cursor.fetchone()
+            finally:
+                cursor.close()
+        if row is None:
+            return None
+        if type(row[7]) is not bool or type(row[9]) is not bool:
+            raise PersistenceError("L'état de boucle enregistré est invalide.")
+        return {
+            "repository": str(row[0]),
+            "issue_number": int(row[1]),
+            "title": str(row[2]),
+            "body": str(row[3]),
+            "author": str(row[4]),
+            "labels": _decode_str_tuple(row[5], field_name="labels"),
+            "phase": str(row[6]),
+            "verification_passed": row[7],
+            "execution_status": None if row[8] is None else str(row[8]),
+            "executed": row[9],
+            "execution_summary": None if row[10] is None else str(row[10]),
+            "verifications": _decode_verifications(row[11]),
+            "summary": str(row[12]),
+        }
+
+    def save_open_loop(self, payload: dict[str, object]) -> None:
+        """Enregistre l'unique boucle ouverte, ou la marque terminée."""
+        repository = require_non_empty_str(payload.get("repository"), field_name="repository")
+        issue_number = require_positive_int(payload.get("issue_number"), field_name="issue_number")
+        title = payload.get("title")
+        body = payload.get("body")
+        if not isinstance(title, str) or not isinstance(body, str):
+            raise InvalidPersistenceDataError("Le titre et le corps doivent être des chaînes.")
+        author = require_non_empty_str(payload.get("author"), field_name="author")
+        labels = payload.get("labels")
+        if not isinstance(labels, tuple):
+            raise InvalidPersistenceDataError("Les étiquettes doivent être un tuple.")
+        normalized_labels = _normalize_str_sequence(labels, field_name="labels")
+        phase = require_choice(
+            payload.get("phase"),
+            allowed=frozenset(
+                {"authorization", "execution", "verification", "closure"}
+            ),
+            field_name="phase",
+        )
+        verification_passed = require_strict_bool(
+            payload.get("verification_passed"),
+            field_name="verification_passed",
+        )
+        finished = require_strict_bool(payload.get("finished"), field_name="finished")
+        executed = require_strict_bool(payload.get("executed"), field_name="executed")
+        execution_status = payload.get("execution_status")
+        if execution_status is not None:
+            execution_status = require_choice(
+                execution_status,
+                allowed=VALID_EXECUTION_STATUSES,
+                field_name="execution_status",
+            )
+        execution_summary = payload.get("execution_summary")
+        if execution_summary is not None:
+            execution_summary = require_non_empty_str(
+                execution_summary,
+                field_name="execution_summary",
+            )
+        verifications = _normalize_verifications(payload.get("verifications", ()))
+        if execution_status is None and verifications:
+            raise InvalidPersistenceDataError(
+                "Une vérification exige un résultat d'exécution."
+            )
+        summary = require_non_empty_str(payload.get("summary"), field_name="summary")
+        values = (
+            repository,
+            issue_number,
+            title,
+            body,
+            author,
+            json.dumps(list(normalized_labels)),
+            phase,
+            verification_passed,
+            finished,
+            execution_status,
+            executed,
+            execution_summary,
+            json.dumps(list(verifications)),
+            summary,
+        )
+        with transaction(self._connection):
+            cursor = self._connection.cursor()
+            try:
+                cursor.execute(
+                    "SELECT id FROM mission_loops WHERE finished = FALSE ORDER BY id DESC LIMIT 1"
+                )
+                existing = cursor.fetchone()
+                if existing is None:
+                    cursor.execute(
+                        "INSERT INTO mission_loops ("
+                        "repository, issue_number, title, body, author, labels, phase, "
+                        "verification_passed, finished, execution_status, executed, "
+                        "execution_summary, verifications, summary"
+                        ") VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s::jsonb, %s)",
+                        values,
+                    )
+                else:
+                    cursor.execute(
+                        "UPDATE mission_loops SET "
+                        "repository = %s, issue_number = %s, title = %s, body = %s, "
+                        "author = %s, labels = %s::jsonb, phase = %s, "
+                        "verification_passed = %s, finished = %s, execution_status = %s, "
+                        "executed = %s, execution_summary = %s, verifications = %s::jsonb, "
+                        "summary = %s, "
+                        "updated_at = NOW() WHERE id = %s",
+                        (*values, int(existing[0])),
+                    )
+            finally:
+                cursor.close()

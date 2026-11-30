@@ -18,11 +18,14 @@ from brain_core.contracts import (
     STOP_LABEL,
     ExecutionStatus,
     NullExecutionAdapter,
+    VerificationEvidence,
+    VerificationOutcome,
 )
 from brain_core.forge.ports import ForgeError, ForgeIssue
 from brain_core.lecture import HaltCause, read_once
 from brain_core.orchestrateur import (
     InvalidOrchestrateurError,
+    LoopPhase,
     Orchestrateur,
     TickOutcome,
 )
@@ -116,6 +119,27 @@ class RecordingAdapter:
         )
 
 
+class VerifiedAdapter(RecordingAdapter):
+    def execute(self, request: object) -> object:
+        self.requests.append(request)
+        mission = request.mission  # type: ignore[attr-defined]
+        from brain_core.contracts import ExecutionResult
+
+        return ExecutionResult(
+            issue=mission.issue,
+            status=ExecutionStatus.SUCCEEDED,
+            executed=True,
+            summary="Exécution enregistrée.",
+            verifications=(
+                VerificationEvidence(
+                    check_name="controle",
+                    outcome=VerificationOutcome.PASSED,
+                    summary="Contrôle déjà porté par le résultat.",
+                ),
+            ),
+        )
+
+
 class FixedClock:
     def __init__(self) -> None:
         self.calls = 0
@@ -153,13 +177,18 @@ class TestTickSelection(unittest.TestCase):
         orchestrateur = self._orchestrateur(forge, adapter=adapter, clock=clock)
         with patch.object(time, "sleep", side_effect=AssertionError("attente")):
             result = orchestrateur.tick()
+            executed = orchestrateur.tick()
 
-        self.assertIs(result.outcome, TickOutcome.ACTIVATED)
-        self.assertTrue(result.started)
-        self.assertEqual(result.read_at, WHEN)
-        self.assertEqual(clock.calls, 1)
-        self.assertEqual(result.active.issue.number, 2)  # type: ignore[union-attr]
-        self.assertEqual(result.active.body, "donnée deux")  # type: ignore[union-attr]
+        self.assertIs(result.outcome, TickOutcome.HELD)
+        self.assertIs(result.phase, LoopPhase.AUTHORIZATION)
+        self.assertFalse(result.started)
+        self.assertIsNone(result.execution)
+        self.assertIs(executed.outcome, TickOutcome.ACTIVATED)
+        self.assertTrue(executed.started)
+        self.assertEqual(executed.read_at, WHEN)
+        self.assertEqual(clock.calls, 2)
+        self.assertEqual(executed.active.issue.number, 2)  # type: ignore[union-attr]
+        self.assertEqual(executed.active.body, "donnée deux")  # type: ignore[union-attr]
         self.assertEqual(
             [mission.issue.number for mission in result.waiting],
             [7, 10],
@@ -170,14 +199,14 @@ class TestTickSelection(unittest.TestCase):
         self.assertEqual(request.base_branch, "main")  # type: ignore[attr-defined]
         self.assertIsNone(request.reference_url)  # type: ignore[attr-defined]
         self.assertEqual(request.mission.body, "donnée deux")  # type: ignore[attr-defined]
-        self.assertEqual(result.execution.status, ExecutionStatus.SUCCEEDED)  # type: ignore[union-attr]
-        self.assertFalse(result.merges)
-        self.assertFalse(result.deploys)
-        self.assertFalse(result.comments)
-        self.assertFalse(result.closes_issue)
+        self.assertEqual(executed.execution.status, ExecutionStatus.SUCCEEDED)  # type: ignore[union-attr]
+        self.assertFalse(executed.merges)
+        self.assertFalse(executed.deploys)
+        self.assertFalse(executed.comments)
+        self.assertFalse(executed.closes_issue)
         self.assertEqual(
             [name for name, *_rest in forge.calls],
-            ["list_issues", "get_issue", "get_issue", "get_issue"],
+            ["list_issues", "get_issue", "get_issue", "get_issue"] * 2,
         )
         self.assertTrue(
             {name for name, *_rest in forge.calls}.isdisjoint(
@@ -194,19 +223,23 @@ class TestTickSelection(unittest.TestCase):
         )
         first = orchestrateur.tick()
         self.assertEqual(first.active.issue.number, 5)  # type: ignore[union-attr]
+        self.assertIs(first.phase, LoopPhase.AUTHORIZATION)
+        self.assertEqual(adapter.requests, [])
         forge = MemoryForge([_issue(1), _issue(5, body="texte nouveau"), _issue(8)])
         orchestrateur._forge = forge
         second = orchestrateur.tick()
 
-        self.assertIs(second.outcome, TickOutcome.HELD)
-        self.assertFalse(second.started)
-        self.assertIsNone(second.execution)
+        self.assertIs(second.outcome, TickOutcome.ACTIVATED)
+        self.assertEqual(second.active.issue.number, 5)  # type: ignore[union-attr]
         self.assertEqual(second.active.body, "texte nouveau")  # type: ignore[union-attr]
         self.assertEqual(
             [mission.issue.number for mission in second.waiting],
             [1, 8],
         )
-        self.assertEqual(len(adapter.requests), 1)
+        self.assertEqual(
+            [request.mission.issue.number for request in adapter.requests],  # type: ignore[attr-defined]
+            [5],
+        )
         self.assertEqual(orchestrateur.active_mission.issue.number, 5)  # type: ignore[union-attr]
 
     def test_next_smallest_starts_when_the_active_mission_is_gone(self) -> None:
@@ -219,13 +252,10 @@ class TestTickSelection(unittest.TestCase):
         orchestrateur.tick()
         orchestrateur._forge = MemoryForge([_issue(9), _issue(6)])
         result = orchestrateur.tick()
-        self.assertIs(result.outcome, TickOutcome.ACTIVATED)
-        self.assertEqual(result.active.issue.number, 6)  # type: ignore[union-attr]
-        self.assertEqual([mission.issue.number for mission in result.waiting], [9])
-        self.assertEqual(
-            [request.mission.issue.number for request in adapter.requests],  # type: ignore[attr-defined]
-            [4, 6],
-        )
+        self.assertIs(result.outcome, TickOutcome.HELD)
+        self.assertEqual(result.active.issue.number, 4)  # type: ignore[union-attr]
+        self.assertEqual([mission.issue.number for mission in result.waiting], [6, 9])
+        self.assertEqual(adapter.requests, [])
 
     def test_no_eligible_mission_is_inactive(self) -> None:
         forge = MemoryForge(
@@ -257,8 +287,10 @@ class TestTickSelection(unittest.TestCase):
             [_issue(6, labels=(MISSION_GO_LABEL,), title=ORDER_TEXT, body=ORDER_TEXT)]
         )
         adapter = RecordingAdapter()
-        result = self._orchestrateur(forge, adapter=adapter, clock=FixedClock()).tick()
-        self.assertEqual(result.active.title, ORDER_TEXT)  # type: ignore[union-attr]
+        orchestrateur = self._orchestrateur(forge, adapter=adapter, clock=FixedClock())
+        authorized = orchestrateur.tick()
+        result = orchestrateur.tick()
+        self.assertEqual(authorized.active.title, ORDER_TEXT)  # type: ignore[union-attr]
         self.assertEqual(result.active.body, ORDER_TEXT)  # type: ignore[union-attr]
         self.assertEqual(adapter.requests[0].branch, "mission/6")  # type: ignore[attr-defined]
         self.assertNotIn("Ferme", adapter.requests[0].branch)  # type: ignore[attr-defined]
@@ -348,27 +380,198 @@ class TestHaltAndGivenCycle(unittest.TestCase):
         held = orchestrateur.tick(halted_cycle)
         self.assertIs(held.outcome, TickOutcome.HALTED)
         self.assertEqual(held.active.issue.number, 3)  # type: ignore[union-attr]
-        self.assertEqual(len(adapter.requests), 1)
+        self.assertEqual(adapter.requests, [])
         self.assertEqual(orchestrateur.active_mission.issue.number, 3)  # type: ignore[union-attr]
 
         orchestrateur._forge = MemoryForge([_issue(3), _issue(8)])
         again = orchestrateur.tick()
-        self.assertIs(again.outcome, TickOutcome.HELD)
+        self.assertIs(again.outcome, TickOutcome.ACTIVATED)
         self.assertEqual(len(adapter.requests), 1)
+
+
+class TestDeterministicLoop(unittest.TestCase):
+    def test_one_loop_reaches_closure_then_the_next_mission_waits_its_turn(self) -> None:
+        adapter = VerifiedAdapter()
+        orchestrateur = Orchestrateur(
+            repository=REPO,
+            forge=MemoryForge([_issue(2), _issue(5)]),
+            adapter=adapter,
+            clock=FixedClock(),
+        )
+        ticks = [orchestrateur.tick() for _ in range(4)]
+        self.assertEqual(
+            [tick.phase for tick in ticks],
+            [
+                LoopPhase.AUTHORIZATION,
+                LoopPhase.EXECUTION,
+                LoopPhase.VERIFICATION,
+                LoopPhase.CLOSURE,
+            ],
+        )
+        self.assertFalse(ticks[-1].closes_issue)
+        carried = ticks[1].execution.verifications  # type: ignore[union-attr]
+        self.assertEqual(carried[0].check_name, "controle")
+        self.assertTrue(carried[0].passed)
+        self.assertEqual(
+            [request.mission.issue.number for request in adapter.requests],  # type: ignore[attr-defined]
+            [2],
+        )
+        self.assertIsNone(orchestrateur.active_mission)
+        following = orchestrateur.tick()
+        self.assertIs(following.phase, LoopPhase.AUTHORIZATION)
+        self.assertEqual(following.active.issue.number, 5)  # type: ignore[union-attr]
+
+    def test_closure_is_refused_without_verification(self) -> None:
+        orchestrateur = Orchestrateur(
+            repository=REPO,
+            forge=MemoryForge([_issue(2), _issue(5)]),
+            clock=FixedClock(),
+        )
+        ticks = [orchestrateur.tick() for _ in range(4)]
+        self.assertIs(ticks[3].phase, LoopPhase.CLOSURE)
+        self.assertFalse(ticks[3].closes_issue)
+        self.assertEqual(orchestrateur.active_mission.issue.number, 2)  # type: ignore[union-attr]
+        again = orchestrateur.tick()
+        self.assertIs(again.phase, LoopPhase.CLOSURE)
+        self.assertEqual(again.active.issue.number, 2)  # type: ignore[union-attr]
+        self.assertFalse(again.closes_issue)
+
+    def test_success_without_verification_keeps_the_loop_and_the_next_issue_waits(self) -> None:
+        adapter = RecordingAdapter()
+        orchestrateur = Orchestrateur(
+            repository=REPO,
+            forge=MemoryForge([_issue(2), _issue(5)]),
+            adapter=adapter,
+            clock=FixedClock(),
+        )
+        ticks = [orchestrateur.tick() for _ in range(4)]
+        self.assertIs(ticks[1].execution.status, ExecutionStatus.SUCCEEDED)  # type: ignore[union-attr]
+        self.assertTrue(ticks[1].execution.executed)  # type: ignore[union-attr]
+        self.assertEqual(ticks[1].execution.verifications, ())  # type: ignore[union-attr]
+        self.assertIs(ticks[3].phase, LoopPhase.CLOSURE)
+        self.assertFalse(ticks[3].closes_issue)
+        self.assertEqual(orchestrateur.active_mission.issue.number, 2)  # type: ignore[union-attr]
+        again = orchestrateur.tick()
+        self.assertIs(again.phase, LoopPhase.CLOSURE)
+        self.assertEqual(again.active.issue.number, 2)  # type: ignore[union-attr]
+        self.assertFalse(again.closes_issue)
+        self.assertEqual(len(adapter.requests), 1)
+
+    def test_resume_reads_the_saved_phase(self) -> None:
+        saved = {
+            "repository": REPO,
+            "issue_number": 2,
+            "title": "Titre",
+            "body": "donnée",
+            "author": DEFAULT_AUTHORIZED_AUTHOR,
+            "labels": (MISSION_GO_LABEL,),
+            "phase": "execution",
+            "verification_passed": False,
+            "execution_status": "succeeded",
+            "executed": True,
+            "execution_summary": "Exécution déjà faite.",
+            "summary": "Exécution de la mission.",
+        }
+        journal = _MemoryJournal(saved)
+        adapter = RecordingAdapter()
+        orchestrateur = Orchestrateur(
+            repository=REPO,
+            forge=MemoryForge([_issue(2), _issue(9)]),
+            adapter=adapter,
+            clock=FixedClock(),
+            journal=journal,
+        )
+        result = orchestrateur.tick()
+        self.assertIs(result.phase, LoopPhase.VERIFICATION)
+        self.assertEqual(adapter.requests, [])
+        self.assertEqual(journal.saved[-1]["phase"], "verification")
+        self.assertEqual(result.active.issue.number, 2)  # type: ignore[union-attr]
+
+    def test_resume_closes_from_a_verification_already_on_the_result(self) -> None:
+        saved = {
+            "repository": REPO,
+            "issue_number": 2,
+            "title": "Titre",
+            "body": "donnée",
+            "author": DEFAULT_AUTHORIZED_AUTHOR,
+            "labels": (MISSION_GO_LABEL,),
+            "phase": "verification",
+            "verification_passed": True,
+            "execution_status": "succeeded",
+            "executed": True,
+            "execution_summary": "Exécution déjà faite.",
+            "verifications": (
+                {
+                    "check_name": "controle",
+                    "outcome": "passed",
+                    "summary": "Contrôle déjà porté par le résultat.",
+                },
+            ),
+            "summary": "Vérification de l'exécution.",
+        }
+        journal = _MemoryJournal(saved)
+        adapter = RecordingAdapter()
+        orchestrateur = Orchestrateur(
+            repository=REPO,
+            forge=MemoryForge([_issue(2), _issue(5)]),
+            adapter=adapter,
+            clock=FixedClock(),
+            journal=journal,
+        )
+        closed = orchestrateur.tick()
+        self.assertIs(closed.phase, LoopPhase.CLOSURE)
+        self.assertFalse(closed.closes_issue)
+        self.assertEqual(adapter.requests, [])
+        self.assertIsNone(orchestrateur.active_mission)
+        carried = journal.saved[-1]["verifications"]
+        self.assertEqual(
+            carried,
+            (
+                {
+                    "check_name": "controle",
+                    "outcome": "passed",
+                    "summary": "Contrôle déjà porté par le résultat.",
+                },
+            ),
+        )
+        following = orchestrateur.tick()
+        self.assertIs(following.phase, LoopPhase.AUTHORIZATION)
+        self.assertEqual(following.active.issue.number, 5)  # type: ignore[union-attr]
+        self.assertEqual(adapter.requests, [])
+
+
+class _MemoryJournal:
+    def __init__(self, saved: dict[str, object] | None) -> None:
+        self._open = saved
+        self.saved: list[dict[str, object]] = []
+
+    def load_open_loop(self) -> dict[str, object] | None:
+        return None if self._open is None else dict(self._open)
+
+    def save_open_loop(self, payload: dict[str, object]) -> None:
+        self.saved.append(dict(payload))
+        if payload.get("finished") is True:
+            self._open = None
+        else:
+            self._open = dict(payload)
 
 
 class TestAdapterAndBoundaries(unittest.TestCase):
     def test_default_adapter_is_the_null_contract(self) -> None:
-        result = Orchestrateur(
+        orchestrateur = Orchestrateur(
             repository=REPO,
             forge=MemoryForge([_issue(2, body=ORDER_TEXT)]),
             clock=FixedClock(),
-        ).tick()
-        self.assertIs(result.outcome, TickOutcome.ACTIVATED)
-        self.assertIs(result.execution.status, ExecutionStatus.NOOP)  # type: ignore[union-attr]
-        self.assertFalse(result.execution.executed)  # type: ignore[union-attr]
-        self.assertEqual(result.execution.verifications, ())  # type: ignore[union-attr]
-        self.assertIsNone(result.execution.pull_request)  # type: ignore[union-attr]
+        )
+        result = orchestrateur.tick()
+        executed = orchestrateur.tick()
+        self.assertIs(result.phase, LoopPhase.AUTHORIZATION)
+        self.assertIsNone(result.execution)
+        self.assertIs(executed.outcome, TickOutcome.ACTIVATED)
+        self.assertIs(executed.execution.status, ExecutionStatus.NOOP)  # type: ignore[union-attr]
+        self.assertFalse(executed.execution.executed)  # type: ignore[union-attr]
+        self.assertEqual(executed.execution.verifications, ())  # type: ignore[union-attr]
+        self.assertIsNone(executed.execution.pull_request)  # type: ignore[union-attr]
         self.assertIsInstance(Orchestrateur(repository=REPO)._adapter, NullExecutionAdapter)
 
     def test_two_ticks_do_not_wait(self) -> None:
@@ -384,8 +587,9 @@ class TestAdapterAndBoundaries(unittest.TestCase):
             first = orchestrateur.tick()
             second = orchestrateur.tick()
         self.assertLess(time.perf_counter() - started, 2)
-        self.assertIs(first.outcome, TickOutcome.ACTIVATED)
-        self.assertIs(second.outcome, TickOutcome.HELD)
+        self.assertIs(first.phase, LoopPhase.AUTHORIZATION)
+        self.assertIs(second.outcome, TickOutcome.ACTIVATED)
+        self.assertIs(second.phase, LoopPhase.EXECUTION)
         self.assertEqual(clock.calls, 2)
         self.assertEqual(first.read_at, WHEN)
         self.assertEqual(second.read_at, WHEN)
@@ -409,6 +613,7 @@ class TestAdapterAndBoundaries(unittest.TestCase):
             "enum",
             "brain_core.contracts",
             "brain_core.lecture",
+            "brain_core.orchestrateur.boucle",
             "brain_core.orchestrateur.errors",
             "brain_core.orchestrateur.tick",
         }
@@ -444,7 +649,7 @@ class TestAdapterAndBoundaries(unittest.TestCase):
         self.assertIn("`brain_core.orchestrateur`", text)
         self.assertIn("au plus une mission est active", text.lower())
         self.assertIn("ne ferme pas d'issue", text)
-        self.assertEqual(text.count("\n- "), 29)
+        self.assertEqual(text.count("\n- "), 30)
         self.assertEqual(
             list(brain_core.__all__),
             [

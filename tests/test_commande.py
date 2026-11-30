@@ -173,9 +173,10 @@ class TestLectureCommand(unittest.TestCase):
         )
         self.assertEqual(
             log,
-            ["list", "get", "tick", ("sleep", interval), "list", "get"],
+            ["list", "get", ("sleep", interval), "list", "get"],
         )
-        self.assertEqual(adapter.calls, 1)
+        self.assertEqual(adapter.calls, 0)
+        self.assertIs(result.ticks[0].phase.value, "authorization")
         self.assertTrue(result.halted)
         self.assertEqual(result.halt_cause, HaltCause.STOP_ISSUE)
         self.assertEqual(result.interval, interval)
@@ -183,8 +184,7 @@ class TestLectureCommand(unittest.TestCase):
         self.assertEqual(len(result.ticks), 1)
         self.assertFalse(result.cycles[0].halted)
         self.assertTrue(result.cycles[1].halted)
-        self.assertEqual(result.ticks[0].execution is None, False)
-        self.assertEqual(result.ticks[0].execution.summary, "Passage enregistré.")  # type: ignore[union-attr]
+        self.assertIsNone(result.ticks[0].execution)
 
     def test_stop_on_the_first_reading_does_not_tick_or_wait(self) -> None:
         log: list[object] = []
@@ -220,8 +220,8 @@ class TestLectureCommand(unittest.TestCase):
         self.assertEqual(result.interval, DEFAULT_READ_INTERVAL)
         self.assertIn(("sleep", DEFAULT_READ_INTERVAL), log)
         self.assertNotIn(("sleep", timedelta(minutes=1)), log)
-        self.assertEqual(result.ticks[0].execution.status, ExecutionStatus.NOOP)  # type: ignore[union-attr]
-        self.assertIn("nul", result.ticks[0].execution.summary)  # type: ignore[union-attr]
+        self.assertIs(result.ticks[0].phase.value, "authorization")
+        self.assertIsNone(result.ticks[0].execution)
 
     def test_read_error_stops_without_a_tick(self) -> None:
         log: list[object] = []
@@ -407,6 +407,7 @@ class TestLectureCommand(unittest.TestCase):
         forge = ScriptedForge(
             [
                 [_issue(1, (MISSION_GO_LABEL,))],
+                [_issue(1, (MISSION_GO_LABEL,))],
                 [_issue(9, (STOP_LABEL,))],
             ],
             log,
@@ -425,11 +426,12 @@ class TestLectureCommand(unittest.TestCase):
             runtime_opener=opener,
             environ={"CURSOR_API_KEY": "jeton-factice-runtime"},
         )
-        self.assertIn("nul", result.ticks[0].execution.summary)  # type: ignore[union-attr]
+        self.assertIn("nul", result.ticks[1].execution.summary)  # type: ignore[union-attr]
 
         missing = run(
             ScriptedForge(
                 [
+                    [_issue(1, (MISSION_GO_LABEL,))],
                     [_issue(1, (MISSION_GO_LABEL,))],
                     [_issue(9, (STOP_LABEL,))],
                 ],
@@ -443,7 +445,7 @@ class TestLectureCommand(unittest.TestCase):
             runtime_opener=opener,
             environ={},
         )
-        self.assertIn("nul", missing.ticks[0].execution.summary)  # type: ignore[union-attr]
+        self.assertIn("nul", missing.ticks[1].execution.summary)  # type: ignore[union-attr]
 
     def test_a0_does_not_launch_even_when_runtime_is_requested(self) -> None:
         log: list[object] = []
@@ -493,6 +495,7 @@ class TestLectureCommand(unittest.TestCase):
             ScriptedForge(
                 [
                     [_issue(1, (MISSION_GO_LABEL,))],
+                    [_issue(1, (MISSION_GO_LABEL,))],
                     [_issue(9, (STOP_LABEL,))],
                 ],
                 [],
@@ -512,7 +515,7 @@ class TestLectureCommand(unittest.TestCase):
                 ("GET", "https://api.cursor.com/v0/agents/passage-1"),
             ],
         )
-        self.assertEqual(result.ticks[0].execution.status, ExecutionStatus.SUCCEEDED)  # type: ignore[union-attr]
+        self.assertEqual(result.ticks[1].execution.status, ExecutionStatus.SUCCEEDED)  # type: ignore[union-attr]
 
     def test_entry_point_without_a_forge_makes_no_call(self) -> None:
         with self.assertRaises(SystemExit) as caught:
