@@ -157,7 +157,7 @@ class HarnessPort:
         if not isinstance(task, Task) or not isinstance(authorization, Authorization):
             raise HarnessRefusedError()
         try:
-            runtime = self._transport.start(task, authorization)
+            runtime = self._transport.start(task, authorization)  # type: ignore[attr-defined]
         except HarnessRefusedError:
             raise
         except Exception:
@@ -170,7 +170,7 @@ class HarnessPort:
         if not isinstance(runtime, Runtime):
             raise HarnessRefusedError()
         try:
-            result = self._transport.query(runtime)
+            result = self._transport.query(runtime)  # type: ignore[attr-defined]
         except HarnessRefusedError:
             raise
         except Exception:
@@ -181,7 +181,7 @@ class HarnessPort:
         if not isinstance(runtime, Runtime):
             raise HarnessRefusedError()
         try:
-            result = self._transport.cancel(runtime)
+            result = self._transport.cancel(runtime)  # type: ignore[attr-defined]
         except HarnessRefusedError:
             raise
         except Exception:
