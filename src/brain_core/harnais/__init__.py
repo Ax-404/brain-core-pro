@@ -16,6 +16,7 @@ from brain_core.harnais.port import (
     RuntimeStatus,
     Task,
 )
+from brain_core.harnais.transport import CursorTransport
 from brain_core.harnais.routing import (
     DEFAULT_HARNESS_ID,
     DEFAULT_HARNESS_KEY,
@@ -34,6 +35,7 @@ from brain_core.harnais.routing import (
 __all__ = [
     "Authorization",
     "AuthorAssignment",
+    "CursorTransport",
     "AuthorRoute",
     "DEFAULT_HARNESS_ID",
     "DEFAULT_HARNESS_KEY",

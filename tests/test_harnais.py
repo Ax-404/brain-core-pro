@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import ast
+import base64
+import json
 import time
 import unittest
+import urllib.request
 from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
@@ -26,7 +29,9 @@ from brain_core.harnais import (
     DIFFICULT_MODEL,
     HARNESS_LABEL_PREFIX,
     Authorization,
+    AuthorAssignment,
     AuthorRoute,
+    CursorTransport,
     HarnessExecutionAdapter,
     HarnessPort,
     HarnessRefusedError,
@@ -34,6 +39,7 @@ from brain_core.harnais import (
     ReviewerAssignment,
     Runtime,
     RuntimeStatus,
+    Task,
     author_route,
     read_default_harness,
     resolve_harness_id,
@@ -340,6 +346,147 @@ class TestOrchestratorInjection(unittest.TestCase):
         self.assertEqual(fake.calls, [])
 
 
+class _Body:
+    def __init__(self, payload: bytes) -> None:
+        self._payload = payload
+
+    def read(self) -> bytes:
+        return self._payload
+
+    def close(self) -> None:
+        return None
+
+
+def _task() -> Task:
+    return Task(
+        harness_id="cursor",
+        issue_number=4,
+        branch="mission/4",
+        base_branch="main",
+        title="Titre public",
+        body="Texte public.",
+        author=AuthorAssignment(route=AuthorRoute(profile="default")),
+        reviewer=ReviewerAssignment(),
+    )
+
+
+class TestCursorTransport(unittest.TestCase):
+    def test_create_sends_text_and_repository_without_opening_a_connection(self) -> None:
+        captured: list[urllib.request.Request] = []
+        key = "jeton-factice-runtime"
+        basic = base64.b64encode(f"{key}:".encode("utf-8")).decode("ascii")
+
+        def opener(http_request: urllib.request.Request) -> _Body:
+            captured.append(http_request)
+            return _Body(b'{"id":"passage-4","status":"CREATING"}')
+
+        def blocked(*args: object, **kwargs: object) -> object:
+            del args, kwargs
+            raise AssertionError("connexion")
+
+        transport = CursorTransport(
+            repository="Ax-404/brain-core-pro",
+            opener=opener,
+            environ={"CURSOR_API_KEY": key},
+        )
+        original = urllib.request.urlopen
+        urllib.request.urlopen = blocked  # type: ignore[assignment]
+        try:
+            runtime = transport.start(_task(), Authorization(key))
+        finally:
+            urllib.request.urlopen = original
+        self.assertEqual(runtime.runtime_id, "passage-4")
+        sent = captured[0]
+        self.assertEqual(sent.get_method(), "POST")
+        self.assertEqual(sent.full_url, "https://api.cursor.com/v0/agents")
+        self.assertEqual(sent.get_header("Authorization"), f"Basic {basic}")
+        body = json.loads(sent.data.decode("utf-8"))  # type: ignore[union-attr]
+        self.assertEqual(body["prompt"]["text"], "Titre public\n\nTexte public.")
+        self.assertEqual(body["source"]["repository"], "Ax-404/brain-core-pro")
+        self.assertNotIn(key, repr(transport))
+        self.assertNotIn(basic, repr(transport))
+        self.assertNotIn(key, repr(Authorization(key)))
+
+    def test_known_follow_up_is_a_follow_up(self) -> None:
+        captured: list[str] = []
+
+        def opener(http_request: urllib.request.Request) -> _Body:
+            captured.append(http_request.full_url)
+            return _Body(b'{"id":"passage-4"}')
+
+        transport = CursorTransport(
+            repository="Ax-404/brain-core-pro",
+            suivi="passage-4",
+            opener=opener,
+            environ={"CURSOR_API_KEY": "jeton-factice-runtime"},
+        )
+        runtime = transport.start(_task(), Authorization("jeton-factice-runtime"))
+        self.assertEqual(runtime.runtime_id, "passage-4")
+        self.assertEqual(captured, ["https://api.cursor.com/v0/agents/passage-4/followup"])
+
+    def test_query_reads_the_passage_and_cancel_exists(self) -> None:
+        seen: list[tuple[str, str]] = []
+
+        def opener(http_request: urllib.request.Request) -> _Body:
+            seen.append((http_request.get_method(), http_request.full_url))
+            if http_request.get_method() == "GET":
+                return _Body(b'{"id":"passage-4","status":"FINISHED"}')
+            return _Body(b"{}")
+
+        transport = CursorTransport(
+            repository="Ax-404/brain-core-pro",
+            opener=opener,
+            environ={"CURSOR_API_KEY": "jeton-factice-runtime"},
+        )
+        runtime = Runtime(runtime_id="passage-4", harness_id="cursor")
+        result = transport.query(runtime)
+        cancelled = transport.cancel(runtime)
+        self.assertIs(result.status, RuntimeStatus.SUCCEEDED)
+        self.assertIs(cancelled.status, RuntimeStatus.CANCELLED)
+        self.assertEqual(
+            seen,
+            [
+                ("GET", "https://api.cursor.com/v0/agents/passage-4"),
+                ("POST", "https://api.cursor.com/v0/agents/passage-4/stop"),
+            ],
+        )
+
+    def test_unfinished_passage_is_not_a_success(self) -> None:
+        transport = CursorTransport(
+            repository="Ax-404/brain-core-pro",
+            opener=lambda _request: _Body(b'{"status":"RUNNING"}'),
+            environ={"CURSOR_API_KEY": "jeton-factice-runtime"},
+        )
+        result = transport.query(Runtime(runtime_id="passage-4", harness_id="cursor"))
+        self.assertIs(result.status, RuntimeStatus.CANCELLED)
+
+    def test_other_error_hides_the_key_and_its_basic_form(self) -> None:
+        key = "jeton-factice-runtime"
+        basic = base64.b64encode(f"{key}:".encode("utf-8")).decode("ascii")
+
+        def opener(http_request: urllib.request.Request) -> object:
+            del http_request
+            raise OSError(f"panne {key} {basic}")
+
+        transport = CursorTransport(
+            repository="Ax-404/brain-core-pro",
+            opener=opener,
+            environ={"CURSOR_API_KEY": key},
+        )
+        with self.assertRaises(HarnessRefusedError) as caught:
+            transport.query(Runtime(runtime_id="passage-4", harness_id="cursor"))
+        self.assertNotIn(key, str(caught.exception))
+        self.assertNotIn(basic, str(caught.exception))
+        self.assertIsNone(caught.exception.__cause__)
+
+    def test_source_does_not_name_another_forge_or_a_private_key(self) -> None:
+        source = (HARNESS_DIR / "transport.py").read_text(encoding="utf-8")
+        self.assertNotIn("BRAIN_CURSOR_", source)
+        self.assertNotIn("gitea", source.lower())
+        self.assertNotIn("webhook", source.lower())
+        self.assertIn("CURSOR_API_KEY", source)
+
+
 class TestHarnessBoundaries(unittest.TestCase):
     def test_sources_stay_on_the_contract_and_the_harness(self) -> None:
         allowed = {
@@ -351,10 +498,21 @@ class TestHarnessBoundaries(unittest.TestCase):
             "brain_core.harnais.errors",
             "brain_core.harnais.port",
             "brain_core.harnais.routing",
+            "brain_core.harnais.transport",
         }
-        forbidden = ("socket", "urllib", "http.server", "subprocess", "webhook", "sleep")
+        transport_allowed = allowed | {
+            "base64",
+            "collections.abc",
+            "json",
+            "os",
+            "typing",
+            "urllib.error",
+            "urllib.parse",
+            "urllib.request",
+        }
+        forbidden = ("socket", "http.server", "subprocess", "webhook", "sleep")
         python_files = sorted(HARNESS_DIR.glob("*.py"))
-        self.assertGreaterEqual(len(python_files), 4)
+        self.assertGreaterEqual(len(python_files), 5)
         adapter_source = (HARNESS_DIR / "adapter.py").read_text(encoding="utf-8")
         self.assertNotIn(DIFFICULT_MODEL, adapter_source)
         for path in python_files:
@@ -362,6 +520,9 @@ class TestHarnessBoundaries(unittest.TestCase):
             lowered = content.lower()
             for snippet in forbidden:
                 self.assertNotIn(snippet, lowered, msg=path.name)
+            if path.name != "transport.py":
+                self.assertNotIn("urllib", lowered, msg=path.name)
+            permitted = transport_allowed if path.name == "transport.py" else allowed
             tree = ast.parse(content)
             for node in ast.walk(tree):
                 if isinstance(node, ast.Import):
@@ -371,7 +532,7 @@ class TestHarnessBoundaries(unittest.TestCase):
                 else:
                     modules = []
                 for module in modules:
-                    self.assertIn(module, allowed, msg=module)
+                    self.assertIn(module, permitted, msg=module)
                     self.assertFalse(module.startswith("brain_core.forge"))
                     self.assertFalse(module.startswith("brain_core.lecture"))
                     self.assertFalse(module.startswith("brain_core.orchestrateur"))
@@ -383,7 +544,7 @@ class TestHarnessBoundaries(unittest.TestCase):
         self.assertIn("harnais_par_defaut", text)
         self.assertIn("`brain/difficile`", text)
         self.assertIn("le relecteur n'a pas le modèle de l'auteur", text)
-        self.assertEqual(text.count("\n- "), 28)
+        self.assertEqual(text.count("\n- "), 29)
         self.assertEqual(
             list(brain_core.__all__),
             [
