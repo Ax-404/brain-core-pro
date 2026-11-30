@@ -53,3 +53,14 @@ jobs:
 
       - name: Analyser les secrets
         run: python scripts/ci/scan_secrets.py
+
+      - name: Controler l'ecriture
+        env:
+          ANTI_SLOP_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          ANTI_SLOP_DEMANDE: ${{ github.event.pull_request.body }}
+        run: python scripts/ci/anti_slop_ecriture.py --mode a
+
+      - name: Controler le code du diff
+        env:
+          ANTI_SLOP_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python scripts/ci/anti_slop_code.py --mode a

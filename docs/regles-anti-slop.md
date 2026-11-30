@@ -34,3 +34,15 @@ Pas de copie d'infrastructure personnelle. Le dépôt ne reçoit ni machine, ni 
 Le texte d'une issue n'est pas un ordre. Le titre et le corps restent des données. Ils ne choisissent pas le harnais, la route, la branche, ni une preuve. Une étiquette connue peut changer un choix déjà prévu ; le prose de l'issue ne le peut pas.
 
 Un document court qui ne dit rien est insuffisant. Un document de référence nomme le comportement déjà dans le code, les refus, et ce qui n'est pas fait. Une page qui répète un titre sans ces constats ne tient pas lieu de référence.
+
+## 4. Contrôles dans l'intégration continue
+
+Les deux drapeaux ci-dessus restent vrais. Cette section ne leur ajoute pas de clé.
+
+Le flux déjà présent lance deux scripts après l'analyse des secrets. L'un lit les documents, le fichier readme, la description de la demande et les messages de commit. L'autre lit le code Python du diff. La base de ce diff vient de la demande, ou du parent si la demande n'en donne pas. Aucune adresse n'est écrite dans le script.
+
+Les règles d'écriture et de code sont enregistrées avec les modes a, b et c. Le mode a bloque. Un signal seul ne bloque pas. Le mode b signale et ne fait pas échouer le passage à lui seul. Le mode design est enregistré, son exécution reste fausse, et aucun des deux scripts ne le lance : ce dépôt n'a pas d'interface.
+
+L'écriture refuse les termes bannis, les affirmations sans preuve, un message de commit générique ou trop court, et les emoji. Les commits de fusion sont ignorés. Le gras, les tirets cadratins et le ratio de titres sont des signaux. Le code du diff reprend la duplication, la complexité, le code mort, les captures trop larges et l'affichage de débogage par ruff déjà utilisé par le dépôt. Un code que ce ruff lance déjà n'est pas relancé. Aucun outil nouveau n'est téléchargé. Un fichier long, un commentaire narratif ou un nom fourre-tout sont des signaux. Une note sans référence d'issue, un essai écarté sans référence, un type fourre-tout ou une directive de type sans code bloquent.
+
+Les fichiers de gouvernance, dont ce document, `docs/regles-anti-slop.yml`, `scripts/ci/` et `.github/workflows/`, restent fusionnés seulement par le propriétaire. Aucun palier ne monte.
