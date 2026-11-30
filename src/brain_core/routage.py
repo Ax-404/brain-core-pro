@@ -43,7 +43,10 @@ class RoutingTraceDecision:
             raise InvalidAutonomyError("La trace de routage est invalide.")
         if self.recorded and not self.accepted:
             raise InvalidAutonomyError("Un refus n'est pas enregistré.")
-        if self.accepted and self.author_model == self.reviewer_model:
+        if self.accepted and (
+            _same_model(self.author_model, self.reviewer_model)
+            or _same_model(self.proposal, self.reviewer_model)
+        ):
             raise InvalidAutonomyError("Le relecteur a le même modèle que l'auteur.")
 
 
@@ -73,6 +76,17 @@ def record_routing_trace(
     reviewer = _token(reviewer_model)
     if chosen not in _KNOWN_MODELS or reviewer is None:
         return _refused()
+    if _same_model(reviewer, chosen) or _same_model(reviewer, proposal):
+        return RoutingTraceDecision(
+            accepted=False,
+            recorded=False,
+            proposal=proposal,
+            choice=chosen,
+            gap="" if chosen == proposal else _GAP,
+            author_model=chosen,
+            reviewer_model=reviewer,
+            explicit_validation=explicit_validation,
+        )
     gap = "" if chosen == proposal else _GAP
     stated_reason = reason if isinstance(reason, str) else ""
     if gap and not _text(stated_reason):
@@ -99,18 +113,6 @@ def record_routing_trace(
             author_model=chosen,
             reviewer_model=reviewer,
             explicit_validation=False,
-        )
-    if reviewer == chosen or reviewer == proposal:
-        return RoutingTraceDecision(
-            accepted=False,
-            recorded=False,
-            proposal=proposal,
-            choice=chosen,
-            gap=gap,
-            reason=stated_reason.strip(),
-            author_model=chosen,
-            reviewer_model=reviewer,
-            explicit_validation=explicit_validation,
         )
     decision = RoutingTraceDecision(
         accepted=True,
@@ -166,6 +168,10 @@ def _read_policy(policy: AutonomyPolicy | str) -> AutonomyPolicy | None:
         return parse_policy(policy)
     except InvalidAutonomyError:
         return None
+
+
+def _same_model(left: str, right: str) -> bool:
+    return left.casefold() == right.casefold()
 
 
 def _token(value: object) -> str | None:

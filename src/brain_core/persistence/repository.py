@@ -1020,7 +1020,11 @@ class PostgresRepository:
             payload.get("reviewer_model"),
             field_name="reviewer_model",
         )
-        if "://" in reviewer_model or reviewer_model in {author_model, proposal}:
+        same_model = reviewer_model.casefold() in {
+            author_model.casefold(),
+            proposal.casefold(),
+        }
+        if "://" in reviewer_model or same_model:
             raise InvalidPersistenceDataError(
                 "Le modèle du relecteur doit différer de celui de l'auteur."
             )

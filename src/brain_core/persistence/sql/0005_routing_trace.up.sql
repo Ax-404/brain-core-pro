@@ -11,8 +11,8 @@ CREATE TABLE routing_traces (
     author_model TEXT NOT NULL CHECK (author_model = choice),
     reviewer_model TEXT NOT NULL CHECK (
         btrim(reviewer_model) <> ''
-        AND reviewer_model <> author_model
-        AND reviewer_model <> proposal
+        AND lower(reviewer_model) <> lower(author_model)
+        AND lower(reviewer_model) <> lower(proposal)
         AND reviewer_model NOT LIKE '%://%'
     ),
     explicit_validation BOOLEAN NOT NULL DEFAULT FALSE,

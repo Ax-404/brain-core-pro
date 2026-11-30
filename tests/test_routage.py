@@ -121,6 +121,47 @@ class TestRoutingTrace(unittest.TestCase):
         self.assertEqual(accepted.gap, "choix-different")
         self.assertNotEqual(accepted.reviewer_model, accepted.author_model)
 
+    def test_same_model_ignores_case_and_records_nothing(self) -> None:
+        connection = _RecordingConnection()
+        for reviewer in ("Default", "DEFAULT"):
+            decision = record_routing_trace(
+                labels=("brain/mission-go",),
+                credit_limited=False,
+                choice="default",
+                reviewer_model=reviewer,
+                explicit_validation=True,
+                policy=_policy(),
+                connection=connection,
+                repository=REPO,
+                issue_number=4,
+            )
+            self.assertFalse(decision.accepted)
+            self.assertFalse(decision.recorded)
+            self.assertEqual(decision.author_model, "default")
+            self.assertEqual(decision.reviewer_model, reviewer)
+        difficult = record_routing_trace(
+            labels=("brain/mission-go", DIFFICULTY_MARK),
+            credit_limited=True,
+            choice="grok-4.7",
+            reviewer_model="Grok-4.7",
+            explicit_validation=True,
+            policy=_policy(),
+            connection=connection,
+            repository=REPO,
+            issue_number=4,
+        )
+        self.assertFalse(difficult.accepted)
+        self.assertFalse(difficult.recorded)
+        self.assertEqual(difficult.author_model, "grok-4.7")
+        self.assertEqual(difficult.reviewer_model, "Grok-4.7")
+        self.assertEqual(connection.queries, [])
+        self.assertIn("example.invalid", REPO)
+        sql = (ROOT / "src/brain_core/persistence/sql/0005_routing_trace.up.sql").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("lower(reviewer_model) <> lower(author_model)", sql)
+        self.assertIn("lower(reviewer_model) <> lower(proposal)", sql)
+
     def test_same_model_or_unreadable_policy_is_refused_and_cannot_be_disabled(self) -> None:
         same = record_routing_trace(
             labels=("brain/mission-go",),
