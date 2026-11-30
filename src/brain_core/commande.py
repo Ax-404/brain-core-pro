@@ -4,15 +4,17 @@ Si une forge est injectée, elle est utilisée telle quelle et aucun appel
 réseau n'a lieu. Sinon, quand le propriétaire, le dépôt et le jeton sont
 fournis, la commande construit un GitHubForge avec le transport HTTP.
 La commande n'ouvre pas de base d'elle-même et ne ferme pas d'issue.
-Sans adaptateur, l'orchestrateur conserve l'adaptateur nul.
-Avant d'appeler l'adaptateur, le passage lit la politique. Tant que
-l'action code est A0, il prépare et s'arrête.
+Sans adaptateur, l'orchestrateur conserve l'adaptateur nul. Le transport
+du harnais n'est utilisé que si l'appelant le demande et que la clé est
+présente au moment de l'appel. Avant d'appeler l'adaptateur, le passage
+lit la politique. Tant que l'action code est A0, il prépare et s'arrête.
 """
 
 from __future__ import annotations
 
 import os
 from collections.abc import Callable, Mapping, Sequence
+from typing import Any
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -25,6 +27,8 @@ from brain_core.forge.github import (
     github_http_transport,
 )
 from brain_core.forge.ports import Forge
+from brain_core.harnais import Authorization, HarnessExecutionAdapter
+from brain_core.harnais.transport import CursorTransport
 from brain_core.lecture import (
     DEFAULT_READ_INTERVAL,
     CycleReading,
@@ -40,6 +44,7 @@ from brain_core.persistence import ConnectionProtocol, ExecutionRunRecord, Postg
 _POLICY_PATH = Path(__file__).resolve().parents[2] / "docs" / "politique-autonomie.yml"
 _FORGE_KEY = "github"
 _PREPARED_SUMMARY = "Préparé sans exécution : l'action code est A0."
+_CURSOR_KEY = "CURSOR_API_KEY"
 
 
 @dataclass(frozen=True)
@@ -109,6 +114,10 @@ def run(
     adapter: object | None = None,
     policy_text: str | None = None,
     connection: ConnectionProtocol | None = None,
+    use_runtime: bool = False,
+    suivi: str | None = None,
+    runtime_opener: Callable[..., Any] | None = None,
+    environ: Mapping[str, str] | None = None,
 ) -> LectureCommandResult:
     """Lit, consulte la politique, puis passe ou s'arrête.
 
@@ -132,13 +141,22 @@ def run(
     if clock is not None and not callable(clock):
         raise InvalidLectureError("L'horloge doit être appelable.")
 
+    if type(use_runtime) is not bool:
+        raise InvalidLectureError("La demande de runtime doit être un booléen.")
     policy = parse_policy(
         _default_policy_text() if policy_text is None else policy_text
     )
     code_level = policy.level_for("code")
     orchestrateur = Orchestrateur(
         repository=repository,
-        adapter=adapter,
+        adapter=_chosen_adapter(
+            adapter,
+            repository=repository,
+            use_runtime=use_runtime,
+            suivi=suivi,
+            runtime_opener=runtime_opener,
+            environ=environ,
+        ),
         clock=clock,
         authorized_authors=authorized_authors,
     )
@@ -236,6 +254,9 @@ def main(
     adapter: object | None = None,
     policy_text: str | None = None,
     connection: ConnectionProtocol | None = None,
+    use_runtime: bool = False,
+    suivi: str | None = None,
+    runtime_opener: Callable[..., Any] | None = None,
 ) -> None:
     """Point d'entrée installable. Sans forge ni jeton, aucun appel n'est fait."""
     chosen, repository_name = resolve_forge(
@@ -256,6 +277,37 @@ def main(
         adapter=adapter,
         policy_text=policy_text,
         connection=connection,
+        use_runtime=use_runtime,
+        suivi=suivi,
+        runtime_opener=runtime_opener,
+        environ=environ,
+    )
+
+
+def _chosen_adapter(
+    adapter: object | None,
+    *,
+    repository: str,
+    use_runtime: bool,
+    suivi: str | None,
+    runtime_opener: Callable[..., Any] | None,
+    environ: Mapping[str, str] | None,
+) -> object | None:
+    if adapter is not None or not use_runtime:
+        return adapter
+    env = os.environ if environ is None else environ
+    raw = env.get(_CURSOR_KEY, "")
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    transport = CursorTransport(
+        repository=repository,
+        suivi=suivi,
+        opener=runtime_opener,
+        environ=env,
+    )
+    return HarnessExecutionAdapter(
+        transport,
+        authorization=Authorization(token=raw.strip()),
     )
 
 

@@ -402,6 +402,118 @@ class TestLectureCommand(unittest.TestCase):
         self.assertEqual(repository, "Ax-404/brain-core-pro")
         self.assertNotIn(token, repr(chosen))
 
+    def test_runtime_is_not_used_unless_requested_and_the_key_is_present(self) -> None:
+        log: list[object] = []
+        forge = ScriptedForge(
+            [
+                [_issue(1, (MISSION_GO_LABEL,))],
+                [_issue(9, (STOP_LABEL,))],
+            ],
+            log,
+        )
+
+        def opener(_request: object) -> object:
+            raise AssertionError("connexion")
+
+        result = run(
+            forge,
+            repository=REPO,
+            sleep=_sleep(log),
+            clock=FixedClock(),
+            policy_text=_policy(code="A2"),
+            use_runtime=False,
+            runtime_opener=opener,
+            environ={"CURSOR_API_KEY": "jeton-factice-runtime"},
+        )
+        self.assertIn("nul", result.ticks[0].execution.summary)  # type: ignore[union-attr]
+
+        missing = run(
+            ScriptedForge(
+                [
+                    [_issue(1, (MISSION_GO_LABEL,))],
+                    [_issue(9, (STOP_LABEL,))],
+                ],
+                log,
+            ),
+            repository=REPO,
+            sleep=lambda _delay: None,
+            clock=FixedClock(),
+            policy_text=_policy(code="A2"),
+            use_runtime=True,
+            runtime_opener=opener,
+            environ={},
+        )
+        self.assertIn("nul", missing.ticks[0].execution.summary)  # type: ignore[union-attr]
+
+    def test_a0_does_not_launch_even_when_runtime_is_requested(self) -> None:
+        log: list[object] = []
+        calls: list[object] = []
+
+        def opener(request: object) -> object:
+            calls.append(request)
+            raise AssertionError("connexion")
+
+        result = run(
+            ScriptedForge([[_issue(1, (MISSION_GO_LABEL,))]], log),
+            repository=REPO,
+            sleep=_sleep(log),
+            clock=FixedClock(),
+            policy_text=_policy(code="A0"),
+            use_runtime=True,
+            runtime_opener=opener,
+            environ={"CURSOR_API_KEY": "jeton-factice-runtime"},
+        )
+        self.assertEqual(calls, [])
+        self.assertTrue(result.prepared)
+        self.assertFalse(result.launched)
+        self.assertEqual(log, ["list", "get"])
+
+    def test_requested_runtime_uses_the_fake_transport(self) -> None:
+        seen: list[tuple[str, str]] = []
+
+        class _Response:
+            def __init__(self, payload: bytes) -> None:
+                self._payload = payload
+
+            def read(self) -> bytes:
+                return self._payload
+
+            def close(self) -> None:
+                return None
+
+        def opener(request: object) -> _Response:
+            method = request.get_method()  # type: ignore[attr-defined]
+            url = request.full_url  # type: ignore[attr-defined]
+            seen.append((method, url))
+            if method == "POST":
+                return _Response(b'{"id":"passage-1","status":"CREATING"}')
+            return _Response(b'{"id":"passage-1","status":"FINISHED"}')
+
+        result = run(
+            ScriptedForge(
+                [
+                    [_issue(1, (MISSION_GO_LABEL,))],
+                    [_issue(9, (STOP_LABEL,))],
+                ],
+                [],
+            ),
+            repository=REPO,
+            sleep=lambda _delay: None,
+            clock=FixedClock(),
+            policy_text=_policy(code="A2"),
+            use_runtime=True,
+            runtime_opener=opener,
+            environ={"CURSOR_API_KEY": "jeton-factice-runtime"},
+        )
+        self.assertEqual(
+            seen,
+            [
+                ("POST", "https://api.cursor.com/v0/agents"),
+                ("GET", "https://api.cursor.com/v0/agents/passage-1"),
+            ],
+        )
+        self.assertEqual(result.ticks[0].execution.status, ExecutionStatus.SUCCEEDED)  # type: ignore[union-attr]
+
     def test_entry_point_without_a_forge_makes_no_call(self) -> None:
         with self.assertRaises(SystemExit) as caught:
             main()
@@ -418,7 +530,6 @@ class TestLectureCommand(unittest.TestCase):
             elif isinstance(node, ast.ImportFrom):
                 modules.append(node.module or "")
         joined = " ".join(modules)
-        self.assertNotIn("harnais", joined)
         self.assertNotIn("gitea", joined)
         self.assertNotIn("urllib", joined)
         self.assertNotIn("open_connection", content)
