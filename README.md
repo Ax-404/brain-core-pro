@@ -11,3 +11,4 @@ Structure minimale et couche d'abstraction forge (`brain_core.forge`) sans appel
 - [Autonomie](docs/autonomie.md)
 - [Lecture périodique](docs/lecture.md)
 - [Orchestrateur](docs/orchestrateur.md)
+- [Harnais](docs/harnais.md)

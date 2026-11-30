@@ -179,7 +179,7 @@ class TestAutonomyPackageBoundaries(unittest.TestCase):
     def test_public_exports_keep_the_merged_packages(self) -> None:
         self.assertEqual(
             list(brain_core.__all__),
-            ["autonomy", "contracts", "forge", "lecture", "orchestrateur", "persistence"],
+            ["autonomy", "contracts", "forge", "harnais", "lecture", "orchestrateur", "persistence"],
         )
         import brain_core.autonomy as autonomy
 
@@ -256,7 +256,7 @@ class TestAutonomyPackageBoundaries(unittest.TestCase):
         self.assertIn("preuve « staging validé »", text)
         self.assertIn("aucun webhook", text)
         self.assertNotIn("<<<<<<<", text)
-        self.assertEqual(text.count("\n- "), 16)
+        self.assertEqual(text.count("\n- "), 17)
 
 
 if __name__ == "__main__":
