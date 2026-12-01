@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import ast
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from importlib import resources
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
+from brain_core import commande
 from brain_core.commande import main, resolve_forge, run
 from brain_core.forge.github import GitHubForge, TransportRequest, github_http_transport
 from brain_core.contracts import (
@@ -519,8 +523,76 @@ class TestLectureCommand(unittest.TestCase):
 
     def test_entry_point_without_a_forge_makes_no_call(self) -> None:
         with self.assertRaises(SystemExit) as caught:
-            main()
+            main(environ={})
         self.assertEqual(caught.exception.code, 2)
+
+    def test_installed_command_without_owner_or_repository_exits_2(self) -> None:
+        def transport(_request: TransportRequest) -> object:
+            raise AssertionError("transport")
+
+        with self.assertRaises(SystemExit) as caught:
+            main(environ={}, transport=transport)
+        self.assertEqual(caught.exception.code, 2)
+
+    def test_positional_owner_and_repository_reach_resolve_forge(self) -> None:
+        with patch("brain_core.commande.resolve_forge", side_effect=SystemExit(2)) as spy:
+            with self.assertRaises(SystemExit):
+                main("Ax-404", "brain-core-pro", environ={})
+        self.assertEqual(spy.call_args.kwargs["owner"], "Ax-404")
+        self.assertEqual(spy.call_args.kwargs["repository"], "brain-core-pro")
+
+    def test_installed_argv_reaches_resolve_forge(self) -> None:
+        with patch("brain_core.commande.resolve_forge", side_effect=SystemExit(2)) as spy:
+            with patch.object(commande.sys, "argv", ["brain-lecture", "Ax-404", "brain-core-pro"]):
+                with self.assertRaises(SystemExit):
+                    main(environ={})
+        self.assertEqual(spy.call_args.kwargs["owner"], "Ax-404")
+        self.assertEqual(spy.call_args.kwargs["repository"], "brain-core-pro")
+
+    def test_environment_owner_and_repository_reach_resolve_forge(self) -> None:
+        with patch("brain_core.commande.resolve_forge", side_effect=SystemExit(2)) as spy:
+            with self.assertRaises(SystemExit):
+                main(
+                    environ={
+                        "BRAIN_GITHUB_OWNER": "Ax-404",
+                        "BRAIN_GITHUB_REPOSITORY": "brain-core-pro",
+                    }
+                )
+        self.assertEqual(spy.call_args.kwargs["owner"], "Ax-404")
+        self.assertEqual(spy.call_args.kwargs["repository"], "brain-core-pro")
+
+    def test_one_missing_argument_is_read_from_the_environment(self) -> None:
+        with patch("brain_core.commande.resolve_forge", side_effect=SystemExit(2)) as spy:
+            with self.assertRaises(SystemExit):
+                main(
+                    "Ax-404",
+                    environ={"BRAIN_GITHUB_REPOSITORY": "brain-core-pro"},
+                )
+        self.assertEqual(spy.call_args.kwargs["owner"], "Ax-404")
+        self.assertEqual(spy.call_args.kwargs["repository"], "brain-core-pro")
+
+    def test_missing_token_still_exits_2(self) -> None:
+        def transport(_request: TransportRequest) -> object:
+            raise AssertionError("transport")
+
+        with self.assertRaises(SystemExit) as caught:
+            main("Ax-404", "brain-core-pro", environ={}, transport=transport)
+        self.assertEqual(caught.exception.code, 2)
+
+    def test_policy_is_read_from_the_checkout_and_from_a_package_without_docs(self) -> None:
+        expected = (ROOT / "docs" / "politique-autonomie.yml").read_text(encoding="utf-8")
+        self.assertEqual(commande._default_policy_text(), expected)
+        packaged = resources.files("brain_core").joinpath("politique-autonomie.yml")
+        self.assertEqual(packaged.read_text(encoding="utf-8"), expected)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            package = root / "brain_core"
+            package.mkdir()
+            (package / "politique-autonomie.yml").write_text(expected, encoding="utf-8")
+            self.assertFalse((root / "docs").exists())
+            missing = root / "docs" / "politique-autonomie.yml"
+            self.assertFalse(missing.is_file())
+            self.assertEqual(commande._policy_text(missing, package), expected)
 
     def test_sources_do_not_open_a_client_or_the_harness(self) -> None:
         path = ROOT / "src" / "brain_core" / "commande.py"

@@ -1,22 +1,29 @@
 """Commande de lecture périodique, puis un passage par lecture non arrêtée.
 
-Si une forge est injectée, elle est utilisée telle quelle et aucun appel
-réseau n'a lieu. Sinon, quand le propriétaire, le dépôt et le jeton sont
-fournis, la commande construit un GitHubForge avec le transport HTTP.
+La commande installée reçoit le propriétaire puis le dépôt. Si l'un des
+deux manque, elle lit ``BRAIN_GITHUB_OWNER`` et ``BRAIN_GITHUB_REPOSITORY``.
+Le jeton vient de l'argument ou de ``GITHUB_TOKEN``. S'il manque encore un
+propriétaire, un dépôt ou un jeton, elle sort sans appel réseau. Si une
+forge est injectée, elle est utilisée telle quelle. Sinon, la commande
+construit un GitHubForge avec le transport HTTP. La politique est lue dans
+la copie du dépôt si le fichier est là, sinon dans le fichier empaqueté.
 La commande n'ouvre pas de base d'elle-même et ne ferme pas d'issue.
 Sans adaptateur, l'orchestrateur conserve l'adaptateur nul. Le transport
 du harnais n'est utilisé que si l'appelant le demande et que la clé est
-présente au moment de l'appel. Avant d'appeler l'adaptateur, le passage
-lit la politique. Tant que l'action code est A0, il prépare et s'arrête.
+présente au moment de l'appel. Tant que l'action code est A0, le passage
+prépare et s'arrête.
 """
 
 from __future__ import annotations
 
 import os
+import sys
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from importlib import resources
+from importlib.resources.abc import Traversable
 from pathlib import Path
 
 from brain_core.autonomy import AutonomyLevel, parse_policy
@@ -41,10 +48,13 @@ from brain_core.orchestrateur import Orchestrateur, TickResult
 from brain_core.persistence import ConnectionProtocol, ExecutionRunRecord, PostgresRepository
 
 
-_POLICY_PATH = Path(__file__).resolve().parents[2] / "docs" / "politique-autonomie.yml"
+_POLICY_NAME = "politique-autonomie.yml"
+_REPO_POLICY = Path(__file__).resolve().parents[2] / "docs" / _POLICY_NAME
 _FORGE_KEY = "github"
 _PREPARED_SUMMARY = "Préparé sans exécution : l'action code est A0."
 _CURSOR_KEY = "CURSOR_API_KEY"
+_OWNER_ENV = "BRAIN_GITHUB_OWNER"
+_REPOSITORY_ENV = "BRAIN_GITHUB_REPOSITORY"
 
 
 @dataclass(frozen=True)
@@ -242,7 +252,8 @@ def resolve_forge(
 
 
 def main(
-    forge: Forge | None = None,
+    forge: Forge | str | None = None,
+    repository_positional: str | None = None,
     *,
     repository: str | None = None,
     owner: str | None = None,
@@ -260,11 +271,18 @@ def main(
     suivi: str | None = None,
     runtime_opener: Callable[..., Any] | None = None,
 ) -> None:
-    """Point d'entrée installable. Sans forge ni jeton, aucun appel n'est fait."""
-    chosen, repository_name = resolve_forge(
+    """Point d'entrée installable. Sans propriétaire, dépôt ou jeton, aucun appel."""
+    chosen_owner, chosen_repository, chosen_forge = _command_target(
         forge,
+        repository_positional,
         owner=owner,
         repository=repository,
+        environ=os.environ if environ is None else environ,
+    )
+    chosen, repository_name = resolve_forge(
+        chosen_forge,
+        owner=chosen_owner,
+        repository=chosen_repository,
         token=token,
         environ=environ,
         transport=transport,
@@ -322,7 +340,73 @@ def _token_provided(token: str | None, environ: Mapping[str, str] | None) -> boo
 
 
 def _default_policy_text() -> str:
-    return _POLICY_PATH.read_text(encoding="utf-8")
+    return _policy_text(_REPO_POLICY, resources.files("brain_core"))
+
+
+def _policy_text(repo_file: Path, package: Traversable) -> str:
+    if repo_file.is_file():
+        return repo_file.read_text(encoding="utf-8")
+    return package.joinpath(_POLICY_NAME).read_text(encoding="utf-8")
+
+
+def _command_target(
+    forge: Forge | str | None,
+    repository_positional: str | None,
+    *,
+    owner: str | None,
+    repository: str | None,
+    environ: Mapping[str, str],
+) -> tuple[str | None, str | None, Forge | None]:
+    chosen_owner = _nonempty(owner)
+    chosen_repository = _nonempty(repository)
+    if isinstance(forge, str):
+        if chosen_owner is None:
+            chosen_owner = _nonempty(forge)
+        if chosen_repository is None:
+            chosen_repository = _nonempty(repository_positional)
+        chosen_forge: Forge | None = None
+    else:
+        chosen_forge = forge
+        if chosen_repository is None:
+            chosen_repository = _nonempty(repository_positional)
+    if chosen_owner is None or chosen_repository is None:
+        cli_owner, cli_repository = _installed_arguments()
+        if chosen_owner is None:
+            chosen_owner = cli_owner
+        if chosen_repository is None:
+            chosen_repository = cli_repository
+    if chosen_owner is None:
+        chosen_owner = _from_environ(environ, _OWNER_ENV)
+    if chosen_repository is None:
+        chosen_repository = _from_environ(environ, _REPOSITORY_ENV)
+    return chosen_owner, chosen_repository, chosen_forge
+
+
+def _installed_arguments() -> tuple[str | None, str | None]:
+    if not sys.argv:
+        return None, None
+    if Path(sys.argv[0]).name.split(".")[0] != "brain-lecture":
+        return None, None
+    positional = [item for item in sys.argv[1:] if not item.startswith("-")]
+    owner = _nonempty(positional[0]) if positional else None
+    repository = _nonempty(positional[1]) if len(positional) > 1 else None
+    return owner, repository
+
+
+def _from_environ(environ: Mapping[str, str], key: str) -> str | None:
+    value = environ.get(key)
+    if not isinstance(value, str):
+        return None
+    return _nonempty(value)
+
+
+def _nonempty(value: str | None) -> str | None:
+    if not isinstance(value, str):
+        return None
+    stripped = value.strip()
+    if not stripped:
+        return None
+    return stripped
 
 
 def _record_prepared(
