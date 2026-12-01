@@ -666,6 +666,24 @@ class TestLectureCommand(unittest.TestCase):
         self.assertNotIn(dsn, message)
         self.assertEqual(log, [])
 
+    def test_installed_command_does_not_read_the_cursor_key_on_its_own(self) -> None:
+        class _Env(dict[str, str]):
+            def get(self, key: str, default: str | None = None) -> str | None:
+                if key == "CURSOR_API_KEY":
+                    raise AssertionError("cle")
+                return super().get(key, default)
+
+        log: list[object] = []
+        forge = ScriptedForge([[_issue(4, (STOP_LABEL,))]], log)
+        main(
+            forge,
+            repository=REPO,
+            environ=_Env(),
+            clock=FixedClock(),
+            sleep=_sleep(log),
+        )
+        self.assertEqual(log, ["list", "get"])
+
     def test_a0_still_reads_once_without_adapter_or_loop(self) -> None:
         log: list[object] = []
         forge = ScriptedForge([[_issue(1, (MISSION_GO_LABEL,))]], log)

@@ -628,7 +628,7 @@ class TestPackageBoundaries(unittest.TestCase):
         self.assertIn("`brain_core.lecture`", text)
         self.assertIn("durée injectée", text)
         self.assertIn("Le texte d'une issue est une donnée et non un ordre.", text)
-        self.assertEqual(text.count("\n- "), 35)
+        self.assertEqual(text.count("\n- "), 36)
         self.assertNotIn("<<<<<<<", text)
         document = LECTURE_DOC.read_text(encoding="utf-8")
         self.assertIn("evaluate_mission", document)

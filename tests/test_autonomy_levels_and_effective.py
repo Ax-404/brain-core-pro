@@ -119,6 +119,16 @@ class TestLevelsAndPolicy(unittest.TestCase):
                 with self.assertRaises(InvalidAutonomyError):
                     parse_policy(text)
 
+    def test_parser_refuses_a1_for_issue_code_approve_and_merge(self) -> None:
+        for action in ("issue", "code", "approve", "merge"):
+            with self.subTest(action=action):
+                kept = parse_policy(f"{action}: A0\n")
+                self.assertIs(kept.level_for(action), AutonomyLevel.A0)
+                allowed = parse_policy(f"{action}: A2\n")
+                self.assertIs(allowed.level_for(action), AutonomyLevel.A2)
+                with self.assertRaises(InvalidAutonomyError):
+                    parse_policy(f"{action}: A1\n")
+
     def test_effective_level_is_the_lowest_of_policy_incident_and_circuit(self) -> None:
         cases = (
             (AutonomyLevel.A2, (), False, AutonomyLevel.A2),
@@ -289,7 +299,7 @@ class TestAutonomyPackageBoundaries(unittest.TestCase):
         self.assertIn("preuve « staging validé »", text)
         self.assertIn("aucun webhook", text)
         self.assertNotIn("<<<<<<<", text)
-        self.assertEqual(text.count("\n- "), 35)
+        self.assertEqual(text.count("\n- "), 36)
 
 
 if __name__ == "__main__":
