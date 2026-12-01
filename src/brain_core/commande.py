@@ -7,7 +7,9 @@ propriétaire, un dépôt ou un jeton, elle sort sans appel réseau. Si une
 forge est injectée, elle est utilisée telle quelle. Sinon, la commande
 construit un GitHubForge avec le transport HTTP. La politique est lue dans
 la copie du dépôt si le fichier est là, sinon dans le fichier empaqueté.
-La commande n'ouvre pas de base d'elle-même et ne ferme pas d'issue.
+Si ``BRAIN_CORE_DATABASE_URL`` est définie, la commande ouvre cette
+connexion, la passe au passage, puis la ferme. Si elle est absente, la
+lecture a lieu et rien n'est écrit. Elle ne ferme pas d'issue.
 Sans adaptateur, l'orchestrateur conserve l'adaptateur nul. Le transport
 du harnais n'est utilisé que si l'appelant le demande et que la clé est
 présente au moment de l'appel. Tant que l'action code est A0, le passage
@@ -45,7 +47,15 @@ from brain_core.lecture import (
     sleep_for,
 )
 from brain_core.orchestrateur import Orchestrateur, TickResult
-from brain_core.persistence import ConnectionProtocol, ExecutionRunRecord, PostgresRepository
+from brain_core.persistence import (
+    DATABASE_URL_ENV,
+    ConfigurationError,
+    ConnectionProtocol,
+    DatabaseConfig,
+    ExecutionRunRecord,
+    PostgresRepository,
+    open_connection,
+)
 
 
 _POLICY_NAME = "politique-autonomie.yml"
@@ -55,6 +65,7 @@ _PREPARED_SUMMARY = "Préparé sans exécution : l'action code est A0."
 _CURSOR_KEY = "CURSOR_API_KEY"
 _OWNER_ENV = "BRAIN_GITHUB_OWNER"
 _REPOSITORY_ENV = "BRAIN_GITHUB_REPOSITORY"
+_CONNECTION_MESSAGE = "Connexion à la base impossible."
 
 
 @dataclass(frozen=True)
@@ -287,21 +298,50 @@ def main(
         environ=environ,
         transport=transport,
     )
-    run(
-        chosen,
-        repository=repository_name,
-        interval=interval,
-        sleep=sleep,
-        clock=clock,
-        authorized_authors=authorized_authors,
-        adapter=adapter,
-        policy_text=policy_text,
-        connection=connection,
-        use_runtime=use_runtime,
-        suivi=suivi,
-        runtime_opener=runtime_opener,
-        environ=environ,
-    )
+    env = os.environ if environ is None else environ
+    owned = False
+    opened = connection
+    try:
+        if opened is None:
+            opened = _connection_from_env(env)
+            owned = opened is not None
+        run(
+            chosen,
+            repository=repository_name,
+            interval=interval,
+            sleep=sleep,
+            clock=clock,
+            authorized_authors=authorized_authors,
+            adapter=adapter,
+            policy_text=policy_text,
+            connection=opened,
+            use_runtime=use_runtime,
+            suivi=suivi,
+            runtime_opener=runtime_opener,
+            environ=environ,
+        )
+    finally:
+        if owned and opened is not None:
+            opened.close()
+
+
+def _connection_from_env(environ: Mapping[str, str]) -> ConnectionProtocol | None:
+    raw = environ.get(DATABASE_URL_ENV)
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        return _open_quietly(DatabaseConfig.from_env(environ))
+    except ConfigurationError:
+        raise SystemExit(_CONNECTION_MESSAGE) from None
+
+
+def _open_quietly(config: DatabaseConfig) -> ConnectionProtocol:
+    try:
+        return open_connection(config)
+    except ConfigurationError:
+        raise
+    except Exception as exc:
+        raise ConfigurationError(_CONNECTION_MESSAGE) from exc
 
 
 def _chosen_adapter(
