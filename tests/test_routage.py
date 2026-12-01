@@ -60,7 +60,7 @@ class _RecordingConnection:
 class TestRoutingTrace(unittest.TestCase):
     def test_ordinary_choice_keeps_the_trace_without_a_database(self) -> None:
         policy = parse_policy(_policy())
-        self.assertIs(policy.level_for("code"), AutonomyLevel.A0)
+        self.assertIs(policy.level_for("code"), AutonomyLevel.A1)
         self.assertIn("harnais_par_defaut: cursor", ROUTE_PATH.read_text(encoding="utf-8"))
         with patch("brain_core.routage.PostgresRepository", side_effect=AssertionError("base")):
             decision = record_routing_trace(
@@ -231,7 +231,7 @@ class TestRoutingTrace(unittest.TestCase):
         policy = _policy()
         for line in (
             "issue: A0",
-            "code: A0",
+            "code: A1",
             "approve: A0",
             "merge: A0",
             "deploy: A0",

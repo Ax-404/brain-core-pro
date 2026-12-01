@@ -98,7 +98,8 @@ class TestLevelsAndPolicy(unittest.TestCase):
             "scope_change",
             "mission_launch",
         ):
-            self.assertIs(policy.level_for(action), AutonomyLevel.A0)
+            expected = AutonomyLevel.A1 if action == "code" else AutonomyLevel.A0
+            self.assertIs(policy.level_for(action), expected)
         raised = parse_policy(
             "issue: A2\ncode: A2\napprove: A2\nmerge: A2\n"
         )
@@ -111,21 +112,25 @@ class TestLevelsAndPolicy(unittest.TestCase):
             "deploy: A2\n",
             "policy_change: A3\n",
             "scope_change: A2\n",
-            "code: A1\n",
             "code: A3\n",
-            "merge: A1\n",
+            "merge: A3\n",
         ):
             with self.subTest(text=text):
                 with self.assertRaises(InvalidAutonomyError):
                     parse_policy(text)
 
-    def test_parser_refuses_a1_for_issue_code_approve_and_merge(self) -> None:
+    def test_parser_reads_a1_for_code_and_refuses_it_for_mission_launch(self) -> None:
         for action in ("issue", "code", "approve", "merge"):
             with self.subTest(action=action):
-                kept = parse_policy(f"{action}: A0\n")
-                self.assertIs(kept.level_for(action), AutonomyLevel.A0)
-                allowed = parse_policy(f"{action}: A2\n")
-                self.assertIs(allowed.level_for(action), AutonomyLevel.A2)
+                read = parse_policy(f"{action}: A1\n")
+                self.assertIs(read.level_for(action), AutonomyLevel.A1)
+        written = parse_policy(POLICY_PATH.read_text(encoding="utf-8"))
+        self.assertIs(written.level_for("code"), AutonomyLevel.A1)
+        self.assertIs(written.level, AutonomyLevel.A0)
+        self.assertIs(written.auto_merge, False)
+        for action in ("deploy", "policy_change", "scope_change", "mission_launch"):
+            with self.subTest(action=action):
+                self.assertIs(written.level_for(action), AutonomyLevel.A0)
                 with self.assertRaises(InvalidAutonomyError):
                     parse_policy(f"{action}: A1\n")
 
@@ -299,7 +304,7 @@ class TestAutonomyPackageBoundaries(unittest.TestCase):
         self.assertIn("preuve « staging validé »", text)
         self.assertIn("aucun webhook", text)
         self.assertNotIn("<<<<<<<", text)
-        self.assertEqual(text.count("\n- "), 36)
+        self.assertEqual(text.count("\n- "), 37)
 
 
 if __name__ == "__main__":

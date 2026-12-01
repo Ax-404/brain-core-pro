@@ -294,9 +294,9 @@ class TestObservation(unittest.TestCase):
             text = payload.decode("utf-8")
             self.assertIn("auto_merge: false", text)
             self.assertIn("palier_par_defaut: A0", text)
+            self.assertIn("code: A1", text)
             for action in (
                 "issue",
-                "code",
                 "approve",
                 "merge",
                 "deploy",
@@ -305,8 +305,16 @@ class TestObservation(unittest.TestCase):
                 "mission_launch",
             ):
                 self.assertIn(f"{action}: A0", text)
-            self.assertNotIn("A1", text)
             self.assertNotIn("A2", text)
+
+    def test_a0_to_a1_can_be_eligible_without_being_applied(self) -> None:
+        decision = evaluate_level_rise(
+            _rise(current=AutonomyLevel.A0, requested=AutonomyLevel.A1)
+        )
+        self.assertTrue(decision.eligible)
+        self.assertEqual(decision.reasons, ())
+        self.assertIs(decision.applied, False)
+        self.assertIs(decision.granted_level, AutonomyLevel.A0)
 
     def test_only_one_step_can_be_eligible_and_it_is_never_applied(self) -> None:
         skipped = evaluate_level_rise(_rise(requested=AutonomyLevel.A2))

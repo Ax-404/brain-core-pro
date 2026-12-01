@@ -546,7 +546,7 @@ class TestHarnessBoundaries(unittest.TestCase):
         self.assertIn("harnais_par_defaut", text)
         self.assertIn("`brain/difficile`", text)
         self.assertIn("le relecteur n'a pas le modèle de l'auteur", text)
-        self.assertEqual(text.count("\n- "), 36)
+        self.assertEqual(text.count("\n- "), 37)
         self.assertEqual(
             list(brain_core.__all__),
             [

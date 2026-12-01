@@ -184,7 +184,7 @@ class TestQualification(unittest.TestCase):
         self.assertNotIn("add_comment", content)
         for line in (
             "issue: A0",
-            "code: A0",
+            "code: A1",
             "approve: A0",
             "merge: A0",
             "deploy: A0",

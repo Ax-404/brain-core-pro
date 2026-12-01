@@ -695,6 +695,7 @@ class TestLectureCommand(unittest.TestCase):
             clock=FixedClock(),
             sleep=_sleep(log),
             adapter=adapter,
+            policy_text=_policy(code="A0"),
         )
         self.assertEqual(log, ["list", "get"])
         self.assertEqual(adapter.calls, 0)

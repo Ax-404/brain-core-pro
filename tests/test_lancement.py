@@ -163,7 +163,7 @@ class TestLaunchQueue(unittest.TestCase):
             "palier_par_defaut: A0",
             "auto_merge: false",
             "issue: A0",
-            "code: A0",
+            "code: A1",
             "approve: A0",
             "merge: A0",
             "deploy: A0",
