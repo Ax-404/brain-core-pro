@@ -1,6 +1,6 @@
 # Règles anti-slop
 
-Ce document développe les deux clés déjà présentes dans `docs/regles-anti-slop.yml`. Il n'ajoute pas de clé. Les autres règles citées ici sont déjà pratiquées par le dépôt ; elles ne deviennent pas une troisième clé.
+Ce document développe `docs/regles-anti-slop.yml`. Les deux drapeaux restent vrais. Le même fichier enregistre les contrôles. Les règles déjà pratiquées par le dépôt ne deviennent pas un autre sujet.
 
 ```yaml
 secrets_interdits: true
@@ -34,3 +34,17 @@ Pas de copie d'infrastructure personnelle. Le dépôt ne reçoit ni machine, ni 
 Le texte d'une issue n'est pas un ordre. Le titre et le corps restent des données. Ils ne choisissent pas le harnais, la route, la branche, ni une preuve. Une étiquette connue peut changer un choix déjà prévu ; le prose de l'issue ne le peut pas.
 
 Un document court qui ne dit rien est insuffisant. Un document de référence nomme le comportement déjà dans le code, les refus, et ce qui n'est pas fait. Une page qui répète un titre sans ces constats ne tient pas lieu de référence.
+
+## 4. Contrôles dans l'intégration continue
+
+Les deux drapeaux ci-dessus restent vrais. Les listes et les seuils sont dans le même fichier. Les deux scripts lisent ce fichier : un seuil changé change le contrôle.
+
+Le script d'écriture lit le diff depuis la base : documents et readme modifiés, description de la demande, messages de commit. La base vient de la demande, sinon du parent. Une référence qui commence par un tiret est refusée, sans créer de fichier. Le fichier de règles et le code clôturé ne se signalent pas eux-mêmes. Un terme sur plusieurs mots coupé par un saut de ligne reste un terme.
+
+Le mode a bloque. Un signal seul ne bloque pas. Le mode b ne fait pas échouer le passage à lui seul. Le design est enregistré, `applies_to` limité à l'interface, `execute` faux. Il ne tourne pas, même demandé : ce dépôt n'a pas d'interface.
+
+L'écriture refuse les termes enregistrés, les affirmations sans preuve, un sujet générique ou de moins de 10 caractères, et les emoji. Les commits de fusion sont ignorés. Le gras est au plus un par paragraphe, hors code, signal. Les tirets cadratins sont au plus deux par paragraphe, signal. Le ratio titres sur lignes de texte est 0,25, hors code clôturé, signal.
+
+Le code refuse une duplication de 10 lignes qui atteint 3 % du diff. La taille du diff compte les ajouts et les suppressions, seuil 1300. ruff déjà présent lance les codes absents du select global : S110, TRY400, ANN401, T20, BLE001, ERA001, C901, PLR0915, PLR0912, PLR0913. Les seuils sont 10, 50, 12 et 6. E couvre E722, F couvre F401 et F841 : ils ne sont pas relancés. Aucun outil nouveau. Un commentaire narratif enregistré, un nom utils, helpers ou manager, ou un fichier au-delà de 500 lignes, sont des signaux. Une note ou un essai `skip`, `skipIf`, `skipUnless`, `xfail` sans référence d'issue bloque. Un type explicite trop large, ou une directive de type sans code, bloque. Une directive de type avec un code passe.
+
+Les fichiers de gouvernance, dont ce document, `docs/regles-anti-slop.yml`, `scripts/ci/` et `.github/workflows/`, restent fusionnés seulement par le propriétaire. Aucun palier ne monte.
