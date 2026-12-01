@@ -216,7 +216,7 @@ class TestProofReading(unittest.TestCase):
         policy = POLICY_PATH.read_text(encoding="utf-8")
         for line in (
             "issue: A0",
-            "code: A0",
+            "code: A1",
             "approve: A0",
             "merge: A0",
             "deploy: A0",

@@ -26,7 +26,9 @@ _ACTION_ORDER = (
     "mission_launch",
 )
 _FLEXIBLE_ACTIONS = frozenset({"issue", "code", "approve", "merge"})
-_A0_OR_A2 = frozenset({AutonomyLevel.A0, AutonomyLevel.A2})
+_A0_A1_OR_A2 = frozenset(
+    {AutonomyLevel.A0, AutonomyLevel.A1, AutonomyLevel.A2}
+)
 _POLICY_KEYS = frozenset({"palier_par_defaut", "auto_merge", *_ACTION_ORDER})
 _DEFAULT_ACTIONS = tuple((name, DEFAULT_AUTONOMY_LEVEL) for name in _ACTION_ORDER)
 
@@ -70,7 +72,7 @@ def parse_policy(text: str) -> AutonomyPolicy:
 
     Les clés absentes valent A0 et ``auto_merge: false``. Toute demande de
     fusion automatique est rejetée. ``issue``, ``code``, ``approve`` et
-    ``merge`` acceptent A0 ou A2. Les quatre autres actions n'acceptent
+    ``merge`` acceptent A0, A1 ou A2. Les quatre autres actions n'acceptent
     que A0. Cette lecture n'applique aucune montée.
     """
     if not isinstance(text, str):
@@ -143,9 +145,9 @@ def _parse_action_value(action: str, value: str, line_number: int) -> AutonomyLe
 
 def _require_action_level(action: str, level: AutonomyLevel) -> None:
     if action in _FLEXIBLE_ACTIONS:
-        if level not in _A0_OR_A2:
+        if level not in _A0_A1_OR_A2:
             raise InvalidAutonomyError(
-                "Cette action n'accepte que les paliers A0 et A2."
+                "Cette action n'accepte que les paliers A0, A1 et A2."
             )
         return
     if level is not AutonomyLevel.A0:

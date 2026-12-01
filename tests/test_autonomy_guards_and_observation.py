@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unittest
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from brain_core.autonomy import (
     STAGING_VALIDATED_KIND,
@@ -268,6 +269,52 @@ class TestObservation(unittest.TestCase):
         self.assertIn("governance_pull_request_not_separate", not_separate.reasons)
         self.assertNotIn("fewer_than_10_merges", not_separate.reasons)
         self.assertIs(not_separate.granted_level, AutonomyLevel.A0)
+
+    def test_a0_to_a2_is_rise_skips_level_and_the_policy_stays(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        copies = (
+            root / "docs" / "politique-autonomie.yml",
+            root / "src" / "brain_core" / "politique-autonomie.yml",
+        )
+        before = tuple(path.read_bytes() for path in copies)
+        request = _rise(current=AutonomyLevel.A0, requested=AutonomyLevel.A2)
+        self.assertEqual(len(request.merges), 10)
+        self.assertGreaterEqual(
+            request.evaluated_at - request.observation_started_at,
+            timedelta(days=3),
+        )
+        decision = evaluate_level_rise(request)
+        self.assertEqual(decision.reasons, ("rise_skips_level",))
+        self.assertIs(decision.applied, False)
+        self.assertIs(decision.eligible, False)
+        self.assertIs(decision.granted_level, decision.current_level)
+        self.assertIs(decision.granted_level, AutonomyLevel.A0)
+        self.assertEqual(tuple(path.read_bytes() for path in copies), before)
+        for payload in before:
+            text = payload.decode("utf-8")
+            self.assertIn("auto_merge: false", text)
+            self.assertIn("palier_par_defaut: A0", text)
+            self.assertIn("code: A1", text)
+            for action in (
+                "issue",
+                "approve",
+                "merge",
+                "deploy",
+                "policy_change",
+                "scope_change",
+                "mission_launch",
+            ):
+                self.assertIn(f"{action}: A0", text)
+            self.assertNotIn("A2", text)
+
+    def test_a0_to_a1_can_be_eligible_without_being_applied(self) -> None:
+        decision = evaluate_level_rise(
+            _rise(current=AutonomyLevel.A0, requested=AutonomyLevel.A1)
+        )
+        self.assertTrue(decision.eligible)
+        self.assertEqual(decision.reasons, ())
+        self.assertIs(decision.applied, False)
+        self.assertIs(decision.granted_level, AutonomyLevel.A0)
 
     def test_only_one_step_can_be_eligible_and_it_is_never_applied(self) -> None:
         skipped = evaluate_level_rise(_rise(requested=AutonomyLevel.A2))
