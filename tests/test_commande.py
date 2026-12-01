@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 from brain_core import commande
 from brain_core.commande import main, resolve_forge, run
+from brain_core.persistence import DATABASE_URL_ENV
 from brain_core.forge.github import GitHubForge, TransportRequest, github_http_transport
 from brain_core.contracts import (
     DEFAULT_AUTHORIZED_AUTHOR,
@@ -579,6 +580,107 @@ class TestLectureCommand(unittest.TestCase):
             main("Ax-404", "brain-core-pro", environ={}, transport=transport)
         self.assertEqual(caught.exception.code, 2)
 
+    def test_defined_database_url_passes_the_opened_connection_then_closes_it(self) -> None:
+        dsn, _host, _user, _secret = _database_parts(port="5432")
+        opened = _MemoryConnection()
+        seen: list[object] = []
+
+        def opener(config: object, *, driver: object = None) -> _MemoryConnection:
+            del driver
+            self.assertEqual(getattr(config, "dsn", None), dsn)
+            return opened
+
+        def spy_run(*args: object, **kwargs: object) -> object:
+            seen.append(kwargs.get("connection"))
+            return run(*args, **kwargs)
+
+        log: list[object] = []
+        forge = ScriptedForge([[_issue(4, (STOP_LABEL,))]], log)
+        with patch("brain_core.commande.open_connection", side_effect=opener):
+            with patch("brain_core.commande.run", side_effect=spy_run):
+                main(
+                    forge,
+                    repository=REPO,
+                    environ={DATABASE_URL_ENV: dsn},
+                    clock=FixedClock(),
+                    sleep=_sleep(log),
+                )
+        self.assertEqual(seen, [opened])
+        self.assertEqual(opened.closed, 1)
+        self.assertEqual(log, ["list", "get"])
+
+        failed = _MemoryConnection()
+
+        def fail_run(*args: object, **kwargs: object) -> object:
+            del args, kwargs
+            raise RuntimeError("arret")
+
+        with patch("brain_core.commande.open_connection", return_value=failed):
+            with patch("brain_core.commande.run", side_effect=fail_run):
+                with self.assertRaises(RuntimeError):
+                    main(
+                        forge,
+                        repository=REPO,
+                        environ={DATABASE_URL_ENV: dsn},
+                        clock=FixedClock(),
+                    )
+        self.assertEqual(failed.closed, 1)
+
+    def test_absent_database_url_reads_without_writing(self) -> None:
+        log: list[object] = []
+        forge = ScriptedForge([[_issue(4, (STOP_LABEL,))]], log)
+
+        def opener(*_args: object, **_kwargs: object) -> object:
+            raise AssertionError("ouverture")
+
+        with patch("brain_core.commande.open_connection", side_effect=opener):
+            main(
+                forge,
+                repository=REPO,
+                environ={},
+                clock=FixedClock(),
+                sleep=_sleep(log),
+            )
+        self.assertEqual(log, ["list", "get"])
+
+    def test_invalid_database_address_stops_without_echoing_it(self) -> None:
+        dsn, host, user, secret = _database_parts(port="mauvais")
+        log: list[object] = []
+        forge = ScriptedForge([[_issue(4, (STOP_LABEL,))]], log)
+
+        def opener(*_args: object, **_kwargs: object) -> object:
+            raise AssertionError("ouverture")
+
+        with patch("brain_core.commande.open_connection", side_effect=opener):
+            with self.assertRaises(SystemExit) as caught:
+                main(
+                    forge,
+                    repository=REPO,
+                    environ={DATABASE_URL_ENV: dsn},
+                    clock=FixedClock(),
+                )
+        message = str(caught.exception)
+        self.assertNotIn(host, message)
+        self.assertNotIn(user, message)
+        self.assertNotIn(secret, message)
+        self.assertNotIn(dsn, message)
+        self.assertEqual(log, [])
+
+    def test_a0_still_reads_once_without_adapter_or_loop(self) -> None:
+        log: list[object] = []
+        forge = ScriptedForge([[_issue(1, (MISSION_GO_LABEL,))]], log)
+        adapter = RecordingAdapter(log)
+        main(
+            forge,
+            repository=REPO,
+            environ={},
+            clock=FixedClock(),
+            sleep=_sleep(log),
+            adapter=adapter,
+        )
+        self.assertEqual(log, ["list", "get"])
+        self.assertEqual(adapter.calls, 0)
+
     def test_policy_is_read_from_the_checkout_and_from_a_package_without_docs(self) -> None:
         expected = (ROOT / "docs" / "politique-autonomie.yml").read_text(encoding="utf-8")
         self.assertEqual(commande._default_policy_text(), expected)
@@ -607,11 +709,36 @@ class TestLectureCommand(unittest.TestCase):
         joined = " ".join(modules)
         self.assertNotIn("gitea", joined)
         self.assertNotIn("urllib", joined)
-        self.assertNotIn("open_connection", content)
+        self.assertIn("open_connection", content)
         self.assertNotIn("socket", content)
         self.assertNotIn("webhook", content.lower())
         project = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
         self.assertIn('brain-lecture = "brain_core.commande:main"', project)
+
+
+class _MemoryConnection:
+    def __init__(self) -> None:
+        self.closed = 0
+
+    def cursor(self) -> object:
+        raise AssertionError("curseur")
+
+    def commit(self) -> None:
+        return None
+
+    def rollback(self) -> None:
+        return None
+
+    def close(self) -> None:
+        self.closed += 1
+
+
+def _database_parts(*, port: str) -> tuple[str, str, str, str]:
+    host = "db." + "example.invalid"
+    user = "lecteur"
+    secret = "mot" + "factice"
+    dsn = "postgresql://" + user + ":" + secret + "@" + host + ":" + port + "/base"
+    return dsn, host, user, secret
 
 
 if __name__ == "__main__":
