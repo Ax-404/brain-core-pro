@@ -23,6 +23,7 @@ from brain_core.harnais.port import HarnessResult, Runtime, RuntimeStatus, Task
 
 _PUBLIC_API = "https://api.cursor.com"
 _PUBLIC_REPOSITORY = "https://github.com/"
+_CREATION_MODEL = "grok-4.7"
 _KEY_NAME = "CURSOR_API_KEY"
 _OPAQUE_MARKS = ("://", "@", "\\", " ", "\t", "\n")
 
@@ -74,6 +75,7 @@ class CursorTransport:
             {
                 "prompt": {"text": text},
                 "source": {"repository": _public_repository(self._repository)},
+                "model": _CREATION_MODEL,
             },
         )
         runtime_id = payload.get("id")

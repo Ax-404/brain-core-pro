@@ -458,6 +458,12 @@ class TestCursorTransport(unittest.TestCase):
         self.assertEqual(sent.get_header("Authorization"), f"Basic {basic}")
         body = json.loads(sent.data.decode("utf-8"))  # type: ignore[union-attr]
         self.assertEqual(body["prompt"]["text"], "Titre public\n\nTexte public.")
+        self.assertEqual(body["model"], "grok-4.7")
+        self.assertNotEqual(body["model"], "default")
+        raw = sent.data
+        self.assertIsInstance(raw, bytes)
+        assert isinstance(raw, bytes)
+        self.assertNotIn(key, raw.decode("utf-8"))
         self.assertEqual(
             body["source"]["repository"],
             "https://github.com/Ax-404/brain-core-pro",
@@ -495,6 +501,9 @@ class TestCursorTransport(unittest.TestCase):
             runtime = transport.start(_task(), Authorization("jeton-factice-runtime"))
         self.assertEqual(runtime.runtime_id, "passage-4")
         body = json.loads(captured[0].decode("utf-8"))
+        self.assertEqual(body["model"], "grok-4.7")
+        self.assertNotEqual(body["model"], "default")
+        self.assertNotIn("jeton-factice-runtime", captured[0].decode("utf-8"))
         self.assertEqual(
             body["source"]["repository"],
             "https://github.com/Ax-404/brain-core-pro",
@@ -551,6 +560,7 @@ class TestCursorTransport(unittest.TestCase):
         self.assertEqual(captured, ["https://api.cursor.com/v0/agents/passage-4/followup"])
         sent = json.loads(bodies[0].decode("utf-8"))
         self.assertNotIn("repository", sent)
+        self.assertNotIn("model", sent)
         self.assertNotIn("https://github.com", bodies[0].decode("utf-8"))
 
     def test_query_reads_the_passage_and_cancel_exists(self) -> None:
@@ -673,7 +683,7 @@ class TestHarnessBoundaries(unittest.TestCase):
         self.assertIn("harnais_par_defaut", text)
         self.assertIn("`brain/difficile`", text)
         self.assertIn("le relecteur n'a pas le modèle de l'auteur", text)
-        self.assertEqual(text.count("\n- "), 40)
+        self.assertEqual(text.count("\n- "), 41)
         self.assertEqual(
             list(brain_core.__all__),
             [
