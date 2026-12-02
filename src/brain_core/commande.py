@@ -10,10 +10,11 @@ la copie du dépôt si le fichier est là, sinon dans le fichier empaqueté.
 Si ``BRAIN_CORE_DATABASE_URL`` est définie, la commande ouvre cette
 connexion, la passe au passage, puis la ferme. Si elle est absente, la
 lecture a lieu et rien n'est écrit. Elle ne ferme pas d'issue.
-Sans adaptateur, l'orchestrateur conserve l'adaptateur nul. Le transport
-du harnais n'est utilisé que si l'appelant le demande et que la clé est
-présente au moment de l'appel. Tant que l'action code est A0, le passage
-prépare et s'arrête.
+Sans adaptateur, la commande installée demande le runtime lorsque
+``CURSOR_API_KEY`` est présente et non vide. Sans clé, l'adaptateur nul
+reste, sans erreur et sans appel. Un appel qui fixe ``use_runtime``
+conserve cette valeur. Tant que l'action code est A0, le passage prépare
+et s'arrête.
 """
 
 from __future__ import annotations
@@ -278,7 +279,7 @@ def main(
     adapter: object | None = None,
     policy_text: str | None = None,
     connection: ConnectionProtocol | None = None,
-    use_runtime: bool = False,
+    use_runtime: bool | None = None,
     suivi: str | None = None,
     runtime_opener: Callable[..., Any] | None = None,
 ) -> None:
@@ -315,7 +316,7 @@ def main(
             adapter=adapter,
             policy_text=policy_text,
             connection=opened,
-            use_runtime=use_runtime,
+            use_runtime=_runtime_from_installed_command(use_runtime, env),
             suivi=suivi,
             runtime_opener=runtime_opener,
             environ=environ,
@@ -342,6 +343,19 @@ def _open_quietly(config: DatabaseConfig) -> ConnectionProtocol:
         raise
     except Exception as exc:
         raise ConfigurationError(_CONNECTION_MESSAGE) from exc
+
+
+def _runtime_from_installed_command(
+    use_runtime: bool | None,
+    environ: Mapping[str, str],
+) -> bool:
+    """Choisit le runtime de la commande installée sans ouvrir de connexion."""
+    if use_runtime is None:
+        raw = environ.get(_CURSOR_KEY, "")
+        return isinstance(raw, str) and bool(raw.strip())
+    if type(use_runtime) is not bool:
+        raise InvalidLectureError("La demande de runtime doit être un booléen.")
+    return use_runtime
 
 
 def _chosen_adapter(

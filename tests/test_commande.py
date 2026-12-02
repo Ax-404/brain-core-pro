@@ -666,23 +666,89 @@ class TestLectureCommand(unittest.TestCase):
         self.assertNotIn(dsn, message)
         self.assertEqual(log, [])
 
-    def test_installed_command_does_not_read_the_cursor_key_on_its_own(self) -> None:
-        class _Env(dict[str, str]):
-            def get(self, key: str, default: str | None = None) -> str | None:
-                if key == "CURSOR_API_KEY":
-                    raise AssertionError("cle")
-                return super().get(key, default)
+    def test_installed_command_requests_runtime_only_when_the_key_is_non_empty(self) -> None:
+        def rounds() -> list[list[ForgeIssue]]:
+            return [
+                [_issue(1, (MISSION_GO_LABEL,))],
+                [_issue(1, (MISSION_GO_LABEL,))],
+                [_issue(9, (STOP_LABEL,))],
+            ]
 
-        log: list[object] = []
-        forge = ScriptedForge([[_issue(4, (STOP_LABEL,))]], log)
+        class _Response:
+            def __init__(self, payload: bytes) -> None:
+                self._payload = payload
+
+            def read(self) -> bytes:
+                return self._payload
+
+            def close(self) -> None:
+                return None
+
+        def blocked(_request: object) -> _Response:
+            raise AssertionError("connexion")
+
+        absent: list[object] = []
         main(
-            forge,
+            ScriptedForge(rounds(), absent),
             repository=REPO,
-            environ=_Env(),
+            environ={},
             clock=FixedClock(),
-            sleep=_sleep(log),
+            sleep=lambda _delay: None,
+            runtime_opener=blocked,
         )
-        self.assertEqual(log, ["list", "get"])
+        self.assertEqual(absent, ["list", "get", "list", "get", "list", "get"])
+
+        blank: list[object] = []
+        main(
+            ScriptedForge(rounds(), blank),
+            repository=REPO,
+            environ={"CURSOR_API_KEY": "   "},
+            clock=FixedClock(),
+            sleep=lambda _delay: None,
+            runtime_opener=blocked,
+        )
+        self.assertEqual(blank, ["list", "get", "list", "get", "list", "get"])
+
+        held: list[object] = []
+        main(
+            ScriptedForge(rounds(), held),
+            repository=REPO,
+            environ={"CURSOR_API_KEY": "jeton-factice-runtime"},
+            clock=FixedClock(),
+            sleep=lambda _delay: None,
+            runtime_opener=blocked,
+            use_runtime=False,
+        )
+        self.assertEqual(held, ["list", "get", "list", "get", "list", "get"])
+
+        seen: list[tuple[str, str]] = []
+
+        def opener(request: object) -> _Response:
+            method = request.get_method()  # type: ignore[attr-defined]
+            url = request.full_url  # type: ignore[attr-defined]
+            self.assertNotIn("jeton-factice-runtime", url)
+            seen.append((method, url))
+            if method == "POST":
+                return _Response(b'{"id":"passage-1","status":"CREATING"}')
+            return _Response(b'{"id":"passage-1","status":"FINISHED"}')
+
+        present: list[object] = []
+        main(
+            ScriptedForge(rounds(), present),
+            repository=REPO,
+            environ={"CURSOR_API_KEY": "jeton-factice-runtime"},
+            clock=FixedClock(),
+            sleep=lambda _delay: None,
+            runtime_opener=opener,
+        )
+        self.assertEqual(
+            seen,
+            [
+                ("POST", "https://api.cursor.com/v0/agents"),
+                ("GET", "https://api.cursor.com/v0/agents/passage-1"),
+            ],
+        )
+        self.assertEqual(present, ["list", "get", "list", "get", "list", "get"])
 
     def test_a0_still_reads_once_without_adapter_or_loop(self) -> None:
         log: list[object] = []
