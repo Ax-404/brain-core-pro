@@ -22,7 +22,7 @@ Au tick suivant, si la mission est encore éligible, `advance` avance d'une éta
 
 Si la boucle est ouverte et que la mission n'est plus éligible, le tick la garde (`held`). Une mission au numéro plus petit ne la remplace pas. L'adaptateur n'est pas appelé.
 
-La clôture est refusée sans vérification. Elle ne ferme pas l'issue. Une clôture qui a une vérification termine la boucle, et elle ne ferme pas l'issue non plus.
+La clôture est refusée sans vérification. Elle ne ferme pas l'issue et la vérification n'est pas marquée passée. La boucle se termine : la mission est libérée, et le tick suivant peut ouvrir l'issue éligible suivante. Une clôture qui a une vérification termine aussi la boucle, et elle ne ferme pas l'issue non plus.
 
 ## 4. Adaptateur
 

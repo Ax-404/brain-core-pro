@@ -422,27 +422,33 @@ class TestDeterministicLoop(unittest.TestCase):
         self.assertEqual(following.active.issue.number, 5)  # type: ignore[union-attr]
 
     def test_closure_is_refused_without_verification(self) -> None:
+        journal = _MemoryJournal(None)
         orchestrateur = Orchestrateur(
             repository=REPO,
             forge=MemoryForge([_issue(2), _issue(5)]),
             clock=FixedClock(),
+            journal=journal,
         )
         ticks = [orchestrateur.tick() for _ in range(4)]
         self.assertIs(ticks[3].phase, LoopPhase.CLOSURE)
         self.assertFalse(ticks[3].closes_issue)
-        self.assertEqual(orchestrateur.active_mission.issue.number, 2)  # type: ignore[union-attr]
-        again = orchestrateur.tick()
-        self.assertIs(again.phase, LoopPhase.CLOSURE)
-        self.assertEqual(again.active.issue.number, 2)  # type: ignore[union-attr]
-        self.assertFalse(again.closes_issue)
+        self.assertIs(journal.saved[-1]["finished"], True)
+        self.assertIs(journal.saved[-1]["verification_passed"], False)
+        self.assertIsNone(orchestrateur.active_mission)
+        following = orchestrateur.tick()
+        self.assertIs(following.phase, LoopPhase.AUTHORIZATION)
+        self.assertEqual(following.active.issue.number, 5)  # type: ignore[union-attr]
+        self.assertFalse(following.closes_issue)
 
-    def test_success_without_verification_keeps_the_loop_and_the_next_issue_waits(self) -> None:
+    def test_success_without_verification_releases_the_mission(self) -> None:
         adapter = RecordingAdapter()
+        journal = _MemoryJournal(None)
         orchestrateur = Orchestrateur(
             repository=REPO,
             forge=MemoryForge([_issue(2), _issue(5)]),
             adapter=adapter,
             clock=FixedClock(),
+            journal=journal,
         )
         ticks = [orchestrateur.tick() for _ in range(4)]
         self.assertIs(ticks[1].execution.status, ExecutionStatus.SUCCEEDED)  # type: ignore[union-attr]
@@ -450,11 +456,13 @@ class TestDeterministicLoop(unittest.TestCase):
         self.assertEqual(ticks[1].execution.verifications, ())  # type: ignore[union-attr]
         self.assertIs(ticks[3].phase, LoopPhase.CLOSURE)
         self.assertFalse(ticks[3].closes_issue)
-        self.assertEqual(orchestrateur.active_mission.issue.number, 2)  # type: ignore[union-attr]
-        again = orchestrateur.tick()
-        self.assertIs(again.phase, LoopPhase.CLOSURE)
-        self.assertEqual(again.active.issue.number, 2)  # type: ignore[union-attr]
-        self.assertFalse(again.closes_issue)
+        self.assertIs(journal.saved[-1]["finished"], True)
+        self.assertIs(journal.saved[-1]["verification_passed"], False)
+        self.assertIsNone(orchestrateur.active_mission)
+        following = orchestrateur.tick()
+        self.assertIs(following.phase, LoopPhase.AUTHORIZATION)
+        self.assertEqual(following.active.issue.number, 5)  # type: ignore[union-attr]
+        self.assertFalse(following.closes_issue)
         self.assertEqual(len(adapter.requests), 1)
 
     def test_resume_reads_the_saved_phase(self) -> None:
@@ -649,7 +657,7 @@ class TestAdapterAndBoundaries(unittest.TestCase):
         self.assertIn("`brain_core.orchestrateur`", text)
         self.assertIn("au plus une mission est active", text.lower())
         self.assertIn("ne ferme pas d'issue", text)
-        self.assertEqual(text.count("\n- "), 37)
+        self.assertEqual(text.count("\n- "), 38)
         self.assertEqual(
             list(brain_core.__all__),
             [

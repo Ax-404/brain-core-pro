@@ -2,6 +2,7 @@
 
 Un tick avance d'une étape. Une seule boucle non terminée existe à la fois.
 La clôture est refusée sans vérification, et elle ne ferme pas l'issue.
+Cette clôture termine la boucle : la mission est libérée.
 Le texte d'une issue reste une donnée.
 """
 
@@ -107,7 +108,8 @@ def advance(
                 replace(
                     current,
                     phase=LoopPhase.CLOSURE,
-                    finished=False,
+                    verification_passed=False,
+                    finished=True,
                     summary="Clôture refusée sans vérification.",
                 ),
                 None,
@@ -122,7 +124,11 @@ def advance(
             None,
         )
     return (
-        replace(current, summary="Clôture refusée sans vérification."),
+        replace(
+            current,
+            finished=True,
+            summary="Clôture refusée sans vérification.",
+        ),
         None,
     )
 
