@@ -44,7 +44,7 @@ from brain_core.harnais import (
     read_default_harness,
     resolve_harness_id,
 )
-from brain_core.orchestrateur import InvalidOrchestrateurError, Orchestrateur
+from brain_core.orchestrateur import InvalidOrchestrateurError, LoopPhase, Orchestrateur
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -332,7 +332,18 @@ class TestOrchestratorInjection(unittest.TestCase):
         self.assertFalse(result.closes_issue)
 
     def test_unknown_harness_does_not_activate_a_mission(self) -> None:
+        class _Journal:
+            def __init__(self) -> None:
+                self.saved: list[dict[str, object]] = []
+
+            def load_open_loop(self) -> None:
+                return None
+
+            def save_open_loop(self, payload: dict[str, object]) -> None:
+                self.saved.append(dict(payload))
+
         fake = FakeTransport()
+        journal = _Journal()
         adapter = HarnessExecutionAdapter(fake, authorization=Authorization(TOKEN))
         forge = MemoryForge([_issue(2, (MISSION_GO_LABEL, "brain/harness-autre"))])
         orchestrateur = Orchestrateur(
@@ -340,12 +351,55 @@ class TestOrchestratorInjection(unittest.TestCase):
             forge=forge,
             adapter=adapter,
             clock=FixedClock(),
+            journal=journal,
+        )
+        started = orchestrateur.tick()
+        executed = orchestrateur.tick()
+        result = executed.execution
+        self.assertIs(started.phase, LoopPhase.AUTHORIZATION)
+        self.assertIsNotNone(result)
+        assert result is not None
+        self.assertIs(result.status, ExecutionStatus.FAILED)
+        self.assertFalse(result.executed)
+        self.assertEqual(result.verifications, ())
+        self.assertNotIn(TOKEN, result.summary)
+        self.assertNotIn("https://", result.summary)
+        self.assertNotIn("example.invalid", result.summary)
+        self.assertFalse(executed.closes_issue)
+        self.assertEqual(fake.calls, [])
+        verified = orchestrateur.tick()
+        closed = orchestrateur.tick()
+        self.assertIs(verified.phase, LoopPhase.VERIFICATION)
+        self.assertIs(closed.phase, LoopPhase.CLOSURE)
+        self.assertFalse(closed.closes_issue)
+        self.assertIs(journal.saved[-1]["finished"], True)
+        self.assertIs(journal.saved[-1]["verification_passed"], False)
+        self.assertIsNone(orchestrateur.active_mission)
+        self.assertEqual(fake.calls, [])
+
+    def test_another_adapter_error_still_stops_the_tick(self) -> None:
+        class _Failing:
+            def execute(self, request: object) -> object:
+                del request
+                raise RuntimeError("panne")
+
+        orchestrateur = Orchestrateur(
+            repository=REPO,
+            forge=MemoryForge([_issue(2, (MISSION_GO_LABEL,))]),
+            adapter=_Failing(),
+            clock=FixedClock(),
         )
         orchestrateur.tick()
-        with self.assertRaises(InvalidOrchestrateurError):
+        with self.assertRaises(InvalidOrchestrateurError) as caught:
             orchestrateur.tick()
-        self.assertEqual(orchestrateur.active_mission.issue.number, 2)  # type: ignore[union-attr]
-        self.assertEqual(fake.calls, [])
+        self.assertEqual(
+            str(caught.exception),
+            "L'adaptateur n'a pas pu exécuter la mission.",
+        )
+        active = orchestrateur.active_mission
+        self.assertIsNotNone(active)
+        assert active is not None
+        self.assertEqual(active.issue.number, 2)
 
 
 class _Body:
@@ -404,16 +458,86 @@ class TestCursorTransport(unittest.TestCase):
         self.assertEqual(sent.get_header("Authorization"), f"Basic {basic}")
         body = json.loads(sent.data.decode("utf-8"))  # type: ignore[union-attr]
         self.assertEqual(body["prompt"]["text"], "Titre public\n\nTexte public.")
-        self.assertEqual(body["source"]["repository"], "Ax-404/brain-core-pro")
+        self.assertEqual(
+            body["source"]["repository"],
+            "https://github.com/Ax-404/brain-core-pro",
+        )
+        self.assertEqual(
+            body["source"]["repository"].removeprefix("https://github.com/"),
+            "Ax-404/brain-core-pro",
+        )
         self.assertNotIn(key, repr(transport))
         self.assertNotIn(basic, repr(transport))
         self.assertNotIn(key, repr(Authorization(key)))
+        self.assertIn("Ax-404/brain-core-pro", repr(transport))
+        self.assertNotIn("https://github.com", repr(transport))
+
+    def test_creation_body_sends_the_public_address_without_a_connection(self) -> None:
+        captured: list[bytes] = []
+
+        def opener(http_request: urllib.request.Request) -> _Body:
+            data = http_request.data
+            self.assertIsInstance(data, bytes)
+            assert isinstance(data, bytes)
+            captured.append(data)
+            return _Body(b'{"id":"passage-4","status":"CREATING"}')
+
+        transport = CursorTransport(
+            repository="Ax-404/brain-core-pro",
+            opener=opener,
+            environ={"CURSOR_API_KEY": "jeton-factice-runtime"},
+        )
+        with patch.object(
+            urllib.request,
+            "urlopen",
+            side_effect=AssertionError("connexion"),
+        ):
+            runtime = transport.start(_task(), Authorization("jeton-factice-runtime"))
+        self.assertEqual(runtime.runtime_id, "passage-4")
+        body = json.loads(captured[0].decode("utf-8"))
+        self.assertEqual(
+            body["source"]["repository"],
+            "https://github.com/Ax-404/brain-core-pro",
+        )
+        self.assertEqual(
+            body["source"]["repository"].removeprefix("https://github.com/"),
+            "Ax-404/brain-core-pro",
+        )
+
+        def blocked(_request: urllib.request.Request) -> _Body:
+            raise AssertionError("appel")
+
+        for reference in (
+            "https://github.com/Ax-404/brain-core-pro",
+            "Ax-404@brain",
+            "Ax-404\\depot",
+            "Ax 404/brain",
+        ):
+            with self.subTest(reference=reference):
+                with self.assertRaises(HarnessRefusedError):
+                    CursorTransport(
+                        repository=reference,
+                        opener=blocked,
+                        environ={"CURSOR_API_KEY": "jeton-factice-runtime"},
+                    )
+        for reference in ("brain-core-pro", "Ax-404/brain/core", "Ax-404/"):
+            with self.subTest(reference=reference):
+                refused = CursorTransport(
+                    repository=reference,
+                    opener=blocked,
+                    environ={"CURSOR_API_KEY": "jeton-factice-runtime"},
+                )
+                with self.assertRaises(HarnessRefusedError):
+                    refused.start(_task(), Authorization("jeton-factice-runtime"))
 
     def test_known_follow_up_is_a_follow_up(self) -> None:
         captured: list[str] = []
+        bodies: list[bytes] = []
 
         def opener(http_request: urllib.request.Request) -> _Body:
             captured.append(http_request.full_url)
+            if isinstance(http_request.data, bytes):
+                bodies.append(http_request.data)
             return _Body(b'{"id":"passage-4"}')
 
         transport = CursorTransport(
@@ -425,6 +549,9 @@ class TestCursorTransport(unittest.TestCase):
         runtime = transport.start(_task(), Authorization("jeton-factice-runtime"))
         self.assertEqual(runtime.runtime_id, "passage-4")
         self.assertEqual(captured, ["https://api.cursor.com/v0/agents/passage-4/followup"])
+        sent = json.loads(bodies[0].decode("utf-8"))
+        self.assertNotIn("repository", sent)
+        self.assertNotIn("https://github.com", bodies[0].decode("utf-8"))
 
     def test_query_reads_the_passage_and_cancel_exists(self) -> None:
         seen: list[tuple[str, str]] = []
@@ -546,7 +673,7 @@ class TestHarnessBoundaries(unittest.TestCase):
         self.assertIn("harnais_par_defaut", text)
         self.assertIn("`brain/difficile`", text)
         self.assertIn("le relecteur n'a pas le modèle de l'auteur", text)
-        self.assertEqual(text.count("\n- "), 39)
+        self.assertEqual(text.count("\n- "), 40)
         self.assertEqual(
             list(brain_core.__all__),
             [

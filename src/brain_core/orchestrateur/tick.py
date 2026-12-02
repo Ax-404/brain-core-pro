@@ -16,9 +16,11 @@ from brain_core.contracts import (
     STOP_LABEL,
     ExecutionRequest,
     ExecutionResult,
+    ExecutionStatus,
     Mission,
     NullExecutionAdapter,
 )
+from brain_core.harnais.errors import HarnessRefusedError
 from brain_core.lecture import CycleReading, HaltCause, read_once
 from brain_core.orchestrateur.boucle import (
     LoopPhase,
@@ -334,6 +336,13 @@ class Orchestrateur:
             result = self._adapter.execute(request)  # type: ignore[attr-defined]
         except InvalidOrchestrateurError:
             raise
+        except HarnessRefusedError:
+            return ExecutionResult(
+                issue=mission.issue,
+                status=ExecutionStatus.FAILED,
+                executed=False,
+                summary="Le harnais a refusé l'exécution.",
+            )
         except Exception as exc:
             raise InvalidOrchestrateurError(
                 "L'adaptateur n'a pas pu exécuter la mission."
