@@ -3,7 +3,7 @@
 La clé est lue dans ``CURSOR_API_KEY`` au moment de l'appel. Elle n'est ni
 journalisée, ni placée dans une représentation, y compris sous une forme
 Basic. La base est l'API publique. Un suivi déjà connu reste un suivi ;
-sinon l'appel crée un passage avec le texte et la référence du dépôt.
+sinon la création envoie l'adresse publique du dépôt.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from brain_core.harnais.port import HarnessResult, Runtime, RuntimeStatus, Task
 
 
 _PUBLIC_API = "https://api.cursor.com"
+_PUBLIC_REPOSITORY = "https://github.com/"
 _KEY_NAME = "CURSOR_API_KEY"
 _OPAQUE_MARKS = ("://", "@", "\\", " ", "\t", "\n")
 
@@ -72,7 +73,7 @@ class CursorTransport:
             "/v0/agents",
             {
                 "prompt": {"text": text},
-                "source": {"repository": self._repository},
+                "source": {"repository": _public_repository(self._repository)},
             },
         )
         runtime_id = payload.get("id")
@@ -183,6 +184,22 @@ def _runtime_status(value: object) -> RuntimeStatus:
     if name in {"CANCELLED", "CANCELED", "STOPPED", "CREATING", "RUNNING"}:
         return RuntimeStatus.CANCELLED
     raise HarnessRefusedError()
+
+
+def _public_repository(reference: str) -> str:
+    """Adresse publique d'une référence propriétaire/nom, ou un refus sans appel."""
+    if (
+        not isinstance(reference, str)
+        or not reference
+        or reference != reference.strip()
+        or reference.startswith("/")
+        or any(mark in reference for mark in _OPAQUE_MARKS)
+    ):
+        raise HarnessRefusedError()
+    owner, slash, name = reference.partition("/")
+    if slash != "/" or "/" in name or not owner or not name:
+        raise HarnessRefusedError()
+    return f"{_PUBLIC_REPOSITORY}{reference}"
 
 
 def _require_opaque(value: str) -> None:
