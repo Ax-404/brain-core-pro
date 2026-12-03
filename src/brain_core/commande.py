@@ -39,6 +39,14 @@ from brain_core.forge.github import (
 from brain_core.forge.ports import Forge
 from brain_core.harnais import Authorization, HarnessExecutionAdapter
 from brain_core.harnais.transport import CursorTransport
+from brain_core.garde import (
+    ClosedGuard,
+    GuardConfigError,
+    config_from_env,
+    log_config_error,
+    log_no_database,
+    log_start,
+)
 from brain_core.lecture import (
     DEFAULT_READ_INTERVAL,
     CycleReading,
@@ -57,6 +65,7 @@ from brain_core.persistence import (
     PostgresRepository,
     open_connection,
 )
+from brain_core.persistence.launch_guard import PostgresLaunchGuard
 
 
 _POLICY_NAME = "politique-autonomie.yml"
@@ -125,6 +134,25 @@ class LectureCommandResult:
             )
 
 
+def _launch_guard(
+    connection: ConnectionProtocol | None,
+    environ: Mapping[str, str] | None,
+) -> PostgresLaunchGuard | ClosedGuard:
+    """Construit le garde-fou. Une valeur illisible arrête avant tout lancement."""
+    if environ is None:
+        environ = os.environ
+    try:
+        config = config_from_env(environ)
+    except GuardConfigError:
+        log_config_error()
+        raise InvalidLectureError("Le garde-fou de relance est illisible.") from None
+    log_start(config)
+    if connection is None:
+        log_no_database()
+        return ClosedGuard()
+    return PostgresLaunchGuard(connection, config)
+
+
 def run(
     forge: Forge,
     *,
@@ -170,6 +198,7 @@ def run(
     )
     code_level = policy.level_for("code")
     journal = PostgresRepository(connection) if connection is not None else None
+    launch_guard = _launch_guard(connection, environ)
     orchestrateur = Orchestrateur(
         repository=repository,
         journal=journal,
@@ -184,6 +213,7 @@ def run(
         clock=clock,
         authorized_authors=authorized_authors,
     )
+    orchestrateur.use_launch_guard(launch_guard.claim)
     cycles: list[CycleReading] = []
     ticks: list[TickResult] = []
     while True:

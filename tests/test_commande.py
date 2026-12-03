@@ -175,6 +175,7 @@ class TestLectureCommand(unittest.TestCase):
             clock=FixedClock(),
             adapter=adapter,
             policy_text=_policy(code="A2"),
+            connection=_FakeConnection([]),
         )
         self.assertEqual(
             log,
@@ -220,6 +221,7 @@ class TestLectureCommand(unittest.TestCase):
             sleep=_sleep(log),
             clock=FixedClock(),
             policy_text=_policy(code="A2"),
+            connection=_FakeConnection([]),
         )
         self.assertEqual(DEFAULT_READ_INTERVAL, timedelta(minutes=5))
         self.assertEqual(result.interval, DEFAULT_READ_INTERVAL)
@@ -430,6 +432,7 @@ class TestLectureCommand(unittest.TestCase):
             use_runtime=False,
             runtime_opener=opener,
             environ={"CURSOR_API_KEY": "jeton-factice-runtime"},
+            connection=_FakeConnection([]),
         )
         self.assertIn("nul", result.ticks[1].execution.summary)  # type: ignore[union-attr]
 
@@ -449,6 +452,7 @@ class TestLectureCommand(unittest.TestCase):
             use_runtime=True,
             runtime_opener=opener,
             environ={},
+            connection=_FakeConnection([]),
         )
         self.assertIn("nul", missing.ticks[1].execution.summary)  # type: ignore[union-attr]
 
@@ -512,6 +516,7 @@ class TestLectureCommand(unittest.TestCase):
             use_runtime=True,
             runtime_opener=opener,
             environ={"CURSOR_API_KEY": "jeton-factice-runtime"},
+            connection=_FakeConnection([]),
         )
         self.assertEqual(
             seen,
@@ -740,6 +745,7 @@ class TestLectureCommand(unittest.TestCase):
             clock=FixedClock(),
             sleep=lambda _delay: None,
             runtime_opener=opener,
+            connection=_FakeConnection([]),
         )
         self.assertEqual(
             seen,

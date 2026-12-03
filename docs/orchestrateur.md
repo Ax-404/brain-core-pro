@@ -16,7 +16,7 @@ Le tick avance une seule boucle non terminée. Les quatre étapes sont l'autoris
 
 Sans mission éligible et sans boucle ouverte, le tick est `inactive`.
 
-S'il n'y a pas de boucle ouverte, la mission éligible au plus petit numéro d'issue ouvre la boucle. `begin` pose l'autorisation et n'appelle pas l'adaptateur. Les autres missions éligibles attendent, dans l'ordre croissant des numéros. Une proposition et un refus ne sont pas des missions actives. Ce tick est `held`.
+S'il n'y a pas de boucle ouverte, la mission éligible au plus petit numéro que le garde-fou de relance autorise ouvre la boucle. Un refus passe au numéro suivant. Un plafond atteint n'ouvre rien. `begin` pose l'autorisation et n'appelle pas l'adaptateur. Les autres missions éligibles attendent, dans l'ordre croissant des numéros. Une proposition et un refus ne sont pas des missions actives. Ce tick est `held`.
 
 Au tick suivant, si la mission est encore éligible, `advance` avance d'une étape. L'adaptateur n'est appelé qu'à l'exécution. Les ticks suivants passent à la vérification, puis à la clôture. Une mission au numéro plus petit apparue entre-temps attend.
 
@@ -28,6 +28,18 @@ La clôture est refusée sans vérification. Elle ne ferme pas l'issue et la vé
 
 L'exécution passe par l'adaptateur des contrats, injecté au constructeur. Sans adaptateur, `NullExecutionAdapter` est utilisé. Il n'est appelé qu'à l'exécution. La demande porte la mission telle qu'elle a été lue, une branche `mission/{numéro}` et la branche de base fournie (`main` par défaut). Le titre et le corps ne sont pas lus comme des ordres et ne deviennent pas le nom de la branche.
 
-## 5. Ce que le tick ne fait pas
+## 5. Garde-fou de relance
+
+Au plus un lancement par issue tant qu'aucun événement humain n'est survenu depuis le dernier lancement enregistré pour cette issue. Un événement humain est un acteur déjà nommé dans la charge lue par `get_issue` : auteur de l'issue (`created_at`), auteur d'un commentaire (`created_at` du commentaire) ou auteur d'un changement (`closed_by` avec `closed_at`, ou `actor` sur un événement). Il compte seulement si ce login n'est pas le service `brain-pro-dev-bot[bot]` et si son horodatage est strictement postérieur au dernier lancement. `updated_at` seul ne suffit pas. Un changement de titre, de corps, d'étiquette ou d'état sans cet horodatage ne rouvre pas. Une issue qui reste simplement ouverte n'est pas un événement humain.
+
+Deux lancements de la même issue sont aussi séparés par un délai minimal. `BRAIN_RELAUNCH_MIN_SECONDS` vaut 21600 secondes lorsque la variable est absente ou vide. Le plafond `BRAIN_RELAUNCH_DAILY_CAP` vaut 3 lancements par jour UTC, toutes issues confondues, lorsque la variable est absente ou vide. Le jour est le jour UTC. Zéro, une valeur négative ou le mot « illimité » est refusé : la commande s'arrête avant de lancer. Aucun drapeau ne désactive le plafond. Le relever exige une valeur explicite.
+
+Chaque lancement, chaque refus et chaque arrêt est tracé : raison, issue, horodatage, et l'instantané qui sert à reconnaître l'événement humain. La trace est en base lorsque la connexion est ouverte, et elle survit au redémarrage du processus. Le dernier lancement est la première ligne `recorded_at` décroissante. Le même essai ne lance pas deux fois et n'augmente pas le compteur. Deux passages simultanés prennent le verrou de la transaction : un seul lancement est enregistré.
+
+Le journal applicatif dit le démarrage (délai, plafond, fuseau UTC), la décision (lancer, refuser ou arrêter, avec la raison et le numéro d'issue) et l'erreur de trace. Sans base, la commande refuse le lancement (`sans_base`) et la lecture continue. Il ne contient ni secret, ni jeton, ni adresse, ni chemin, ni nom de machine, ni corps d'issue.
+
+Note d'étude, sans mise en œuvre : un retour d'événements par poll du miroir Gitea pro, avec un adaptateur Forge Gitea et sans écoute entrante, permettrait de nommer l'auteur d'un commentaire et d'écarter explicitement celui du service. À étudier ensuite.
+
+## 6. Ce que le tick ne fait pas
 
 Le tick ne fusionne pas, ne déploie pas, n'ajoute pas de commentaire et ne ferme pas d'issue. La clôture est refusée sans vérification et ne ferme pas l'issue. Il n'ouvre aucun serveur et n'écrit rien sur la forge.

@@ -51,6 +51,9 @@ class QualifiedIssue:
     author: str
     labels: tuple[str, ...]
     decision: MissionDecision
+    state: str = "open"
+    updated_at: datetime | None = None
+    actors: tuple[tuple[str, datetime], ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.ref, IssueRef):
@@ -69,6 +72,12 @@ class QualifiedIssue:
             raise InvalidLectureError(
                 "Le champ 'decision' doit être une MissionDecision."
             )
+        if not isinstance(self.state, str) or not self.state.strip():
+            raise InvalidLectureError("Le champ 'state' doit être une chaîne non vide.")
+        if self.updated_at is not None and (
+            not isinstance(self.updated_at, datetime) or self.updated_at.tzinfo is None
+        ):
+            raise InvalidLectureError("Le champ 'updated_at' doit porter un fuseau.")
         mission = self.decision.mission
         if mission is None:
             return
@@ -310,6 +319,9 @@ def _qualify(
         author=issue.author,
         labels=labels,
         decision=decision,
+        state=issue.state,
+        updated_at=issue.updated_at,
+        actors=issue.actors,
     )
 
 
