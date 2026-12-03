@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -15,6 +16,7 @@ from brain_core.contracts.mission import MissionStatus
 from brain_core.garde import GuardNote
 from brain_core.lecture.reader import CycleReading, QualifiedIssue
 from brain_core.orchestrateur.tick import TickResult
+from brain_core.statut import CONTEXT, StatusDecision
 
 _LOG = logging.getLogger("brain_core.cycle_journal")
 _REASON = {
@@ -33,12 +35,14 @@ def write_cycle(
     cycle: CycleReading,
     tick: TickResult | None,
     notes: tuple[GuardNote, ...],
+    closed: Mapping[int, str] | None = None,
+    statuses: tuple[StatusDecision, ...] = (),
 ) -> None:
     """Écrit les lignes du cycle déjà décidé."""
     cycle_id = uuid4().hex
     stamp = _stamp(cycle.read_at)
     repo = _repository(repository)
-    entries = _entries(cycle, tick, notes)
+    entries = _entries(cycle, tick, notes, closed)
     for number, decision, reason, count, nxt in entries:
         _emit(
             {
@@ -53,6 +57,8 @@ def write_cycle(
                 "next_launch_at": None if nxt is None else _stamp(nxt),
             }
         )
+    for item in statuses:
+        _emit(_status_line(item, stamp, cycle_id, repo))
     _emit(
         {
             "kind": "summary",
@@ -71,18 +77,49 @@ def _entries(
     cycle: CycleReading,
     tick: TickResult | None,
     notes: tuple[GuardNote, ...],
+    closed: Mapping[int, str] | None,
 ) -> tuple[tuple[int, str, str, int, datetime | None], ...]:
     by_number = {note.issue_number: note for note in notes}
     daily = max((note.launches_today for note in notes), default=0)
     rows: list[tuple[int, str, str, int, datetime | None]] = []
     ordered = sorted(cycle.qualified, key=lambda item: item.ref.number)
     for item in ordered:
+        held = None if closed is None else closed.get(item.ref.number)
+        if held in {"verified", "merged"} and _eligible(item, cycle):
+            rows.append((item.ref.number, "refuse", held, daily, None))
+            continue
         note = by_number.get(item.ref.number)
         if note is not None:
             rows.append((item.ref.number, *_from_note(note)))
             continue
         rows.append((item.ref.number, *_without_note(item, cycle, tick, notes, daily)))
     return tuple(rows)
+
+
+def _eligible(item: QualifiedIssue, cycle: CycleReading) -> bool:
+    return not cycle.halted and item.decision.status is MissionStatus.ELIGIBLE
+
+
+def _status_line(
+    item: StatusDecision,
+    stamp: str,
+    cycle_id: str,
+    repo: str,
+) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "kind": "status",
+        "ts": stamp,
+        "cycle": cycle_id,
+        "repository": repo,
+        "pull": item.pull,
+        "sha": item.sha,
+        "decision": item.decision,
+        "reason": item.reason,
+        "context": CONTEXT,
+    }
+    if item.issue is not None:
+        payload["issue"] = item.issue
+    return payload
 
 
 def _from_note(note: GuardNote) -> tuple[str, str, int, datetime | None]:

@@ -19,6 +19,14 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from brain_core.statut import (
+    CONTEXT,
+    AgentPull,
+    ForeignCheck,
+    agent_branch,
+    conclusion_of,
+    sha_ok,
+)
 from brain_core.forge.ports import (
     ForgeComment,
     ForgeError,
@@ -384,3 +392,111 @@ class GitHubForge:
             base=base,
             state=str(payload.get("state") or "open"),
         )
+
+    def agent_pulls(self) -> tuple[AgentPull, ...]:
+        """Demandes d'agent, sans titre ni corps."""
+        payload = self._request(
+            method="GET",
+            path=f"/repos/{self._owner}/{self._repo}/pulls",
+            params={"state": "all", "per_page": "100"},
+        )
+        if not isinstance(payload, list):
+            return ()
+        built = [_pull(item) for item in payload]
+        return tuple(item for item in built if item is not None)
+
+    def foreign_checks(self, sha: str) -> tuple[ForeignCheck, ...]:
+        """Contrôles autres que le statut de vérification."""
+        if not sha_ok(sha):
+            return ()
+        payload = self._request(
+            method="GET",
+            path=f"/repos/{self._owner}/{self._repo}/commits/{sha}/check-runs",
+        )
+        if not isinstance(payload, dict):
+            return ()
+        runs = payload.get("check_runs")
+        if not isinstance(runs, list):
+            return ()
+        built = [_check(item) for item in runs]
+        return tuple(item for item in built if item is not None)
+
+    def current_status(self, sha: str) -> str | None:
+        """Dernier état du contexte, ou None s'il est absent."""
+        if not sha_ok(sha):
+            return None
+        payload = self._request(
+            method="GET",
+            path=f"/repos/{self._owner}/{self._repo}/commits/{sha}/statuses",
+        )
+        if not isinstance(payload, list):
+            return None
+        for item in payload:
+            state = _context_state(item)
+            if state is not None:
+                return state
+        return None
+
+    def put_status(self, sha: str, state: str) -> str:
+        """Pose le contexte. Rend ok, permission ou unavailable."""
+        if not sha_ok(sha) or state not in {"success", "failure"}:
+            return "unavailable"
+        description = "controles_passes" if state == "success" else "controles_echoues"
+        try:
+            payload = self._request(
+                method="POST",
+                path=f"/repos/{self._owner}/{self._repo}/statuses/{sha}",
+                json_body={"state": state, "context": CONTEXT, "description": description},
+            )
+        except ForgeError:
+            return "unavailable"
+        return _put_result(payload)
+
+
+def _pull(item: object) -> AgentPull | None:
+    if not isinstance(item, dict):
+        return None
+    number = item.get("number")
+    head = item.get("head")
+    if type(number) is not int or number <= 0 or not isinstance(head, dict):
+        return None
+    ref = head.get("ref")
+    sha = head.get("sha")
+    if not isinstance(ref, str) or not agent_branch(ref):
+        return None
+    if not isinstance(sha, str) or not sha_ok(sha):
+        return None
+    merged_at = item.get("merged_at")
+    merged = item.get("merged") is True or (isinstance(merged_at, str) and bool(merged_at.strip()))
+    return AgentPull(number=number, sha=sha, head=ref, merged=merged)
+
+
+def _check(item: object) -> ForeignCheck | None:
+    if not isinstance(item, dict):
+        return None
+    name = item.get("name")
+    if not isinstance(name, str) or not name.strip() or name == CONTEXT or "://" in name:
+        return None
+    return ForeignCheck(name=name, conclusion=conclusion_of(item.get("status"), item.get("conclusion")))
+
+
+def _context_state(item: object) -> str | None:
+    if not isinstance(item, dict) or item.get("context") != CONTEXT:
+        return None
+    state = item.get("state")
+    if state in {"success", "failure", "error", "pending"}:
+        return str(state)
+    return None
+
+
+def _put_result(payload: object) -> str:
+    if not isinstance(payload, dict):
+        return "unavailable"
+    code = payload.get("status")
+    if type(code) is int and "context" not in payload:
+        if code in {401, 403}:
+            return "permission"
+        return "unavailable"
+    if payload.get("context") == CONTEXT and payload.get("state") in {"success", "failure"}:
+        return "ok"
+    return "unavailable"

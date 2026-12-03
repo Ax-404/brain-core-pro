@@ -58,6 +58,7 @@ from brain_core.lecture import (
     sleep_for,
 )
 from brain_core.orchestrateur import Orchestrateur, TickResult
+from brain_core.statut import closure_of, publish
 from brain_core.persistence import (
     DATABASE_URL_ENV,
     ConfigurationError,
@@ -241,12 +242,16 @@ def run(
                 launched=False,
                 recorded=_record_prepared(connection, cycle),
             )
+        closed = closure_of(forge)
+        orchestrateur.use_closed_issues(closed)
         ticks.append(orchestrateur.tick(cycle))
         write_cycle(
             repository=repository,
             cycle=cycle,
             tick=ticks[-1],
             notes=launch_guard.take_notes(),
+            closed=closed,
+            statuses=publish(forge),
         )
         sleeper(pause)
 
