@@ -42,9 +42,9 @@ Note d'étude, sans mise en œuvre : un retour d'événements par poll du miroir
 
 ## 6. Journal de cycle
 
-Chaque cycle de `brain-lecture` écrit, sur le logger `brain_core.cycle_journal`, une ligne JSON par issue évaluée puis une ligne `kind` `summary`. Aucune décision de lancement ne change. Les refus du garde-fou se lisent dans ces lignes.
+Chaque cycle de `brain-lecture` écrit, sur le logger `brain_core.cycle_journal`, une ligne JSON par issue évaluée puis une ligne `kind` `summary`. Une demande vérifiée ou fusionnée n'est plus relancée. Les autres décisions de lancement restent celles du garde-fou. Les refus se lisent dans ces lignes.
 
-Une ligne `kind` `issue` porte `ts` en UTC, `cycle`, `repository`, `issue`, `decision` (`launch`, `refuse` ou `wait`), `reason`, `launches_today` et `next_launch_at`. Les motifs stables sont `min_interval` (`delai_non_ecoule`), `daily_cap` (`plafond_journalier`), `no_database` (`sans_base`), `no_human_event` (`sans_evenement_humain`), `first_launch` (`premier`), `human_event` (`evenement_humain`), `already_running` et `policy`. La synthèse porte `seen`, `launched`, `refused` et `waiting`. Les lignes ne contiennent ni titre, ni corps, ni jeton, ni adresse, ni hôte.
+Une ligne `kind` `issue` porte `ts` en UTC, `cycle`, `repository`, `issue`, `decision` (`launch`, `refuse` ou `wait`), `reason`, `launches_today` et `next_launch_at`. Les motifs stables sont `min_interval` (`delai_non_ecoule`), `daily_cap` (`plafond_journalier`), `no_database` (`sans_base`), `no_human_event` (`sans_evenement_humain`), `first_launch` (`premier`), `human_event` (`evenement_humain`), `already_running`, `policy`, `verified` et `merged`. La synthèse porte `seen`, `launched`, `refused` et `waiting`. Une ligne `kind` `status` porte `pull`, `sha`, `decision` (`pose`, `refus`, `attente` ou `echec`), `reason` et `context` `brain-pro-ci/verification`. Les lignes ne contiennent ni titre, ni corps, ni jeton, ni adresse, ni hôte.
 
 ## 7. Ce que le tick ne fait pas
 

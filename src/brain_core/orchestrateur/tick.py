@@ -191,6 +191,7 @@ class Orchestrateur:
         self._finished: set[tuple[str, int]] = set()
         self._loaded = False
         self._launch_claim: Callable[..., GuardDecision] | None = None
+        self._closed: dict[int, str] = {}
         self._memory_guard: MemoryGuard | None = None
         self._attempt = 0
         self._process = uuid4().hex
@@ -209,6 +210,21 @@ class Orchestrateur:
                 "Le garde-fou de relance doit être appelable."
             )
         self._launch_claim = claim
+
+    def use_closed_issues(self, issues: Mapping[int, str]) -> None:
+        """Empêche de relancer une issue dont la demande est vérifiée ou fusionnée."""
+        if not isinstance(issues, Mapping):
+            raise InvalidOrchestrateurError(
+                "Les issues fermées doivent être une table."
+            )
+        cleaned: dict[int, str] = {}
+        for number, reason in issues.items():
+            if type(number) is not int or number <= 0 or reason not in {"verified", "merged"}:
+                raise InvalidOrchestrateurError(
+                    "Les issues fermées doivent être une table."
+                )
+            cleaned[number] = reason
+        self._closed = cleaned
 
     def tick(self, cycle: CycleReading | None = None) -> TickResult:
         """Consomme un cycle, ou en lit un seul, puis décide sans attendre."""
@@ -285,6 +301,8 @@ class Orchestrateur:
         reading: CycleReading,
     ) -> Mission | None:
         for mission in selectable:
+            if mission.issue.number in self._closed:
+                continue
             decision = self._claim(mission, reading)
             if decision.outcome == "stopped":
                 return None
