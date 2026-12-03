@@ -85,6 +85,16 @@ class GuardDecision:
 
 
 @dataclass(frozen=True)
+class GuardNote:
+
+    issue_number: int
+    outcome: str
+    reason: str
+    launches_today: int
+    next_launch_at: datetime | None
+
+
+@dataclass(frozen=True)
 class GuardClaim:
 
     repository: str
@@ -158,6 +168,47 @@ def evaluate(
     return _decision(claim.issue_number, "launched", "evenement_humain"), True
 
 
+def observe(
+    records: tuple[GuardRecord, ...],
+    claim: GuardClaim,
+    config: GuardConfig,
+    decision: GuardDecision,
+    *,
+    inserted: bool,
+) -> GuardNote:
+    """Compteurs lus après la décision, sans nouvelle écriture."""
+    start, end = _utc_day(claim.now)
+    count = sum(
+        1
+        for record in records
+        if record.outcome == "launched" and start <= record.recorded_at < end
+    )
+    if inserted and decision.outcome == "launched":
+        count += 1
+    return GuardNote(
+        issue_number=decision.issue_number,
+        outcome=decision.outcome,
+        reason=decision.reason,
+        launches_today=count,
+        next_launch_at=_next_launch(records, claim, config, decision, inserted=inserted),
+    )
+
+
+class _NoteBook:
+
+    def __init__(self) -> None:
+        self._items: list[GuardNote] = []
+        self._taken = 0
+
+    def add(self, note: GuardNote) -> None:
+        self._items.append(note)
+
+    def take(self) -> tuple[GuardNote, ...]:
+        fresh = tuple(self._items[self._taken :])
+        self._taken = len(self._items)
+        return fresh
+
+
 class MemoryGuard:
 
     def __init__(
@@ -170,6 +221,7 @@ class MemoryGuard:
             raise GuardConfigError("Le garde-fou de relance est illisible.")
         self._records: list[GuardRecord] = [] if records is None else records
         self._lock = threading.Lock()
+        self._notes = _NoteBook()
 
     @property
     def records(self) -> list[GuardRecord]:
@@ -193,6 +245,9 @@ class MemoryGuard:
         )
         with self._lock:
             decision, insert = evaluate(tuple(self._records), claim, self._config)
+            self._notes.add(
+                observe(tuple(self._records), claim, self._config, decision, inserted=insert)
+            )
             if insert:
                 self._records.append(
                     GuardRecord(
@@ -207,6 +262,10 @@ class MemoryGuard:
                 )
                 _log_decision(decision)
             return decision
+
+    def take_notes(self) -> tuple[GuardNote, ...]:
+        with self._lock:
+            return self._notes.take()
 
 
 def _configured_int(raw: object, *, default: int) -> int:
@@ -282,7 +341,38 @@ def _utc_day(moment: datetime) -> tuple[datetime, datetime]:
     return start, start + timedelta(days=1)
 
 
+def _next_launch(
+    records: tuple[GuardRecord, ...],
+    claim: GuardClaim,
+    config: GuardConfig,
+    decision: GuardDecision,
+    *,
+    inserted: bool,
+) -> datetime | None:
+    if decision.reason in {"sans_base", "sans_evenement_humain"}:
+        return None
+    if decision.reason == "plafond_journalier":
+        return _utc_day(claim.now)[1]
+    if decision.outcome != "launched":
+        last = _last_launch(records, claim.issue_number)
+        if last is None:
+            return None
+        return last.recorded_at + timedelta(seconds=config.min_interval_seconds)
+    if inserted:
+        return claim.now + timedelta(seconds=config.min_interval_seconds)
+    last = _last_launch(records, claim.issue_number)
+    if last is None:
+        return None
+    return last.recorded_at + timedelta(seconds=config.min_interval_seconds)
+
+
 class ClosedGuard:
+    def __init__(self) -> None:
+        self._notes = _NoteBook()
+
+    def take_notes(self) -> tuple[GuardNote, ...]:
+        return self._notes.take()
+
     def claim(
         self,
         *,
@@ -294,6 +384,7 @@ class ClosedGuard:
     ) -> GuardDecision:
         del repository, view, now, attempt
         decision = _decision(issue_number, "stopped", "sans_base")
+        self._notes.add(GuardNote(issue_number, "stopped", "sans_base", 0, None))
         _log_decision(decision)
         return decision
 
