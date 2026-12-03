@@ -40,6 +40,12 @@ Le journal applicatif dit le démarrage (délai, plafond, fuseau UTC), la décis
 
 Note d'étude, sans mise en œuvre : un retour d'événements par poll du miroir Gitea pro, avec un adaptateur Forge Gitea et sans écoute entrante, permettrait de nommer l'auteur d'un commentaire et d'écarter explicitement celui du service. À étudier ensuite.
 
-## 6. Ce que le tick ne fait pas
+## 6. Journal de cycle
+
+Chaque cycle de `brain-lecture` écrit, sur le logger `brain_core.cycle_journal`, une ligne JSON par issue évaluée puis une ligne `kind` `summary`. Aucune décision de lancement ne change. Les refus du garde-fou se lisent dans ces lignes.
+
+Une ligne `kind` `issue` porte `ts` en UTC, `cycle`, `repository`, `issue`, `decision` (`launch`, `refuse` ou `wait`), `reason`, `launches_today` et `next_launch_at`. Les motifs stables sont `min_interval` (`delai_non_ecoule`), `daily_cap` (`plafond_journalier`), `no_database` (`sans_base`), `no_human_event` (`sans_evenement_humain`), `first_launch` (`premier`), `human_event` (`evenement_humain`), `already_running` et `policy`. La synthèse porte `seen`, `launched`, `refused` et `waiting`. Les lignes ne contiennent ni titre, ni corps, ni jeton, ni adresse, ni hôte.
+
+## 7. Ce que le tick ne fait pas
 
 Le tick ne fusionne pas, ne déploie pas, n'ajoute pas de commentaire et ne ferme pas d'issue. La clôture est refusée sans vérification et ne ferme pas l'issue. Il n'ouvre aucun serveur et n'écrit rien sur la forge.

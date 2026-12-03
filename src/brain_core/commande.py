@@ -9,7 +9,8 @@ construit un GitHubForge avec le transport HTTP. La politique est lue dans
 la copie du dépôt si le fichier est là, sinon dans le fichier empaqueté.
 Si ``BRAIN_CORE_DATABASE_URL`` est définie, la commande ouvre cette
 connexion, la passe au passage, puis la ferme. Si elle est absente, la
-lecture a lieu et rien n'est écrit. Elle ne ferme pas d'issue.
+lecture a lieu et la base n'est pas ouverte. Chaque cycle écrit le journal.
+Elle ne ferme pas d'issue.
 Sans adaptateur, la commande installée demande le runtime lorsque
 ``CURSOR_API_KEY`` est présente et non vide. Sans clé, l'adaptateur nul
 reste, sans erreur et sans appel. Un appel qui fixe ``use_runtime``
@@ -39,6 +40,7 @@ from brain_core.forge.github import (
 from brain_core.forge.ports import Forge
 from brain_core.harnais import Authorization, HarnessExecutionAdapter
 from brain_core.harnais.transport import CursorTransport
+from brain_core.cycle_journal import write_cycle
 from brain_core.garde import (
     ClosedGuard,
     GuardConfigError,
@@ -225,8 +227,10 @@ def run(
         )
         cycles.append(cycle)
         if cycle.halted:
+            write_cycle(repository=repository, cycle=cycle, tick=None, notes=())
             break
         if code_level is AutonomyLevel.A0:
+            write_cycle(repository=repository, cycle=cycle, tick=None, notes=())
             return LectureCommandResult(
                 interval=pause,
                 halted=False,
@@ -238,6 +242,12 @@ def run(
                 recorded=_record_prepared(connection, cycle),
             )
         ticks.append(orchestrateur.tick(cycle))
+        write_cycle(
+            repository=repository,
+            cycle=cycle,
+            tick=ticks[-1],
+            notes=launch_guard.take_notes(),
+        )
         sleeper(pause)
 
     last = cycles[-1]

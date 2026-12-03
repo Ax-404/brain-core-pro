@@ -14,10 +14,12 @@ from brain_core.garde import (
     GuardClaim,
     GuardConfig,
     GuardDecision,
+    GuardNote,
     GuardRecord,
     GuardStoreError,
     IssueView,
     evaluate,
+    observe,
 )
 from brain_core.persistence.connection import ConnectionProtocol, transaction
 
@@ -46,6 +48,8 @@ class PostgresLaunchGuard:
             raise GuardStoreError("La trace de relance est illisible.")
         self._connection = connection
         self._config = config
+        self._notes: list[GuardNote] = []
+        self._taken = 0
 
     def claim(
         self,
@@ -75,6 +79,7 @@ class PostgresLaunchGuard:
                     attempt=attempt,
                 )
                 decision, insert = evaluate(records, claim, self._config)
+                noted = observe(records, claim, self._config, decision, inserted=insert)
                 if insert:
                     cursor.execute(
                         _INSERT,
@@ -94,6 +99,7 @@ class PostgresLaunchGuard:
                     )
             finally:
                 cursor.close()
+        self._notes.append(noted)
         if insert:
             _LOG.info(
                 "event=decision outcome=%s reason=%s issue=%s",
@@ -102,6 +108,11 @@ class PostgresLaunchGuard:
                 decision.issue_number,
             )
         return decision
+
+    def take_notes(self) -> tuple[GuardNote, ...]:
+        fresh = tuple(self._notes[self._taken :])
+        self._taken = len(self._notes)
+        return fresh
 
 
 def _utc_bounds(moment: datetime) -> tuple[datetime, datetime]:
