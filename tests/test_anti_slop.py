@@ -327,6 +327,17 @@ class TestAntiSlopBoundaries(unittest.TestCase):
         self.assertIn("anti_slop_ecriture.py", workflow)
         self.assertIn("anti_slop_code.py", workflow)
         self.assertIn("ruff check .", workflow)
+        self.assertIn(
+            'on:\n  pull_request:\n  push:\n    branches:\n      - main\n      - "**"\n',
+            workflow,
+        )
+        self.assertNotIn("branches-ignore:", workflow)
+        self.assertIn("permissions:\n  contents: read\n", workflow)
+        self.assertNotIn("contents: write", workflow)
+        self.assertIn("jobs:\n  test:\n", workflow)
+        self.assertIn("\n        run: mypy\n", workflow)
+        self.assertIn("\n        run: pytest\n", workflow)
+        self.assertIn("scan_secrets.py", workflow)
         document = (ROOT / "docs" / "regles-anti-slop.md").read_text(encoding="utf-8")
         for title in (
             "## 1. Secrets interdits",
