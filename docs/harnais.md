@@ -12,7 +12,7 @@ Sans étiquette, l'identifiant est `cursor`, la valeur de `harnais_par_defaut`. 
 
 ## 3. Adaptateur d'exécution
 
-`HarnessExecutionAdapter` implémente le port d'exécution des contrats. `execute` construit la tâche, appelle `start`, puis `query` une fois. Il n'y a pas de boucle et pas d'attente. `cancel` reste disponible sur le port et n'est pas appelé par `execute`. Le transport est injecté. Les tests ne passent pas par le réseau.
+`HarnessExecutionAdapter` implémente le port d'exécution des contrats. `execute` construit la tâche, appelle `start`, puis `query`. Tant que le passage est en création ou en cours, la boucle reste ouverte : la lecture suivante interroge le même identifiant, sans créer une deuxième tâche ni envoyer de suivi. Le tick n'attend pas. Un arrêt réel n'est pas une tâche encore en cours. `cancel` reste disponible sur le port et n'est pas appelé par `execute`. Le transport est injecté. Les tests ne passent pas par le réseau.
 
 ## 4. Modèle
 

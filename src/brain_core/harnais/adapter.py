@@ -1,7 +1,9 @@
 """Adaptateur d'exécution branché sur le port de harnais.
 
-``execute`` démarre puis interroge une fois. Le résultat rendu ne contient
-pas le modèle demandé au transport.
+``execute`` démarre puis interroge. Tant que la tâche est en création ou
+en cours, le résultat reste ouvert et la lecture suivante interroge le
+même identifiant. Le résultat rendu ne contient pas le modèle demandé
+au transport.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ from brain_core.harnais.port import (
     AuthorAssignment,
     HarnessPort,
     ReviewerAssignment,
+    Runtime,
     RuntimeStatus,
     Task,
 )
@@ -32,7 +35,8 @@ from brain_core.harnais.routing import (
 
 _SUCCEEDED = "Le harnais a terminé la tâche."
 _FAILED = "Le harnais a échoué."
-_UNFINISHED = "Le harnais n'a pas terminé la tâche."
+_STOPPED = "La tâche a été arrêtée."
+_RUNNING = "La tâche est en cours."
 
 
 class HarnessExecutionAdapter:
@@ -99,13 +103,35 @@ class HarnessExecutionAdapter:
         )
         runtime = self._port.start(task, self._authorization)
         outcome = self._port.query(runtime)
-        return _execution_result(request, outcome.status)
+        return _execution_result(request, outcome.status, runtime.runtime_id)
+
+    def query_runtime(self, request: ExecutionRequest, runtime_id: str) -> ExecutionResult:
+        """Interroge l'identifiant déjà retenu, sans créer de tâche ni envoyer de suivi."""
+        if not isinstance(request, ExecutionRequest):
+            raise InvalidContractError(
+                "Le paramètre 'request' doit être une instance de ExecutionRequest."
+            )
+        runtime = Runtime(runtime_id=runtime_id, harness_id=self._default_harness)
+        outcome = self._port.query(runtime)
+        return _execution_result(request, outcome.status, runtime.runtime_id)
 
 
 def _execution_result(
     request: ExecutionRequest,
     status: RuntimeStatus,
+    runtime_id: str,
 ) -> ExecutionResult:
+    if status is RuntimeStatus.RUNNING:
+        return ExecutionResult(
+            issue=request.mission.issue,
+            status=ExecutionStatus.SKIPPED,
+            executed=False,
+            summary=_RUNNING,
+            pull_request=None,
+            verifications=(),
+            runtime_id=runtime_id,
+            in_progress=True,
+        )
     if status is RuntimeStatus.SUCCEEDED:
         execution_status = ExecutionStatus.SUCCEEDED
         executed = True
@@ -117,7 +143,7 @@ def _execution_result(
     elif status is RuntimeStatus.CANCELLED:
         execution_status = ExecutionStatus.SKIPPED
         executed = False
-        summary = _UNFINISHED
+        summary = _STOPPED
     else:
         raise HarnessRefusedError()
     return ExecutionResult(
@@ -127,4 +153,6 @@ def _execution_result(
         summary=summary,
         pull_request=None,
         verifications=(),
+        runtime_id=runtime_id,
+        in_progress=False,
     )

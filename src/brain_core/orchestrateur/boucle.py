@@ -47,6 +47,7 @@ class OpenLoop:
     execution: ExecutionResult | None = None
     finished: bool = False
     summary: str = ""
+    runtime_id: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.mission, Mission):
@@ -59,6 +60,12 @@ class OpenLoop:
             raise InvalidOrchestrateurError("Le résultat d'exécution de la boucle est invalide.")
         if not isinstance(self.summary, str):
             raise InvalidOrchestrateurError("Le résumé de la boucle est invalide.")
+        if self.runtime_id is not None and (
+            not isinstance(self.runtime_id, str)
+            or not self.runtime_id.strip()
+            or self.runtime_id != self.runtime_id.strip()
+        ):
+            raise InvalidOrchestrateurError("L'identifiant de tâche de la boucle est invalide.")
 
 
 def begin(mission: Mission) -> OpenLoop:
@@ -67,6 +74,34 @@ def begin(mission: Mission) -> OpenLoop:
         mission=mission,
         phase=LoopPhase.AUTHORIZATION,
         summary="Autorisation de la mission.",
+    )
+
+
+def _after_execute(
+    current: OpenLoop,
+    result: ExecutionResult,
+) -> tuple[OpenLoop, ExecutionResult | None]:
+    """Garde la boucle ouverte tant que la tâche n'est pas terminée."""
+    if result.in_progress:
+        return (
+            replace(
+                current,
+                phase=LoopPhase.EXECUTION,
+                execution=None,
+                runtime_id=result.runtime_id,
+                summary="Tâche en cours.",
+            ),
+            None,
+        )
+    return (
+        replace(
+            current,
+            phase=LoopPhase.EXECUTION,
+            execution=result,
+            runtime_id=result.runtime_id or current.runtime_id,
+            summary="Exécution de la mission.",
+        ),
+        result,
     )
 
 
@@ -79,17 +114,12 @@ def advance(
     current = replace(loop, mission=mission)
     if current.finished:
         raise InvalidOrchestrateurError("Une boucle terminée n'avance plus.")
-    if current.phase is LoopPhase.AUTHORIZATION:
-        result = execute(mission)
-        return (
-            replace(
-                current,
-                phase=LoopPhase.EXECUTION,
-                execution=result,
-                summary="Exécution de la mission.",
-            ),
-            result,
-        )
+    if current.phase is LoopPhase.AUTHORIZATION or (
+        current.phase is LoopPhase.EXECUTION
+        and current.runtime_id
+        and current.execution is None
+    ):
+        return _after_execute(current, execute(mission))
     if current.phase is LoopPhase.EXECUTION:
         passed = _verification_passed(current.execution)
         return (
@@ -146,6 +176,11 @@ def loop_from_saved(raw: Mapping[str, object]) -> OpenLoop:
     summary = raw.get("summary")
     if not isinstance(summary, str):
         raise InvalidOrchestrateurError("Le résumé enregistré est invalide.")
+    runtime_id = raw.get("runtime_id")
+    if runtime_id is not None and (
+        not isinstance(runtime_id, str) or not runtime_id.strip() or runtime_id != runtime_id.strip()
+    ):
+        raise InvalidOrchestrateurError("L'identifiant de tâche enregistré est invalide.")
     return OpenLoop(
         mission=mission,
         phase=LoopPhase(phase_name),
@@ -153,6 +188,7 @@ def loop_from_saved(raw: Mapping[str, object]) -> OpenLoop:
         execution=execution,
         finished=False,
         summary=summary,
+        runtime_id=runtime_id if isinstance(runtime_id, str) else None,
     )
 
 
@@ -174,6 +210,7 @@ def loop_payload(loop: OpenLoop) -> dict[str, object]:
         "execution_summary": None if execution is None else execution.summary,
         "verifications": _verification_payload(execution),
         "summary": loop.summary,
+        "runtime_id": loop.runtime_id,
     }
 
 

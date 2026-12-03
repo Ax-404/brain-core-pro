@@ -17,6 +17,7 @@ class RuntimeStatus(StrEnum):
 
     SUCCEEDED = "succeeded"
     FAILED = "failed"
+    RUNNING = "running"
     CANCELLED = "cancelled"
 
 
