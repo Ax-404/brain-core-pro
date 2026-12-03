@@ -1,0 +1,2 @@
+DROP TABLE IF EXISTS poll_event;
+DROP TABLE IF EXISTS poll_cursor;

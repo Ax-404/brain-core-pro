@@ -427,24 +427,45 @@ class TestPostgresLocalInstance(unittest.TestCase):
         self._assert_not_in_transaction(conn, observer, context="applied_versions() initial")
         self.assertEqual(
             [m.version for m in runner.pending_migrations()],
-            ["0001", "0002", "0003", "0004", "0005", "0006", "0007"],
+            ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008"],
         )
         self._assert_not_in_transaction(conn, observer, context="pending_migrations() initial")
 
         # 1. Montée complète 0001 -> 0007 puis idempotence (no-op).
-        self.assertEqual(runner.upgrade(), ("0001", "0002", "0003", "0004", "0005", "0006", "0007"))
+        self.assertEqual(runner.upgrade(), ("0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008"))
         self._assert_not_in_transaction(conn, observer, context="upgrade() appliqué")
         self.assertEqual(runner.upgrade(), ())
         self._assert_not_in_transaction(conn, observer, context="upgrade() no-op")
         self.assertEqual(
             list(runner.applied_versions().keys()),
-            ["0001", "0002", "0003", "0004", "0005", "0006", "0007"],
+            ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008"],
         )
         self._assert_not_in_transaction(conn, observer, context="applied_versions() après upgrade")
         self.assertEqual(runner.pending_migrations(), ())
         self._assert_not_in_transaction(conn, observer, context="pending_migrations() vide")
-        self.assertEqual(runner.downgrade(target_version="0007"), ())
+        self.assertEqual(runner.downgrade(target_version="0008"), ())
         self._assert_not_in_transaction(conn, observer, context="downgrade(target_version='0002') no-op")
+        self.assertEqual(
+            self._public_tables(conn),
+            {
+                "schema_migrations",
+                "tracked_issues",
+                "tracked_pull_requests",
+                "execution_runs",
+                "verification_evidences",
+                "closure_proofs",
+                "mission_loops",
+                "launch_requests",
+                "routing_traces",
+                "launch_guard",
+                "poll_cursor",
+                "poll_event",
+            },
+        )
+
+        # 2. Descente partielle (0008 uniquement), puis descente complète vers 0000 et no-op.
+        self.assertEqual(runner.downgrade(steps=1), ("0008",))
+        self._assert_not_in_transaction(conn, observer, context="downgrade(steps=1)")
         self.assertEqual(
             self._public_tables(conn),
             {
@@ -460,27 +481,9 @@ class TestPostgresLocalInstance(unittest.TestCase):
                 "launch_guard",
             },
         )
-
-        # 2. Descente partielle (0007 uniquement), puis descente complète vers 0000 et no-op.
-        self.assertEqual(runner.downgrade(steps=1), ("0007",))
-        self._assert_not_in_transaction(conn, observer, context="downgrade(steps=1)")
-        self.assertEqual(
-            self._public_tables(conn),
-            {
-                "schema_migrations",
-                "tracked_issues",
-                "tracked_pull_requests",
-                "execution_runs",
-                "verification_evidences",
-                "closure_proofs",
-                "mission_loops",
-                "launch_requests",
-                "routing_traces",
-            },
-        )
         self.assertEqual(
             runner.downgrade(target_version=INITIAL_EMPTY_VERSION),
-            ("0006", "0005", "0004", "0003", "0002", "0001"),
+            ("0007", "0006", "0005", "0004", "0003", "0002", "0001"),
         )
         self._assert_not_in_transaction(conn, observer, context="downgrade(target_version='0000')")
         self.assertEqual(
@@ -499,7 +502,7 @@ class TestPostgresLocalInstance(unittest.TestCase):
         # 3. Réapplication par étapes 0001 puis 0002.
         self.assertEqual(runner.upgrade(target_version="0001"), ("0001",))
         self._assert_not_in_transaction(conn, observer, context="upgrade(target_version='0001')")
-        self.assertEqual(runner.upgrade(), ("0002", "0003", "0004", "0005", "0006", "0007"))
+        self.assertEqual(runner.upgrade(), ("0002", "0003", "0004", "0005", "0006", "0007", "0008"))
         self._assert_not_in_transaction(conn, observer, context="upgrade() vers 0002")
 
         # 4. Vérification des contraintes CHECK directement dans PostgreSQL.
