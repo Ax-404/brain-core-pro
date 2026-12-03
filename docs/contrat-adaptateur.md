@@ -27,11 +27,11 @@ L'orchestrateur utilise cet adaptateur lorsqu'aucun autre ne lui est injecté. L
 - `query` reçoit ce runtime et rend un `HarnessResult`.
 - `cancel` reçoit ce runtime et rend un `HarnessResult`.
 
-Le résultat doit être un `HarnessResult` du même `runtime_id`. Tout autre objet, ou toute exception autre que le refus déjà connu, devient un refus. Les états de runtime sont `succeeded`, `failed` et `cancelled`.
+Le résultat doit être un `HarnessResult` du même `runtime_id`. Tout autre objet, ou toute exception autre que le refus déjà connu, devient un refus. Les états de runtime sont `succeeded`, `failed`, `running` et `cancelled`.
 
-`HarnessExecutionAdapter` implémente `ExecutionAdapter`. Son nom est `harnais`. `execute` résout l'identifiant de harnais, construit la tâche, appelle `start`, puis `query` une seule fois. Il n'appelle pas `cancel`, il n'attend pas, et il ne reboucle pas. `cancel` reste disponible pour un appelant qui décide d'annuler ; l'exécution ordinaire ne s'en sert pas.
+`HarnessExecutionAdapter` implémente `ExecutionAdapter`. Son nom est `harnais`. `execute` résout l'identifiant de harnais, construit la tâche, appelle `start`, puis `query`. Tant que la tâche est en création ou en cours, le résultat reste ouvert et la lecture suivante interroge seulement cet identifiant. Il n'appelle pas `cancel` et il n'attend pas dans le tick. `cancel` reste disponible pour un appelant qui décide d'annuler ; l'exécution ordinaire ne s'en sert pas.
 
-La correspondance vers le contrat est fixe : `succeeded` devient `succeeded` avec `executed` vrai ; `failed` devient `failed` avec `executed` faux ; `cancelled` devient `skipped` avec `executed` faux. Le résultat d'exécution ne porte ni pull request ni vérification.
+La correspondance vers le contrat est fixe : `succeeded` devient `succeeded` avec `executed` vrai ; `failed` devient `failed` avec `executed` faux ; `running` garde la boucle ouverte ; `cancelled` devient `skipped` avec `executed` faux et le résumé d'un arrêt réel. Le résultat d'exécution ne porte ni pull request ni vérification.
 
 ## 4. Harnais remplaçable
 

@@ -182,8 +182,9 @@ def _runtime_status(value: object) -> RuntimeStatus:
         return RuntimeStatus.SUCCEEDED
     if name in {"FAILED", "ERROR"}:
         return RuntimeStatus.FAILED
-    # Le port n'a pas d'état intermédiaire : un passage non terminé n'est pas un succès.
-    if name in {"CANCELLED", "CANCELED", "STOPPED", "CREATING", "RUNNING"}:
+    if name in {"CREATING", "RUNNING"}:
+        return RuntimeStatus.RUNNING
+    if name in {"CANCELLED", "CANCELED", "STOPPED"}:
         return RuntimeStatus.CANCELLED
     raise HarnessRefusedError()
 

@@ -64,6 +64,8 @@ class ExecutionResult:
     summary: str
     pull_request: PullRequestRef | None = None
     verifications: tuple[VerificationEvidence, ...] = ()
+    runtime_id: str | None = None
+    in_progress: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.issue, IssueRef):
@@ -88,6 +90,12 @@ class ExecutionResult:
             raise InvalidContractError(
                 "Le champ 'verifications' doit être un tuple de VerificationEvidence."
             )
+        if type(self.in_progress) is not bool:
+            raise InvalidContractError("Le champ 'in_progress' doit être un booléen strict.")
+        if self.runtime_id is not None:
+            require_non_empty_str(self.runtime_id, field_name="runtime_id")
+        if self.in_progress and self.runtime_id is None:
+            raise InvalidContractError("Une tâche en cours porte son identifiant.")
 
 
 @runtime_checkable

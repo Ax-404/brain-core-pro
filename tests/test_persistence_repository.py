@@ -374,6 +374,7 @@ class TestMissionLoopPersistence(unittest.TestCase):
                 "execution_summary": None,
                 "verifications": (),
                 "summary": "Autorisation de la mission.",
+                "runtime_id": "passage-9",
             }
         )
         inserted = [query for query, _params in connection.queries if "INSERT INTO mission_loops" in query]
@@ -394,6 +395,7 @@ class TestMissionLoopPersistence(unittest.TestCase):
                     None,
                     [],
                     "Autorisation de la mission.",
+                    "passage-9",
                 )
             ]
         )
@@ -404,6 +406,8 @@ class TestMissionLoopPersistence(unittest.TestCase):
         self.assertEqual(loaded["labels"], ("brain/mission-go",))
         self.assertEqual(loaded["verifications"], ())
         self.assertIs(loaded["verification_passed"], False)
+        self.assertEqual(loaded["runtime_id"], "passage-9")
+        self.assertIn("runtime_id", inserted[0])
         self.assertGreaterEqual(connection.commits, 1)
 
     def test_carried_verification_is_reread_without_a_network(self) -> None:
@@ -435,7 +439,7 @@ class TestMissionLoopPersistence(unittest.TestCase):
             }
         )
         _query, params = connection.queries[-1]
-        self.assertIn("controle", params[-2])
+        self.assertTrue(any(isinstance(item, str) and "controle" in item for item in params))
         connection.queued_results.append(
             [
                 (
@@ -458,6 +462,7 @@ class TestMissionLoopPersistence(unittest.TestCase):
                         }
                     ],
                     "Vérification de l'exécution.",
+                    None,
                 )
             ]
         )

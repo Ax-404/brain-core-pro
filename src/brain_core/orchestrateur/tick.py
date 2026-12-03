@@ -333,7 +333,10 @@ class Orchestrateur:
             base_branch=self._base_branch,
         )
         try:
-            result = self._adapter.execute(request)  # type: ignore[attr-defined]
+            if self._loop is not None and self._loop.runtime_id and self._loop.execution is None:
+                result = self._query_open_task(request, self._loop.runtime_id)
+            else:
+                result = self._adapter.execute(request)  # type: ignore[attr-defined]
         except InvalidOrchestrateurError:
             raise
         except HarnessRefusedError:
@@ -356,6 +359,12 @@ class Orchestrateur:
                 "L'adaptateur doit répondre pour la mission demandée."
             )
         return result
+
+    def _query_open_task(self, request: ExecutionRequest, runtime_id: str) -> ExecutionResult:
+        querier = getattr(self._adapter, "query_runtime", None)
+        if not callable(querier):
+            raise InvalidOrchestrateurError("La tâche en cours ne peut pas être relue.")
+        return querier(request, runtime_id)
 
     def _require_repository(self, cycle: CycleReading) -> None:
         for mission in cycle.missions:

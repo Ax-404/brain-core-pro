@@ -90,6 +90,20 @@ def _decode_verifications(raw: Any) -> tuple[dict[str, str], ...]:
     return tuple(items)
 
 
+def _runtime_id_from_row(raw: object) -> str | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, str) or not raw.strip() or raw != raw.strip():
+        raise PersistenceError("L'identifiant de tâche enregistré est invalide.")
+    return raw
+
+
+def _runtime_id_from_payload(raw: object) -> str | None:
+    if raw is None:
+        return None
+    return require_non_empty_str(raw, field_name="runtime_id")
+
+
 def _normalize_verifications(raw: object) -> tuple[dict[str, str], ...]:
     if not isinstance(raw, tuple):
         raise InvalidPersistenceDataError("Les vérifications doivent être un tuple.")
@@ -748,7 +762,7 @@ class PostgresRepository:
         query = (
             "SELECT repository, issue_number, title, body, author, labels, phase, "
             "verification_passed, execution_status, executed, execution_summary, "
-            "verifications, summary "
+            "verifications, summary, runtime_id "
             "FROM mission_loops WHERE finished = FALSE "
             "ORDER BY id DESC LIMIT 1"
         )
@@ -777,6 +791,7 @@ class PostgresRepository:
             "execution_summary": None if row[10] is None else str(row[10]),
             "verifications": _decode_verifications(row[11]),
             "summary": str(row[12]),
+            "runtime_id": _runtime_id_from_row(row[13]),
         }
 
     def save_open_loop(self, payload: dict[str, object]) -> None:
@@ -824,6 +839,7 @@ class PostgresRepository:
                 "Une vérification exige un résultat d'exécution."
             )
         summary = require_non_empty_str(payload.get("summary"), field_name="summary")
+        runtime_id = _runtime_id_from_payload(payload.get("runtime_id"))
         values = (
             repository,
             issue_number,
@@ -839,6 +855,7 @@ class PostgresRepository:
             execution_summary,
             json.dumps(list(verifications)),
             summary,
+            runtime_id,
         )
         with transaction(self._connection):
             cursor = self._connection.cursor()
@@ -852,8 +869,9 @@ class PostgresRepository:
                         "INSERT INTO mission_loops ("
                         "repository, issue_number, title, body, author, labels, phase, "
                         "verification_passed, finished, execution_status, executed, "
-                        "execution_summary, verifications, summary"
-                        ") VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s::jsonb, %s)",
+                        "execution_summary, verifications, summary, runtime_id"
+                        ") VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, "
+                        "%s::jsonb, %s, %s)",
                         values,
                     )
                 else:
@@ -863,7 +881,7 @@ class PostgresRepository:
                         "author = %s, labels = %s::jsonb, phase = %s, "
                         "verification_passed = %s, finished = %s, execution_status = %s, "
                         "executed = %s, execution_summary = %s, verifications = %s::jsonb, "
-                        "summary = %s, "
+                        "summary = %s, runtime_id = %s, "
                         "updated_at = NOW() WHERE id = %s",
                         (*values, int(existing[0])),
                     )
