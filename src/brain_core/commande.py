@@ -25,7 +25,7 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from importlib import resources
 from importlib.resources.abc import Traversable
 from pathlib import Path
@@ -40,7 +40,7 @@ from brain_core.forge.github import (
 from brain_core.forge.ports import Forge
 from brain_core.harnais import Authorization, HarnessExecutionAdapter
 from brain_core.harnais.transport import CursorTransport
-from brain_core.cycle_journal import write_cycle
+from brain_core.cycle_journal import write_cycle, write_events
 from brain_core.garde import (
     ClosedGuard,
     GuardConfigError,
@@ -58,6 +58,17 @@ from brain_core.lecture import (
     sleep_for,
 )
 from brain_core.orchestrateur import Orchestrateur, TickResult
+from brain_core.forge.poll import github_poll, gitea_poll
+from brain_core.persistence.poll_store import PostgresPollStore
+from brain_core.sondage import (
+    PollConfigError,
+    PollSource,
+    PollStore,
+    config_from_env as poll_config_from_env,
+    decision_rows,
+    poll_once,
+    stored_closures,
+)
 from brain_core.statut import closure_of, publish
 from brain_core.persistence import (
     DATABASE_URL_ENV,
@@ -171,6 +182,8 @@ def run(
     suivi: str | None = None,
     runtime_opener: Callable[..., Any] | None = None,
     environ: Mapping[str, str] | None = None,
+    poll: PollSource | None = None,
+    poll_store: PollStore | None = None,
 ) -> LectureCommandResult:
     """Lit, consulte la politique, puis passe ou s'arrête.
 
@@ -242,7 +255,14 @@ def run(
                 launched=False,
                 recorded=_record_prepared(connection, cycle),
             )
-        closed = closure_of(forge)
+        closed = _learned(
+            forge,
+            poll,
+            poll_store,
+            repository=repository,
+            clock=clock,
+            environ=environ,
+        )
         orchestrateur.use_closed_issues(closed)
         ticks.append(orchestrateur.tick(cycle))
         write_cycle(
@@ -351,6 +371,14 @@ def main(
         if opened is None:
             opened = _connection_from_env(env)
             owned = opened is not None
+        source, store = _installed_poll(
+            chosen,
+            opened,
+            repository_name,
+            env,
+            owner=chosen_owner or "",
+            repo=chosen_repository or "",
+        )
         run(
             chosen,
             repository=repository_name,
@@ -365,6 +393,8 @@ def main(
             suivi=suivi,
             runtime_opener=runtime_opener,
             environ=environ,
+            poll=source,
+            poll_store=store,
         )
     finally:
         if owned and opened is not None:
@@ -506,6 +536,71 @@ def _nonempty(value: str | None) -> str | None:
     if not stripped:
         return None
     return stripped
+
+
+def _learned(
+    forge: Forge,
+    poll: PollSource | None,
+    store: PollStore | None,
+    *,
+    repository: str,
+    clock: Callable[[], datetime] | None,
+    environ: Mapping[str, str] | None,
+) -> dict[int, str]:
+    """Ajoute les issues vérifiées ou fusionnées vues par le sondage."""
+    live = closure_of(forge)
+    if poll is None:
+        return live
+    try:
+        config = poll_config_from_env(os.environ if environ is None else environ)
+    except PollConfigError:
+        raise InvalidLectureError("Le sondage est illisible.") from None
+    moment = _moment(clock)
+    if store is None:
+        write_events((("refus", "no_database", "", 0, 0, ""),), repository=repository, read_at=moment)
+        return live
+    rows = decision_rows(poll_once(poll, store, now=moment, config=config))
+    write_events(rows, repository=repository, read_at=moment)
+    return _merge_closed(live, stored_closures(store))
+
+
+def _merge_closed(live: dict[int, str], extra: dict[int, str]) -> dict[int, str]:
+    merged = dict(live)
+    for number, reason in extra.items():
+        if reason == "merged" or number not in merged:
+            merged[number] = reason
+    return merged
+
+
+def _moment(clock: Callable[[], datetime] | None) -> datetime:
+    if clock is None:
+        return datetime.now(timezone.utc)
+    moment = clock()
+    if moment.tzinfo is None:
+        return moment.replace(tzinfo=timezone.utc)
+    return moment
+
+
+def _installed_poll(
+    forge: Forge,
+    connection: ConnectionProtocol | None,
+    repository: str,
+    environ: Mapping[str, str],
+    *,
+    owner: str,
+    repo: str,
+) -> tuple[PollSource | None, PollStore | None]:
+    gitea = environ.get("FORGE_ACTIVE", "").strip() == "gitea"
+    source: PollSource | None
+    if gitea:
+        source = gitea_poll(environ, owner=owner, repo=repo)
+    elif isinstance(forge, GitHubForge):
+        source = github_poll(forge)
+    else:
+        source = None
+    if source is None or connection is None:
+        return source, None
+    return source, PostgresPollStore(connection, repository, "gitea" if gitea else "github")
 
 
 def _record_prepared(

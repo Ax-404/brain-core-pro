@@ -38,7 +38,7 @@ Chaque lancement, chaque refus et chaque arrêt est tracé : raison, issue, horo
 
 Le journal applicatif dit le démarrage (délai, plafond, fuseau UTC), la décision (lancer, refuser ou arrêter, avec la raison et le numéro d'issue) et l'erreur de trace. Sans base, la commande refuse le lancement (`sans_base`) et la lecture continue. Il ne contient ni secret, ni jeton, ni adresse, ni chemin, ni nom de machine, ni corps d'issue.
 
-Note d'étude, sans mise en œuvre : un retour d'événements par poll du miroir Gitea pro, avec un adaptateur Forge Gitea et sans écoute entrante, permettrait de nommer l'auteur d'un commentaire et d'écarter explicitement celui du service. À étudier ensuite.
+Note d'étude, sans mise en œuvre (obsolète 2026-12-03) : un retour d'événements par poll du miroir Gitea pro, avec un adaptateur Forge Gitea et sans écoute entrante, permettrait de nommer l'auteur d'un commentaire et d'écarter explicitement celui du service. À étudier ensuite (obsolète 2026-12-03).
 
 ## 6. Journal de cycle
 
@@ -46,6 +46,14 @@ Chaque cycle de `brain-lecture` écrit, sur le logger `brain_core.cycle_journal`
 
 Une ligne `kind` `issue` porte `ts` en UTC, `cycle`, `repository`, `issue`, `decision` (`launch`, `refuse` ou `wait`), `reason`, `launches_today` et `next_launch_at`. Les motifs stables sont `min_interval` (`delai_non_ecoule`), `daily_cap` (`plafond_journalier`), `no_database` (`sans_base`), `no_human_event` (`sans_evenement_humain`), `first_launch` (`premier`), `human_event` (`evenement_humain`), `already_running`, `policy`, `verified` et `merged`. La synthèse porte `seen`, `launched`, `refused` et `waiting`. Une ligne `kind` `status` porte `pull`, `sha`, `decision` (`pose`, `refus`, `attente` ou `echec`), `reason` et `context` `brain-pro-ci/verification`. Les lignes ne contiennent ni titre, ni corps, ni jeton, ni adresse, ni hôte.
 
-## 7. Ce que le tick ne fait pas
+## 7. Sondage des événements
+
+Avant le tick, si un adaptateur est fourni, un appel sortant lit les événements. Il n'y a pas d'écoute entrante. Le curseur (`since` ou ETag) et les identifiants acceptés sont en base quand la connexion est ouverte. Sans connexion, rien n'est demandé et la ligne dit `no_database`.
+
+`BRAIN_POLL_INTERVAL_SECONDS` vaut 60 si la variable est absente, au plus 86400. `BRAIN_POLL_BACKOFF_SECONDS` vaut 30, doublé jusqu'à 900 sur 429, 5xx, 401 et 403. Le curseur n'avance pas alors. Zéro, une valeur négative ou « illimité » arrête la commande. Les événements sont un push, une demande fusionnée ou fermée, un commentaire et un statut CI. Le lien d'issue est `mission/{numéro}`. Le texte n'est pas une instruction. Un identifiant déjà vu ne change rien. Un push plus récent retire une vérification. Une fusion reste. L'issue n'est pas fermée.
+
+GitHub réutilise le transport injecté. Gitea n'est construit que si `FORGE_ACTIVE` vaut `gitea` et que `BRAIN_FORGE_URL` et `BRAIN_FORGE_TOKEN` sont présents. L'adresse est `https`, sans jeton. Une page compte au plus 160 objets et un passage au plus 5 pages. Le journal `kind` `event` ne porte que des identifiants et des codes. Le sondage suit le cycle de lecture.
+
+## 8. Ce que le tick ne fait pas
 
 Le tick ne fusionne pas, ne déploie pas, n'ajoute pas de commentaire et ne ferme pas d'issue. La clôture est refusée sans vérification et ne ferme pas l'issue. Il n'ouvre aucun serveur et n'écrit rien sur la forge.

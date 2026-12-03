@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -183,3 +184,37 @@ def _stamp(moment: datetime) -> str:
 
 def _emit(payload: dict[str, object]) -> None:
     _LOG.info("%s", json.dumps(payload, ensure_ascii=True, sort_keys=True, separators=(",", ":")))
+
+
+_EVENT_CODE = re.compile(r"^[a-z_]{1,32}$")
+_EVENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$")
+
+
+def write_events(
+    rows: tuple[tuple[str, str, str, int, int, str], ...],
+    *,
+    repository: str,
+    read_at: datetime,
+) -> None:
+    """Écrit une ligne par décision de sondage. Identifiants et codes seulement."""
+    stamp = _stamp(read_at)
+    repo = _repository(repository)
+    for decision, reason, event, issue, pull, sha in rows:
+        if _EVENT_CODE.fullmatch(decision) is None or _EVENT_CODE.fullmatch(reason) is None:
+            continue
+        payload: dict[str, object] = {
+            "kind": "event",
+            "ts": stamp,
+            "repository": repo,
+            "decision": decision,
+            "reason": reason,
+        }
+        if _EVENT_ID.fullmatch(event) is not None and "://" not in event:
+            payload["event"] = event
+        if type(issue) is int and issue > 0:
+            payload["issue"] = issue
+        if type(pull) is int and pull > 0:
+            payload["pull"] = pull
+        if len(sha) == 40 and all(char in "0123456789abcdef" for char in sha):
+            payload["sha"] = sha
+        _emit(payload)

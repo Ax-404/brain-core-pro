@@ -257,6 +257,14 @@ class GitHubForge:
     def __repr__(self) -> str:
         return f"GitHubForge(owner={self._owner!r}, repo={self._repo!r})"
 
+    @property
+    def owner(self) -> str:
+        return self._owner
+
+    @property
+    def repo(self) -> str:
+        return self._repo
+
     def _resolve_token(self) -> str:
         if self._token is not None and self._token.strip():
             return self._token.strip()
@@ -290,6 +298,11 @@ class GitHubForge:
             json_body=json_body,
         )
         return self._transport(request)
+
+    def read_json(self, path: str, params: Mapping[str, str] | None = None) -> object:
+        """Lit un chemin déjà préparé. Le résultat n'est pas journalisé."""
+        result: object = self._request(method="GET", path=path, params=params)
+        return result
 
     def list_issues(
         self,
