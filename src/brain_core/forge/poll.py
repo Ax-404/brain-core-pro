@@ -1,5 +1,3 @@
-"""Adaptateurs de sondage GitHub et Gitea. L'URL et le jeton viennent de l'appel."""
-
 from __future__ import annotations
 
 import ipaddress
@@ -41,30 +39,44 @@ class GitHubPoll:
 
     def fetch(self, *, cursor: str, etag: str) -> PollPage:
         del etag
-        if not _named(self._forge.owner, self._forge.repo):
-            return _empty(400, cursor)
-        pulls = self._call(f"{self._prefix}/pulls", cursor)
+        if _NAME.fullmatch(self._forge.owner) is None or _NAME.fullmatch(self._forge.repo) is None:
+            return PollPage(400, "", cursor, False, ())
+        since, page, high = _mark(cursor)
+        pulls = self._listed("/pulls", since, page, True)
         failed = _error_page(pulls, cursor)
         if failed is not None:
             return failed
-        comments = self._call(f"{self._prefix}/issues/comments", cursor)
-        if _error_status(comments) == 404:
+        comments = self._listed("/issues/comments", since, page, False)
+        if isinstance(comments, Mapping) and comments.get("status") == 404:
             comments = []
         failed = _error_page(comments, cursor)
         if failed is not None:
             return failed
-        statuses, failed = self._statuses(_shas(pulls), cursor)
+        fresh = _newer(pulls, since)
+        statuses, failed = self._statuses(fresh, cursor)
         if failed is not None:
             return failed
-        return _assembled(pulls, comments, statuses, cursor, "")
+        built = _assembled(fresh, _newer(comments, since), statuses, high or since, "")
+        latest = built.cursor if _TIME.fullmatch(built.cursor) else high or since
+        if _TIME.fullmatch(high) and high > latest:
+            latest = high
+        if built.more:
+            return PollPage(built.status, "", f"{since}|{page + 1}|{latest}", True, built.items)
+        return PollPage(built.status, built.etag, latest, False, built.items)
 
-    def _call(self, path: str, cursor: str) -> object:
-        params = {"per_page": _PAGE, "state": "all", "sort": "updated", "direction": "asc"}
-        if _TIME.fullmatch(cursor):
-            params["since"] = cursor
-        return self._forge.read_json(path, params)
+    def _listed(self, path: str, since: str, page: int, pulls: bool) -> object:
+        params = {"per_page": _PAGE, "sort": "updated", "direction": "desc", "page": str(page)}
+        if pulls:
+            params["state"] = "all"
+        elif since:
+            params["since"] = since
+        return self._forge.read_json(f"{self._prefix}{path}", params)
 
-    def _statuses(self, shas: tuple[str, ...], cursor: str) -> tuple[tuple[object, ...], PollPage | None]:
+    def _statuses(self, pulls: object, cursor: str) -> tuple[tuple[object, ...], PollPage | None]:
+        rows = pulls if isinstance(pulls, list) else []
+        shas = tuple(
+            _head(row.get("head"))[1] for row in rows if isinstance(row, Mapping) and _head(row.get("head"))[1]
+        )
         found: list[object] = []
         for sha in shas[:10]:
             payload = self._forge.read_json(f"{self._prefix}/commits/{sha}/status", None)
@@ -84,21 +96,19 @@ class GiteaPoll:
         self._repo = repo
 
     def fetch(self, *, cursor: str, etag: str) -> PollPage:
-        if not _named(self._owner, self._repo):
-            return _empty(400, cursor)
+        if _NAME.fullmatch(self._owner) is None or _NAME.fullmatch(self._repo) is None:
+            return PollPage(400, "", cursor, False, ())
         params = {"state": "all", "limit": _PAGE}
         if _TIME.fullmatch(cursor):
             params["since"] = cursor
         pulls = self._get(f"{self._prefix}/pulls", params, etag)
-        failed = _http_page(pulls, cursor)
-        if failed is not None:
-            return failed
+        if pulls.status != 200:
+            return PollPage(pulls.status, pulls.etag, cursor, False, ())
         comments = self._get(f"{self._prefix}/issues/comments", params, etag)
         if comments.status == 404:
             comments = HttpBody(200, comments.etag, [])
-        failed = _http_page(comments, cursor)
-        if failed is not None:
-            return failed
+        if comments.status != 200:
+            return PollPage(comments.status, comments.etag, cursor, False, ())
         return _assembled(pulls.payload, comments.payload, (), cursor, pulls.etag)
 
 
@@ -143,19 +153,24 @@ def _collect(payload: object, cursor: str, pull: bool) -> tuple[tuple[object, ..
             continue
         converted = _pull(row) if pull else _comment(row)
         items.extend(converted if isinstance(converted, tuple) else (converted,))
-        latest = _later(latest, row.get("updated_at"))
-        latest = _later(latest, row.get("created_at"))
+        for key in ("updated_at", "created_at"):
+            value = row.get(key)
+            if isinstance(value, str) and _TIME.fullmatch(value) and value > latest:
+                latest = value
     return tuple(items), latest, len(rows)
 
 
 def _pull(row: Mapping[str, object]) -> tuple[object, ...]:
     number = _number(row.get("number"))
     ref, sha = _head(row.get("head"))
-    issue = _mission(ref)
-    if number is None or issue is None or not _is_pull(row):
+    issue = int(ref.rsplit("/", 1)[-1]) if _MISSION.fullmatch(ref) else None
+    stamp = row.get("merged_at")
+    merged = row.get("merged") is True or (isinstance(stamp, str) and bool(stamp.strip()))
+    pulled = isinstance(row.get("head"), Mapping) or isinstance(row.get("pull_request"), Mapping)
+    if number is None or issue is None or not (pulled or type(row.get("merged")) is bool):
         return ()
     found = [_item(f"push:{sha}", "push", issue, number, sha, "")] if sha else []
-    if _merged(row):
+    if merged:
         found.append(_item(f"merged:{number}", "merged", issue, number, sha, ""))
     elif row.get("state") == "closed":
         found.append(_item(f"closed:{number}", "closed", issue, number, sha, ""))
@@ -166,7 +181,8 @@ def _comment(row: Mapping[str, object]) -> object:
     number = _number(row.get("id"))
     issue = _number(row.get("issue_number"))
     if issue is None:
-        issue = _number(_tail(row.get("issue_url")))
+        raw = row.get("issue_url")
+        issue = _number(raw.rsplit("/", 1)[-1]) if isinstance(raw, str) and raw and " " not in raw else None
     login = _login(row.get("user"))
     if number is None or issue is None or login is None:
         return {"id": "x", "kind": "nope"}
@@ -198,48 +214,16 @@ def _item(event_id: str, kind: str, issue: int | None, pull: int | None, sha: st
 def _head(value: object) -> tuple[str, str]:
     if not isinstance(value, Mapping):
         return "", ""
-    raw_ref = value.get("ref")
-    raw_sha = value.get("sha")
-    ref = raw_ref if isinstance(raw_ref, str) else ""
-    sha = raw_sha if isinstance(raw_sha, str) and _SHA.fullmatch(raw_sha) else ""
-    return ref, sha
-
-
-def _shas(payload: object) -> tuple[str, ...]:
-    if not isinstance(payload, list):
-        return ()
-    return tuple(_head(row.get("head"))[1] for row in payload if isinstance(row, Mapping) and _head(row.get("head"))[1])
-
-
-def _is_pull(row: Mapping[str, object]) -> bool:
-    head = isinstance(row.get("head"), Mapping) or isinstance(row.get("pull_request"), Mapping)
-    return head or type(row.get("merged")) is bool
-
-
-def _merged(row: Mapping[str, object]) -> bool:
-    stamp = row.get("merged_at")
-    return row.get("merged") is True or (isinstance(stamp, str) and bool(stamp.strip()))
-
-
-def _mission(ref: str) -> int | None:
-    if _MISSION.fullmatch(ref) is None:
-        return None
-    return int(ref.rsplit("/", 1)[-1])
+    ref, sha = value.get("ref"), value.get("sha")
+    text = ref if isinstance(ref, str) else ""
+    return text, sha if isinstance(sha, str) and _SHA.fullmatch(sha) else ""
 
 
 def _login(value: object) -> str | None:
-    if not isinstance(value, Mapping):
-        return None
-    login = value.get("login")
+    login = value.get("login") if isinstance(value, Mapping) else None
     allowed = login == SERVICE_ACTOR or (isinstance(login, str) and _LOGIN.fullmatch(login) is not None)
     if isinstance(login, str) and allowed and "://" not in login:
         return login
-    return None
-
-
-def _tail(value: object) -> object:
-    if isinstance(value, str) and value and " " not in value:
-        return value.rsplit("/", 1)[-1]
     return None
 
 
@@ -251,37 +235,31 @@ def _number(value: object) -> int | None:
     return None
 
 
-def _later(current: str, value: object) -> str:
-    if isinstance(value, str) and _TIME.fullmatch(value) and value > current:
-        return value
-    return current
+def _mark(cursor: str) -> tuple[str, int, str]:
+    parts = cursor.split("|")
+    since = parts[0] if parts and _TIME.fullmatch(parts[0]) else ""
+    number = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() and int(parts[1]) > 0 else 1
+    high = parts[2] if len(parts) > 2 and _TIME.fullmatch(parts[2]) else since
+    return since, number, high
 
 
-def _named(owner: str, repo: str) -> bool:
-    return _NAME.fullmatch(owner) is not None and _NAME.fullmatch(repo) is not None
+def _newer(payload: object, since: str) -> object:
+    if not since or not isinstance(payload, list):
+        return payload
+    return [row for row in payload if isinstance(row, Mapping) and _moment(row) >= since]
 
 
-def _error_status(payload: object) -> int | None:
-    if isinstance(payload, Mapping) and "body" in payload and type(payload.get("status")) is int:
-        return payload["status"]
-    return None
+def _moment(row: Mapping[str, object]) -> str:
+    value = row.get("updated_at")
+    if not isinstance(value, str) or _TIME.fullmatch(value) is None:
+        value = row.get("created_at")
+    return value if isinstance(value, str) and _TIME.fullmatch(value) else ""
 
 
 def _error_page(payload: object, cursor: str) -> PollPage | None:
-    status = _error_status(payload)
-    if status is None:
+    if not isinstance(payload, Mapping) or "body" not in payload or type(payload.get("status")) is not int:
         return None
-    return _empty(status, cursor)
-
-
-def _http_page(body: HttpBody, cursor: str) -> PollPage | None:
-    if body.status == 200:
-        return None
-    return PollPage(body.status, body.etag, cursor, False, ())
-
-
-def _empty(status: int, cursor: str) -> PollPage:
-    return PollPage(status, "", cursor, False, ())
+    return PollPage(payload["status"], "", cursor, False, ())
 
 
 def _send(

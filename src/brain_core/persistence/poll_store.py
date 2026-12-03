@@ -1,5 +1,3 @@
-"""Curseur de sondage en base. Aucun corps d'événement n'est enregistré."""
-
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -9,12 +7,11 @@ from brain_core.sondage import KINDS, PollEvent, PollState
 
 _FORGES = frozenset({"github", "gitea"})
 _READ_CURSOR = (
-    "SELECT cursor_value, etag, backoff_seconds, next_attempt_at "
-    "FROM poll_cursor WHERE repository = %s AND forge = %s"
+    "SELECT cursor_value, etag, backoff_seconds, next_attempt_at FROM poll_cursor WHERE repository = %s AND forge = %s"
 )
 _READ_EVENTS = (
-    "SELECT event_id, kind, issue_number, pull_number, sha, code "
-    "FROM poll_event WHERE repository = %s AND forge = %s ORDER BY seq ASC"
+    "SELECT event_id, kind, issue_number, pull_number, sha, code FROM poll_event "
+    "WHERE repository = %s AND forge = %s ORDER BY seq ASC"
 )
 _UPSERT_CURSOR = (
     "INSERT INTO poll_cursor ("
@@ -38,8 +35,6 @@ class PollStoreError(Exception):
 
 
 class PostgresPollStore:
-    """Relit le curseur après un redémarrage du processus."""
-
     def __init__(self, connection: ConnectionProtocol, repository: str, forge: str) -> None:
         if forge not in _FORGES or not _repository(repository):
             raise PollStoreError("Le curseur de sondage est illisible.")
@@ -65,7 +60,8 @@ class PostgresPollStore:
         with transaction(self._connection):
             cursor = self._connection.cursor()
             try:
-                cursor.execute(_UPSERT_CURSOR, _cursor_params(self._repository, self._forge, state))
+                values = (self._repository, self._forge, state.cursor, state.etag, state.backoff, state.next_at)
+                cursor.execute(_UPSERT_CURSOR, values)
                 for item in state.events:
                     cursor.execute(_INSERT_EVENT, _event_params(self._repository, self._forge, item))
             finally:
@@ -73,14 +69,9 @@ class PostgresPollStore:
 
 
 def _repository(value: str) -> bool:
-    return (
-        isinstance(value, str)
-        and bool(value.strip())
-        and len(value) <= 200
-        and "://" not in value
-        and "@" not in value
-        and " " not in value
-    )
+    if not isinstance(value, str) or not value.strip() or len(value) > 200:
+        return False
+    return "://" not in value and "@" not in value and " " not in value
 
 
 def _state(row: object, rows: object) -> PollState:
@@ -103,10 +94,6 @@ def _events(rows: object) -> tuple[PollEvent, ...]:
         if event_id and kind in KINDS:
             found.append(PollEvent(event_id, kind, _number(row[2]), _number(row[3]), sha, code))
     return tuple(found)
-
-
-def _cursor_params(repository: str, forge: str, state: PollState) -> tuple[object, ...]:
-    return (repository, forge, state.cursor, state.etag, state.backoff, state.next_at)
 
 
 def _event_params(repository: str, forge: str, item: PollEvent) -> tuple[object, ...]:

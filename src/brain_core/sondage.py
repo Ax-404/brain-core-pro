@@ -1,5 +1,3 @@
-"""Sondage sortant : curseur, repli, déduplication. Aucune écoute entrante."""
-
 from __future__ import annotations
 
 import re
@@ -118,9 +116,7 @@ def stored_closures(store: PollStore) -> dict[int, str]:
     return closures(store.load().events)
 
 
-def decision_rows(
-    decisions: tuple[PollDecision, ...],
-) -> tuple[tuple[str, str, str, int, int, str], ...]:
+def decision_rows(decisions: tuple[PollDecision, ...]) -> tuple[tuple[str, str, str, int, int, str], ...]:
     return tuple((item.decision, item.reason, item.event, item.issue, item.pull, item.sha) for item in decisions)
 
 
@@ -150,7 +146,7 @@ def poll_once(
         cursor, etag = step_cursor, step_etag
         if stop:
             break
-    delay = config.interval_seconds if not failure else _grow(state.backoff, config.backoff_seconds)
+    delay = config.interval_seconds if not failure else _capped(state.backoff, config.backoff_seconds)
     store.save(PollState(cursor, etag, 0 if not failure else delay, now + timedelta(seconds=delay), tuple(events)))
     return tuple(decisions)
 
@@ -271,11 +267,9 @@ def _token(value: str) -> bool:
     return isinstance(value, str) and len(value) <= 200 and "://" not in value and "@" not in value
 
 
-def _grow(current: int, base: int) -> int:
+def _capped(current: int, base: int) -> int:
     step = base if current <= 0 else current * 2
-    if step > MAX_BACKOFF_SECONDS:
-        return MAX_BACKOFF_SECONDS
-    return step
+    return MAX_BACKOFF_SECONDS if step > MAX_BACKOFF_SECONDS else step
 
 
 def _bound(value: int, ceiling: int) -> None:

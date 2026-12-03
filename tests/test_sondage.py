@@ -1,5 +1,3 @@
-"""Sondage sortant, hors réseau. Le dépôt d'exemple reste example.invalid."""
-
 from __future__ import annotations
 
 import json
@@ -19,6 +17,7 @@ from brain_core.sondage import (
     PollConfig,
     PollConfigError,
     PollPage,
+    PollState,
     closures,
     config_from_env,
     decision_rows,
@@ -48,23 +47,13 @@ class _Conn:
     def cursor(self) -> _Conn:
         return self
 
-    def execute(self, query: object = None, params: object = None) -> None:
-        del query, params
-
-    def fetchone(self) -> None:
-        return None
-
     def fetchall(self) -> list[tuple[object, ...]]:
         return []
 
-    def commit(self) -> None:
+    def execute(self, *_args: object) -> None:
         return None
 
-    def rollback(self) -> None:
-        return None
-
-    def close(self) -> None:
-        return None
+    fetchone = commit = rollback = close = execute
 
 
 class _Forge:
@@ -180,10 +169,25 @@ class _GitHub:
         self.owner = "example.invalid"
         self.repo = "projet"
         self.queue: list[object] = []
+        self.calls: list[tuple[str, dict[str, str]]] = []
 
     def read_json(self, path: str, params: object) -> object:
-        del path, params
-        return self.queue.pop(0)
+        query = {str(key): str(value) for key, value in params.items()} if isinstance(params, dict) else {}
+        self.calls.append((path, query))
+        if self.queue:
+            return self.queue.pop(0)
+        if path.endswith("/status"):
+            return {"status": 404, "body": ""}
+        if path.endswith("/comments"):
+            return []
+        fresh = query.get("direction") == "desc" and "since" not in query
+        if fresh and query.get("page") == "2":
+            return [_row(8, SHA_B, "2026-06-02T00:00:00Z", "mission/7")]
+        if fresh and query.get("page") == "1":
+            recent = _row(9, SHA_B, "2026-06-03T00:00:00Z", "mission/7")
+            older = [_row(index, SHA, "2026-06-02T00:00:00Z") for index in range(1, 50)]
+            return [recent, *older]
+        return [_row(index, "c" * 40, "2026-05-01T00:00:00Z") for index in range(1, 51)]
 
 
 class _Response:
@@ -235,6 +239,39 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(len(seen), 2)
         self.assertIsNone(gitea_poll({FORGE_URL_ENV: "https://example.invalid"}, owner="a", repo="b"))
 
+    def test_recent_push_is_on_the_next_page_and_not_reread(self) -> None:
+        forge = _GitHub()
+        store = MemoryStore()
+        store.save(PollState(cursor="2026-06-01T00:00:00Z"))
+        poll_once(GitHubPoll(forge), store, now=WHEN, config=PollConfig())
+        pulls = [query for path, query in forge.calls if path.endswith("/pulls")]
+        self.assertEqual([query.get("page") for query in pulls], ["1", "2"])
+        self.assertTrue(all(query.get("direction") == "desc" and "since" not in query for query in pulls))
+        ident = [item.event_id for item in store.load().events]
+        self.assertIn(f"push:{SHA_B}", ident)
+        self.assertNotIn(f"push:{'c' * 40}", ident)
+        self.assertEqual(store.load().cursor, "2026-06-03T00:00:00Z")
+        seen = len(forge.calls)
+        poll_once(GitHubPoll(forge), store, now=WHEN + timedelta(seconds=60), config=PollConfig())
+        again = [query for path, query in forge.calls[seen:] if path.endswith("/pulls")]
+        self.assertEqual([item.get("page") for item in again], ["1"])
+
+    def test_poll_wakes_before_the_next_read(self) -> None:
+        now = [WHEN]
+        slept: list[int] = []
+
+        def sleep(delay: timedelta) -> None:
+            slept.append(int(delay.total_seconds()))
+            now[0] += delay
+
+        source = _Pages([_ok(), _ok(), _ok()])
+        run(
+            _Forge([[_issue(4, ())], [_issue(1, (STOP_LABEL,))]]),
+            repository=REPO, interval=timedelta(seconds=180), sleep=sleep, clock=lambda: now[0],
+            poll=source, poll_store=MemoryStore(), environ={INTERVAL_ENV: "60"},
+        )
+        self.assertEqual((slept, len(source.seen)), ([60, 60, 60], 3))
+
     def test_merged_event_stops_relaunch_without_closing_the_issue(self) -> None:
         mission = _issue(2, (MISSION_GO_LABEL,))
         forge = _Forge([[mission], [_issue(1, (STOP_LABEL,))]])
@@ -256,6 +293,10 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual((event["decision"], event["reason"]), ("pose", "merged"))
         self.assertEqual((issue["decision"], issue["reason"]), ("refuse", "merged"))
         self.assertNotIn(PHRASE, "\n".join(captured.output))
+
+
+def _row(number: int, sha: str, updated: str, ref: str = "mission/2") -> dict[str, object]:
+    return {"number": number, "state": "open", "updated_at": updated, "head": {"ref": ref, "sha": sha}}
 
 
 def _pull() -> dict[str, object]:

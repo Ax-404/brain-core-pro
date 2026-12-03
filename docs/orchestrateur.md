@@ -48,11 +48,11 @@ Une ligne `kind` `issue` porte `ts` en UTC, `cycle`, `repository`, `issue`, `dec
 
 ## 7. Sondage des événements
 
-Avant le tick, si un adaptateur est fourni, un appel sortant lit les événements. Il n'y a pas d'écoute entrante. Le curseur (`since` ou ETag) et les identifiants acceptés sont en base quand la connexion est ouverte. Sans connexion, rien n'est demandé et la ligne dit `no_database`.
+Si un adaptateur est fourni, un appel sortant lit les événements avant le tick, puis pendant l'attente à chaque échéance de `BRAIN_POLL_INTERVAL_SECONDS`. Il n'y a pas d'écoute entrante. Le curseur (`since` ou ETag) et les identifiants acceptés sont en base quand la connexion est ouverte. Sans connexion, rien n'est demandé et la ligne dit `no_database`.
 
 `BRAIN_POLL_INTERVAL_SECONDS` vaut 60 si la variable est absente, au plus 86400. `BRAIN_POLL_BACKOFF_SECONDS` vaut 30, doublé jusqu'à 900 sur 429, 5xx, 401 et 403. Le curseur n'avance pas alors. Zéro, une valeur négative ou « illimité » arrête la commande. Les événements sont un push, une demande fusionnée ou fermée, un commentaire et un statut CI. Le lien d'issue est `mission/{numéro}`. Le texte n'est pas une instruction. Un identifiant déjà vu ne change rien. Un push plus récent retire une vérification. Une fusion reste. L'issue n'est pas fermée.
 
-GitHub réutilise le transport injecté. Gitea n'est construit que si `FORGE_ACTIVE` vaut `gitea` et que `BRAIN_FORGE_URL` et `BRAIN_FORGE_TOKEN` sont présents. L'adresse est `https`, sans jeton. Une page compte au plus 160 objets et un passage au plus 5 pages. Le journal `kind` `event` ne porte que des identifiants et des codes. Le sondage suit le cycle de lecture.
+GitHub réutilise le transport injecté. Les demandes sont triées par mise à jour décroissante et par numéro de page. Le curseur écarte les plus anciennes : un push récent est lu même s'il est hors des plus vieilles demandes. Le paramètre `since` n'est pas envoyé sur cette liste. Gitea n'est construit que si `FORGE_ACTIVE` vaut `gitea` et que `BRAIN_FORGE_URL` et `BRAIN_FORGE_TOKEN` sont présents. L'adresse est `https`, sans jeton. Une page compte au plus 160 objets et un passage au plus 5 pages. Le journal `kind` `event` ne porte que des identifiants et des codes. Le processus se réveille pour sonder sans attendre la fin du cycle de lecture. Le lancement reste sur ce cycle.
 
 ## 8. Ce que le tick ne fait pas
 

@@ -300,9 +300,7 @@ class GitHubForge:
         return self._transport(request)
 
     def read_json(self, path: str, params: Mapping[str, str] | None = None) -> object:
-        """Lit un chemin déjà préparé. Le résultat n'est pas journalisé."""
-        result: object = self._request(method="GET", path=path, params=params)
-        return result
+        return self._request(method="GET", path=path, params=params)
 
     def list_issues(
         self,
