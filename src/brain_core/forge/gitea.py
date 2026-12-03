@@ -17,6 +17,7 @@ from brain_core.forge.ports import (
     ForgeIssue,
     PullRequestResult,
     UnsupportedForgeOperationError,
+    parse_updated_at,
     validate_pull_request_branches,
 )
 from brain_core.forge.sync_key import parse_pr_metadata
@@ -68,6 +69,7 @@ def interpret_gitea_issue(raw: Mapping[str, Any]) -> ForgeIssue:
         labels=labels,
         is_pull_request=is_pull_request,
         pr_metadata=pr_metadata if is_pull_request else None,
+        updated_at=parse_updated_at(raw.get("updated_at")),
     )
 
 

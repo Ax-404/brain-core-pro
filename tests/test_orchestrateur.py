@@ -620,6 +620,8 @@ class TestAdapterAndBoundaries(unittest.TestCase):
             "datetime",
             "enum",
             "brain_core.contracts",
+            "brain_core.garde",
+            "uuid",
             "brain_core.harnais.errors",
             "brain_core.lecture",
             "brain_core.orchestrateur.boucle",
@@ -658,7 +660,7 @@ class TestAdapterAndBoundaries(unittest.TestCase):
         self.assertIn("`brain_core.orchestrateur`", text)
         self.assertIn("au plus une mission est active", text.lower())
         self.assertIn("ne ferme pas d'issue", text)
-        self.assertEqual(text.count("\n- "), 42)
+        self.assertEqual(text.count("\n- "), 44)
         self.assertEqual(
             list(brain_core.__all__),
             [

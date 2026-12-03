@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Protocol, Sequence, runtime_checkable
 
 from brain_core.forge.sync_key import PullRequestMetadata
@@ -18,6 +19,20 @@ class InvalidPullRequestError(ForgeError, ValueError):
 
 class UnsupportedForgeOperationError(ForgeError):
     """Levée lorsqu'une opération n'est pas autorisée sur l'adaptateur ciblé."""
+
+
+def parse_updated_at(value: object) -> datetime | None:
+    """Lit l'instant déjà présent sur l'issue, ou None s'il est absent."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip().replace("Z", "+00:00")
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed
 
 
 def validate_pull_request_branches(*, head: str, base: str) -> None:
@@ -48,6 +63,7 @@ class ForgeIssue:
     labels: tuple[str, ...] = ()
     is_pull_request: bool = False
     pr_metadata: PullRequestMetadata | None = None
+    updated_at: datetime | None = None
 
 
 @dataclass(frozen=True)

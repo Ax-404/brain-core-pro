@@ -24,6 +24,7 @@ from brain_core.forge.ports import (
     ForgeError,
     ForgeIssue,
     PullRequestResult,
+    parse_updated_at,
     validate_pull_request_branches,
 )
 
@@ -192,6 +193,7 @@ def _parse_github_issue(raw: Mapping[str, Any]) -> ForgeIssue:
         state=str(raw.get("state") or "open"),
         labels=labels,
         is_pull_request="pull_request" in raw,
+        updated_at=parse_updated_at(raw.get("updated_at")),
     )
 
 

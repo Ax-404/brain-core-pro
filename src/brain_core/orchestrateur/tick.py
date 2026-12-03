@@ -11,7 +11,9 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
+from uuid import uuid4
 
+from brain_core.garde import GuardDecision, IssueView, MemoryGuard
 from brain_core.contracts import (
     STOP_LABEL,
     ExecutionRequest,
@@ -188,6 +190,10 @@ class Orchestrateur:
         self._loop: OpenLoop | None = None
         self._finished: set[tuple[str, int]] = set()
         self._loaded = False
+        self._launch_claim: Callable[..., GuardDecision] | None = None
+        self._memory_guard: MemoryGuard | None = None
+        self._attempt = 0
+        self._process = uuid4().hex
 
     def __repr__(self) -> str:
         return f"Orchestrateur(repository={self._repository!r})"
@@ -196,8 +202,17 @@ class Orchestrateur:
     def active_mission(self) -> Mission | None:
         return self._active
 
+    def use_launch_guard(self, claim: object) -> None:
+        """Branche la trace de relance. Sans appel, la trace reste dans le processus."""
+        if not callable(claim):
+            raise InvalidOrchestrateurError(
+                "Le garde-fou de relance doit être appelable."
+            )
+        self._launch_claim = claim
+
     def tick(self, cycle: CycleReading | None = None) -> TickResult:
         """Consomme un cycle, ou en lit un seul, puis décide sans attendre."""
+        self._attempt += 1
         reading = cycle if cycle is not None else self._read_once()
         if not isinstance(reading, CycleReading):
             raise InvalidOrchestrateurError(
@@ -243,7 +258,8 @@ class Orchestrateur:
         selectable = tuple(
             mission for mission in eligible if _mission_key(mission) not in self._finished
         )
-        if not selectable:
+        chosen = self._selectable_launch(selectable, reading)
+        if chosen is None:
             self._active = None
             return TickResult(
                 read_at=reading.read_at,
@@ -252,7 +268,6 @@ class Orchestrateur:
                 waiting=(),
                 execution=None,
             )
-        chosen = selectable[0]
         loop = begin(chosen)
         self._remember(loop)
         return TickResult(
@@ -262,6 +277,33 @@ class Orchestrateur:
             waiting=_others(chosen, eligible),
             execution=None,
             phase=loop.phase,
+        )
+
+    def _selectable_launch(
+        self,
+        selectable: tuple[Mission, ...],
+        reading: CycleReading,
+    ) -> Mission | None:
+        for mission in selectable:
+            decision = self._claim(mission, reading)
+            if decision.outcome == "stopped":
+                return None
+            if decision.outcome == "launched":
+                return mission
+        return None
+
+    def _claim(self, mission: Mission, reading: CycleReading) -> GuardDecision:
+        claim = self._launch_claim
+        if claim is None:
+            if self._memory_guard is None:
+                self._memory_guard = MemoryGuard()
+            claim = self._memory_guard.claim
+        return claim(
+            repository=mission.issue.repository,
+            issue_number=mission.issue.number,
+            view=_issue_view(mission, reading),
+            now=reading.read_at,
+            attempt=f"{self._process}:{self._attempt}:{mission.issue.number}",
         )
 
     def _read_once(self) -> CycleReading:
@@ -377,6 +419,24 @@ class Orchestrateur:
                 raise InvalidOrchestrateurError(
                     "L'issue lue ne porte pas le dépôt du tick."
                 )
+
+
+def _issue_view(mission: Mission, reading: CycleReading) -> IssueView:
+    for item in reading.qualified:
+        if item.ref == mission.issue:
+            return IssueView(
+                title=item.title,
+                body=item.body,
+                state=item.state,
+                labels=item.labels,
+                updated_at=item.updated_at,
+            )
+    return IssueView(
+        title=mission.title,
+        body=mission.body,
+        state="open",
+        labels=mission.labels,
+    )
 
 
 def _blocks_launch(cycle: CycleReading) -> bool:
