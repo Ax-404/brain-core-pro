@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Protocol, Sequence, runtime_checkable
+from typing import Protocol, runtime_checkable
 
 from brain_core.forge.sync_key import PullRequestMetadata
 
@@ -33,6 +34,51 @@ def parse_updated_at(value: object) -> datetime | None:
     if parsed.tzinfo is None:
         return None
     return parsed
+
+
+def _login(value: object) -> str:
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    if isinstance(value, Mapping):
+        for key in ("login", "username"):
+            login = value.get(key)
+            if isinstance(login, str) and login.strip():
+                return login.strip()
+    return ""
+
+
+def _stamp(login: str, raw_time: object) -> tuple[str, datetime] | None:
+    acted_at = parse_updated_at(raw_time)
+    if not login or acted_at is None:
+        return None
+    return (login, acted_at)
+
+
+def actor_facts(raw: Mapping[str, object]) -> tuple[tuple[str, datetime], ...]:
+    """Acteur déjà nommé : ``created_at``, commentaire, ``closed_at`` ou événement."""
+    found: list[tuple[str, datetime]] = []
+    author = _stamp(_login(raw.get("user")) or _login(raw.get("author")), raw.get("created_at"))
+    if author is not None:
+        found.append(author)
+    closed = _stamp(_login(raw.get("closed_by")), raw.get("closed_at"))
+    if closed is not None:
+        found.append(closed)
+    if raw.get("actor") is not None and raw.get("event") is not None:
+        change = _stamp(_login(raw.get("actor")), raw.get("created_at"))
+        if change is not None:
+            found.append(change)
+    comments = raw.get("comments")
+    if isinstance(comments, list):
+        for item in comments:
+            if not isinstance(item, Mapping):
+                continue
+            comment = _stamp(
+                _login(item.get("user")) or _login(item.get("author")),
+                item.get("created_at"),
+            )
+            if comment is not None:
+                found.append(comment)
+    return tuple(found)
 
 
 def validate_pull_request_branches(*, head: str, base: str) -> None:
@@ -64,6 +110,7 @@ class ForgeIssue:
     is_pull_request: bool = False
     pr_metadata: PullRequestMetadata | None = None
     updated_at: datetime | None = None
+    actors: tuple[tuple[str, datetime], ...] = ()
 
 
 @dataclass(frozen=True)

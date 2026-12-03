@@ -1,22 +1,4 @@
-"""Garde-fou des relances.
-
-Un lancement est l'ouverture d'une boucle, avant l'appel de l'adaptateur.
-Au plus un lancement par issue tant qu'aucun événement humain n'est survenu
-depuis le dernier lancement enregistré. Un événement humain est un fait déjà
-visible sur l'issue lue par ``get_issue``, strictement postérieur à ce
-lancement, et dont l'acteur n'est pas ce service : modification du titre ou
-du corps, changement d'état (étiquette, fermeture, réouverture), ou
-``updated_at`` plus récent (un commentaire, sur GitHub comme sur Gitea, fait
-avancer cet instant). Ce service n'écrit ni commentaire, ni titre, ni corps,
-ni état, ni étiquette : il ne peut pas être l'acteur d'un de ces faits.
-Une issue qui reste simplement ouverte n'est pas un événement humain.
-
-Le délai minimal entre deux lancements de la même issue vaut 21600 secondes
-lorsque la valeur est absente. Le plafond compte les lancements d'un jour
-UTC, toutes issues confondues, et vaut 3 par défaut. Zéro, une valeur
-négative ou « illimité » est refusé. Il n'existe pas de drapeau pour
-désactiver le plafond.
-"""
+"""Garde-fou : acteur nommé, délai 21600 s, plafond 3 par jour UTC."""
 
 from __future__ import annotations
 
@@ -29,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 _LOG = logging.getLogger("brain_core.garde")
 DEFAULT_MIN_INTERVAL_SECONDS = 21600
 DEFAULT_DAILY_CAP = 3
+SERVICE_ACTOR = "brain-pro-dev-bot[bot]"
 MIN_ENV = "BRAIN_RELAUNCH_MIN_SECONDS"
 CAP_ENV = "BRAIN_RELAUNCH_DAILY_CAP"
 _UNLIMITED = frozenset(
@@ -37,16 +20,15 @@ _UNLIMITED = frozenset(
 
 
 class GuardConfigError(Exception):
-    """Valeur de garde-fou refusée."""
+    pass
 
 
 class GuardStoreError(Exception):
-    """Trace de relance illisible."""
+    pass
 
 
 @dataclass(frozen=True)
 class GuardConfig:
-    """Délai et plafond. Les deux sont des entiers strictement positifs."""
 
     min_interval_seconds: int = DEFAULT_MIN_INTERVAL_SECONDS
     daily_cap: int = DEFAULT_DAILY_CAP
@@ -58,13 +40,13 @@ class GuardConfig:
 
 @dataclass(frozen=True)
 class IssueView:
-    """Instantané visible par la lecture forge actuelle."""
 
     title: str
     body: str
     state: str
     labels: tuple[str, ...]
     updated_at: datetime | None = None
+    actors: tuple[tuple[str, datetime], ...] = ()
 
     def __post_init__(self) -> None:
         if (
@@ -84,7 +66,6 @@ class IssueView:
 
 @dataclass(frozen=True)
 class GuardRecord:
-    """Une décision déjà tracée."""
 
     repository: str
     issue_number: int
@@ -97,7 +78,6 @@ class GuardRecord:
 
 @dataclass(frozen=True)
 class GuardDecision:
-    """Décision de ce passage. ``launched`` est le seul lancement."""
 
     outcome: str
     reason: str
@@ -106,7 +86,6 @@ class GuardDecision:
 
 @dataclass(frozen=True)
 class GuardClaim:
-    """Demande d'un passage : dépôt, issue, instantané, instant et essai."""
 
     repository: str
     issue_number: int
@@ -116,7 +95,6 @@ class GuardClaim:
 
 
 def config_from_env(environ: Mapping[str, str]) -> GuardConfig:
-    """Lit le délai et le plafond. Une valeur absente ou vide garde le défaut."""
     return GuardConfig(
         min_interval_seconds=_configured_int(environ.get(MIN_ENV), default=DEFAULT_MIN_INTERVAL_SECONDS),
         daily_cap=_configured_int(environ.get(CAP_ENV), default=DEFAULT_DAILY_CAP),
@@ -124,7 +102,6 @@ def config_from_env(environ: Mapping[str, str]) -> GuardConfig:
 
 
 def log_start(config: GuardConfig) -> None:
-    """Journal de démarrage, sans secret et sans chemin."""
     _LOG.info(
         "event=demarrage delai_secondes=%s plafond_journalier=%s fuseau=UTC",
         config.min_interval_seconds,
@@ -133,24 +110,23 @@ def log_start(config: GuardConfig) -> None:
 
 
 def log_config_error() -> None:
-    """Journal d'une configuration refusée, sans reprendre la valeur."""
     _LOG.error("event=erreur reason=config_invalide")
 
 
-def human_event(previous: IssueView, current: IssueView) -> bool:
-    """Vrai si la lecture actuelle montre un fait postérieur à l'instantané."""
-    if (
-        previous.updated_at is not None
-        and current.updated_at is not None
-        and current.updated_at > previous.updated_at
-    ):
-        return True
-    return (
-        previous.title != current.title
-        or previous.body != current.body
-        or previous.state != current.state
-        or _label_key(previous.labels) != _label_key(current.labels)
-    )
+def log_no_database() -> None:
+    _LOG.error("event=arret reason=sans_base")
+
+
+def human_event(view: IssueView, *, launched_at: datetime) -> bool:
+    """Vrai si un acteur autre que le service a agi après le dernier lancement."""
+    if not isinstance(launched_at, datetime) or launched_at.tzinfo is None:
+        return False
+    for login, acted_at in view.actors:
+        if login.casefold() == SERVICE_ACTOR.casefold():
+            continue
+        if acted_at > launched_at:
+            return True
+    return False
 
 
 def evaluate(
@@ -174,7 +150,7 @@ def evaluate(
     last = _last_launch(records, claim.issue_number)
     if last is None:
         return _decision(claim.issue_number, "launched", "premier"), True
-    if not human_event(last.view, claim.view):
+    if not human_event(claim.view, launched_at=last.recorded_at):
         return _decision(claim.issue_number, "refused", "sans_evenement_humain"), True
     limit = last.recorded_at + timedelta(seconds=config.min_interval_seconds)
     if claim.now < limit:
@@ -183,7 +159,6 @@ def evaluate(
 
 
 class MemoryGuard:
-    """Trace en mémoire, partagée entre deux instances pour un redémarrage."""
 
     def __init__(
         self,
@@ -209,7 +184,6 @@ class MemoryGuard:
         now: datetime,
         attempt: str,
     ) -> GuardDecision:
-        """Enregistre au plus une décision pour cet essai, sous le verrou."""
         claim = GuardClaim(
             repository=repository,
             issue_number=issue_number,
@@ -291,7 +265,9 @@ def _replay(
 def _last_launch(records: tuple[GuardRecord, ...], issue_number: int) -> GuardRecord | None:
     found: GuardRecord | None = None
     for record in records:
-        if record.issue_number == issue_number and record.outcome == "launched":
+        if record.issue_number != issue_number or record.outcome != "launched":
+            continue
+        if found is None or record.recorded_at > found.recorded_at:
             found = record
     return found
 
@@ -306,8 +282,20 @@ def _utc_day(moment: datetime) -> tuple[datetime, datetime]:
     return start, start + timedelta(days=1)
 
 
-def _label_key(labels: tuple[str, ...]) -> tuple[str, ...]:
-    return tuple(sorted(labels))
+class ClosedGuard:
+    def claim(
+        self,
+        *,
+        repository: str,
+        issue_number: int,
+        view: IssueView,
+        now: datetime,
+        attempt: str,
+    ) -> GuardDecision:
+        del repository, view, now, attempt
+        decision = _decision(issue_number, "stopped", "sans_base")
+        _log_decision(decision)
+        return decision
 
 
 def _log_decision(decision: GuardDecision) -> None:

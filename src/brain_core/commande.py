@@ -40,10 +40,11 @@ from brain_core.forge.ports import Forge
 from brain_core.harnais import Authorization, HarnessExecutionAdapter
 from brain_core.harnais.transport import CursorTransport
 from brain_core.garde import (
+    ClosedGuard,
     GuardConfigError,
-    MemoryGuard,
     config_from_env,
     log_config_error,
+    log_no_database,
     log_start,
 )
 from brain_core.lecture import (
@@ -136,7 +137,7 @@ class LectureCommandResult:
 def _launch_guard(
     connection: ConnectionProtocol | None,
     environ: Mapping[str, str] | None,
-) -> MemoryGuard | PostgresLaunchGuard:
+) -> PostgresLaunchGuard | ClosedGuard:
     """Construit le garde-fou. Une valeur illisible arrête avant tout lancement."""
     if environ is None:
         environ = os.environ
@@ -147,7 +148,8 @@ def _launch_guard(
         raise InvalidLectureError("Le garde-fou de relance est illisible.") from None
     log_start(config)
     if connection is None:
-        return MemoryGuard(config)
+        log_no_database()
+        return ClosedGuard()
     return PostgresLaunchGuard(connection, config)
 
 

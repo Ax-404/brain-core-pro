@@ -10,14 +10,18 @@ from datetime import datetime, timedelta, timezone
 from brain_core.contracts import (
     DEFAULT_AUTHORIZED_AUTHOR,
     MISSION_GO_LABEL,
+    STOP_LABEL,
     ExecutionStatus,
 )
 from brain_core.forge.ports import ForgeIssue
+from brain_core.forge.github import GitHubForge
+from brain_core.forge.ports import actor_facts
 from brain_core.garde import (
     CAP_ENV,
     DEFAULT_DAILY_CAP,
     DEFAULT_MIN_INTERVAL_SECONDS,
     MIN_ENV,
+    SERVICE_ACTOR,
     GuardConfig,
     GuardConfigError,
     IssueView,
@@ -41,6 +45,7 @@ def _view(
     *,
     updated_at: datetime | None = None,
     state: str = "open",
+    actors: tuple[tuple[str, datetime], ...] = (),
 ) -> IssueView:
     return IssueView(
         title=title,
@@ -48,6 +53,18 @@ def _view(
         state=state,
         labels=(MISSION_GO_LABEL,),
         updated_at=updated_at,
+        actors=actors,
+    )
+
+
+def _ask(guard: object, attempt: str, *, number: int = 2, view: IssueView | None = None, now: datetime = WHEN):
+    claim = getattr(guard, "claim")
+    return claim(
+        repository=REPO,
+        issue_number=number,
+        view=_view() if view is None else view,
+        now=now,
+        attempt=attempt,
     )
 
 
@@ -145,6 +162,76 @@ class _Connection:
         return None
 
 
+class _Gate:
+    def __init__(self) -> None:
+        self.rows: list[tuple[object, ...]] = []
+        self.cv = threading.Condition()
+        self.busy = False
+        self.overlap = 0
+        self.peak = 0
+
+
+class _GateCursor:
+    def __init__(self, gate: _Gate) -> None:
+        self._gate = gate
+        self._rows: list[tuple[object, ...]] = []
+
+    def execute(self, query: str, params: object = None) -> None:
+        if "pg_advisory_xact_lock" in query:
+            with self._gate.cv:
+                while self._gate.busy:
+                    self._gate.cv.wait()
+                self._gate.busy = True
+                self._gate.overlap += 1
+                self._gate.peak = max(self._gate.peak, self._gate.overlap)
+            self._rows = []
+            return
+        if isinstance(params, tuple) and "INSERT INTO launch_guard" in query:
+            self._gate.rows.append(tuple(params[1:11]))
+            self._rows = []
+            return
+        rows = list(self._gate.rows)
+        if "ORDER BY recorded_at DESC" in query:
+            rows.sort(key=_recorded_at, reverse=True)
+        self._rows = rows
+
+    def fetchone(self) -> tuple[object, ...] | None:
+        return self._rows[0] if self._rows else None
+
+    def fetchall(self) -> list[tuple[object, ...]]:
+        return list(self._rows)
+
+    def close(self) -> None:
+        return None
+
+
+class _GateConnection:
+    def __init__(self, gate: _Gate) -> None:
+        self._gate = gate
+
+    def cursor(self) -> _GateCursor:
+        return _GateCursor(self._gate)
+
+    def commit(self) -> None:
+        with self._gate.cv:
+            self._gate.overlap = max(0, self._gate.overlap - 1)
+            self._gate.busy = False
+            self._gate.cv.notify_all()
+
+    def rollback(self) -> None:
+        self.commit()
+
+    def close(self) -> None:
+        return None
+
+
+def _recorded_at(item: tuple[object, ...]) -> datetime:
+    moment = item[3]
+    if isinstance(moment, datetime):
+        return moment
+    raise AssertionError("horodatage")
+
+
 class TestGuardRules(unittest.TestCase):
     def test_absent_values_use_the_prudent_defaults(self) -> None:
         config = config_from_env({})
@@ -224,44 +311,25 @@ class TestGuardRules(unittest.TestCase):
 
     def test_delay_not_elapsed_is_a_refusal(self) -> None:
         guard = MemoryGuard()
-        guard.claim(
-            repository=REPO,
-            issue_number=2,
-            view=_view(updated_at=WHEN),
-            now=WHEN,
-            attempt="1",
-        )
-        changed = _view(title="Titre revu", updated_at=WHEN + timedelta(seconds=1))
-        decision = guard.claim(
-            repository=REPO,
-            issue_number=2,
-            view=changed,
-            now=WHEN + timedelta(seconds=10),
-            attempt="2",
-        )
-        self.assertEqual(decision.outcome, "refused")
-        self.assertEqual(decision.reason, "delai_non_ecoule")
-        self.assertTrue(human_event(_view(updated_at=WHEN), changed))
-        self.assertFalse(human_event(_view(), _view()))
+        _ask(guard, "1", view=_view(updated_at=WHEN))
+        nudged = _view(title="Titre revu", updated_at=WHEN + timedelta(seconds=1))
+        untouched = _ask(guard, "2", view=nudged, now=WHEN + timedelta(seconds=10))
+        self.assertEqual(untouched.reason, "sans_evenement_humain")
+        human = _view(actors=((DEFAULT_AUTHORIZED_AUTHOR, WHEN + timedelta(seconds=1)),))
+        service = _view(actors=((SERVICE_ACTOR, WHEN + timedelta(seconds=1)),))
+        self.assertFalse(human_event(nudged, launched_at=WHEN))
+        self.assertFalse(human_event(service, launched_at=WHEN))
+        self.assertTrue(human_event(human, launched_at=WHEN))
+        delayed = _ask(guard, "3", view=human, now=WHEN + timedelta(seconds=10))
+        self.assertEqual(delayed.outcome, "refused")
+        self.assertEqual(delayed.reason, "delai_non_ecoule")
 
     def test_daily_cap_stops_and_is_traced(self) -> None:
         guard = MemoryGuard(GuardConfig(daily_cap=3))
         for number in (1, 2, 3):
-            decision = guard.claim(
-                repository=REPO,
-                issue_number=number,
-                view=_view(),
-                now=WHEN,
-                attempt=f"n{number}",
-            )
+            decision = _ask(guard, f"n{number}", number=number)
             self.assertEqual(decision.outcome, "launched")
-        stopped = guard.claim(
-            repository=REPO,
-            issue_number=4,
-            view=_view(),
-            now=WHEN,
-            attempt="n4",
-        )
+        stopped = _ask(guard, "n4", number=4)
         self.assertEqual(stopped.outcome, "stopped")
         self.assertEqual(stopped.reason, "plafond_journalier")
         self.assertEqual(
@@ -272,21 +340,9 @@ class TestGuardRules(unittest.TestCase):
     def test_restart_keeps_the_counter(self) -> None:
         config = GuardConfig()
         first = MemoryGuard(config)
-        first.claim(
-            repository=REPO,
-            issue_number=2,
-            view=_view(),
-            now=WHEN,
-            attempt="1",
-        )
+        _ask(first, "1")
         restarted = MemoryGuard(config, records=first.records)
-        decision = restarted.claim(
-            repository=REPO,
-            issue_number=2,
-            view=_view(),
-            now=WHEN + timedelta(hours=7),
-            attempt="2",
-        )
+        decision = _ask(restarted, "2", now=WHEN + timedelta(hours=7))
         self.assertEqual(decision.outcome, "refused")
         self.assertEqual(
             sum(1 for item in restarted.records if item.outcome == "launched"),
@@ -319,13 +375,7 @@ class TestGuardRules(unittest.TestCase):
 
         def worker(attempt: str) -> None:
             barrier.wait()
-            decision = guard.claim(
-                repository=REPO,
-                issue_number=8,
-                view=_view(),
-                now=WHEN,
-                attempt=attempt,
-                )
+            decision = _ask(guard, attempt, number=8)
             with gate:
                 found.append(decision.outcome)
 
@@ -346,13 +396,7 @@ class TestGuardRules(unittest.TestCase):
     def test_decision_log_omits_the_issue_body(self) -> None:
         guard = MemoryGuard()
         with self.assertLogs("brain_core.garde", level="INFO") as captured:
-            guard.claim(
-                repository=REPO,
-                issue_number=2,
-                view=_view(),
-                now=WHEN,
-                attempt="journal",
-            )
+            _ask(guard, "journal")
         text = "\n".join(captured.output)
         self.assertIn("event=decision", text)
         self.assertIn("outcome=launched", text)
@@ -375,16 +419,126 @@ class TestGuardRules(unittest.TestCase):
         )
         connection = _Connection([[], [row]])
         guard = PostgresLaunchGuard(connection, GuardConfig())
-        decision = guard.claim(
-            repository=REPO,
-            issue_number=2,
-            view=_view(),
-            now=WHEN + timedelta(hours=7),
-            attempt="2:2",
-        )
+        decision = _ask(guard, "2:2", now=WHEN + timedelta(hours=7))
         self.assertEqual(decision.outcome, "refused")
         self.assertEqual(decision.reason, "sans_evenement_humain")
         inserted = [params for query, params in connection.queries if "INSERT INTO launch_guard" in query]
         self.assertEqual(len(inserted), 1)
         self.assertEqual(inserted[0][2], "refused")
         self.assertNotIn(BODY, " ".join(query for query, _params in connection.queries if "event=" in query))
+
+    def test_an_old_row_reopens_neither_event_nor_delay(self) -> None:
+        newer = (
+            2, "launched", "premier", WHEN, "open", "Titre", BODY, [MISSION_GO_LABEL], None, "recent",
+        )
+        older = (
+            2, "launched", "premier", WHEN - timedelta(days=2), "open", "Ancien", BODY,
+            [MISSION_GO_LABEL], None, "ancien",
+        )
+        delayed = _Connection([[], [newer, older]])
+        delay = _ask(
+            PostgresLaunchGuard(delayed, GuardConfig()),
+            "delai",
+            view=_view(actors=((DEFAULT_AUTHORIZED_AUTHOR, WHEN + timedelta(seconds=1)),)),
+            now=WHEN + timedelta(seconds=10),
+        )
+        self.assertEqual(delay.reason, "delai_non_ecoule")
+        self.assertIn("ORDER BY recorded_at DESC", delayed.queries[1][0])
+        event = _Connection([[], [newer, older]])
+        missed = _ask(
+            PostgresLaunchGuard(event, GuardConfig()),
+            "evt",
+            view=_view(actors=((DEFAULT_AUTHORIZED_AUTHOR, WHEN - timedelta(hours=1)),)),
+            now=WHEN + timedelta(seconds=10),
+        )
+        self.assertEqual(missed.reason, "sans_evenement_humain")
+
+    def test_github_payload_names_the_actor_without_using_updated_at(self) -> None:
+        created = "2026-12-03T08:00:00Z"
+        payload = {
+            "number": 26,
+            "title": "T",
+            "body": "",
+            "state": "open",
+            "user": {"login": DEFAULT_AUTHORIZED_AUTHOR},
+            "created_at": created,
+            "updated_at": "2026-12-03T12:00:00Z",
+            "closed_by": {"login": DEFAULT_AUTHORIZED_AUTHOR},
+            "closed_at": "2026-12-03T11:40:00Z",
+            "comments": [
+                {"user": {"login": SERVICE_ACTOR}, "created_at": "2026-12-03T11:00:00Z"},
+                {"user": {"login": DEFAULT_AUTHORIZED_AUTHOR}, "created_at": "2026-12-03T11:30:00Z"},
+            ],
+        }
+        issue = GitHubForge(
+            owner="Ax-404",
+            repo="exemple",
+            transport=lambda _request: payload,
+            token="jeton-factice",
+        ).get_issue(26)
+        moments = {stamp for _login, stamp in issue.actors}
+        self.assertNotIn(datetime(2026, 12, 3, 12, tzinfo=timezone.utc), moments)
+        self.assertIn((DEFAULT_AUTHORIZED_AUTHOR, datetime(2026, 12, 3, 8, tzinfo=timezone.utc)), issue.actors)
+        self.assertIn((SERVICE_ACTOR, datetime(2026, 12, 3, 11, tzinfo=timezone.utc)), issue.actors)
+        change = actor_facts(
+            {"event": "labeled", "actor": {"login": DEFAULT_AUTHORIZED_AUTHOR}, "created_at": "2026-12-03T11:50:00Z"}
+        )
+        self.assertEqual(change, ((DEFAULT_AUTHORIZED_AUTHOR, datetime(2026, 12, 3, 11, 50, tzinfo=timezone.utc)),))
+
+    def test_without_a_database_reading_continues_and_launch_stops(self) -> None:
+        opened = _issue(2)
+        stopped = ForgeIssue(9, "Stop", "arret", DEFAULT_AUTHORIZED_AUTHOR, labels=(STOP_LABEL,))
+
+        class _Forge:
+            def __init__(self) -> None:
+                self.reads = 0
+
+            def list_issues(self, *, state: str = "open", labels: Sequence[str] | None = None) -> list[ForgeIssue]:
+                del state, labels
+                self.reads += 1
+                return [opened] if self.reads == 1 else [stopped]
+
+            def get_issue(self, number: int) -> ForgeIssue:
+                return opened if number == 2 else stopped
+
+        class _Adapter:
+            calls = 0
+
+            def execute(self, request: object) -> object:
+                del request
+                self.calls += 1
+                raise AssertionError("lancement")
+
+        forge = _Forge()
+        adapter = _Adapter()
+        with self.assertLogs("brain_core.garde", level="INFO") as captured:
+            result = run(forge, repository=REPO, clock=FixedClock(), sleep=lambda _duration: None, adapter=adapter)
+        self.assertEqual(adapter.calls, 0)
+        self.assertGreaterEqual(forge.reads, 2)
+        self.assertIsNone(result.ticks[0].phase)
+        self.assertIn("reason=sans_base", "\n".join(captured.output))
+        self.assertNotIn(BODY, "\n".join(captured.output))
+
+    def test_two_transactions_launch_once_and_record_the_ceiling(self) -> None:
+        gate = _Gate()
+        guard = PostgresLaunchGuard(_GateConnection(gate), GuardConfig(daily_cap=1))
+        barrier = threading.Barrier(2)
+        found: list[str] = []
+        lock = threading.Lock()
+
+        def worker(number: int) -> None:
+            barrier.wait()
+            decision = _ask(guard, f"tx-{number}", number=number)
+            with lock:
+                found.append(decision.reason)
+
+        threads = [threading.Thread(target=worker, args=(number,)) for number in (1, 2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=5)
+            self.assertFalse(thread.is_alive())
+        self.assertEqual(gate.peak, 1)
+        self.assertEqual(sorted(found), ["plafond_journalier", "premier"])
+        self.assertEqual(sum(1 for row in gate.rows if row[1] == "launched"), 1)
+        self.assertEqual(sum(1 for row in gate.rows if row[1] == "stopped"), 1)

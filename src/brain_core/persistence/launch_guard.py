@@ -27,7 +27,8 @@ _READ = (
     "SELECT issue_number, outcome, reason, recorded_at, issue_state, title, body, "
     "labels, updated_at, attempt FROM launch_guard WHERE repository = %s AND ("
     "issue_number = %s OR attempt = %s OR ("
-    "outcome = 'launched' AND recorded_at >= %s AND recorded_at < %s))"
+    "outcome = 'launched' AND recorded_at >= %s AND recorded_at < %s)) "
+    "ORDER BY recorded_at DESC"
 )
 _INSERT = (
     "INSERT INTO launch_guard ("

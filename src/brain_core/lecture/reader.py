@@ -53,6 +53,7 @@ class QualifiedIssue:
     decision: MissionDecision
     state: str = "open"
     updated_at: datetime | None = None
+    actors: tuple[tuple[str, datetime], ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.ref, IssueRef):
@@ -320,6 +321,7 @@ def _qualify(
         decision=decision,
         state=issue.state,
         updated_at=issue.updated_at,
+        actors=issue.actors,
     )
 
 

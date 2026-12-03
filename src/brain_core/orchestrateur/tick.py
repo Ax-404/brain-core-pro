@@ -430,6 +430,7 @@ def _issue_view(mission: Mission, reading: CycleReading) -> IssueView:
                 state=item.state,
                 labels=item.labels,
                 updated_at=item.updated_at,
+                actors=item.actors,
             )
     return IssueView(
         title=mission.title,
