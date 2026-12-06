@@ -1,0 +1,196 @@
+"""Environnement courant : staging ou prod, hors réseau."""
+
+from __future__ import annotations
+
+import json
+import unittest
+from datetime import datetime, timezone
+
+from brain_core.commande import main, run
+from brain_core.environnement import (
+    CODES,
+    ENV_VAR,
+    ProjectEnvError,
+    ProjectLine,
+    apply,
+    decide,
+    environment_from_env,
+)
+from brain_core.lecture import InvalidLectureError
+from brain_core.persistence.project_store import PostgresProjectStore
+
+
+WHEN = datetime(2026, 12, 6, tzinfo=timezone.utc)
+LATER = datetime(2026, 12, 7, tzinfo=timezone.utc)
+REPO = "exemple/depot"
+HOSTILE = "https://example.invalid/secret"
+MISSING = CODES - {"migrations_listed"}
+
+
+class _Row:
+    def __init__(self, conn: _Conn) -> None:
+        self._conn = conn
+        self._found: tuple[object, ...] | None = None
+
+    def execute(self, query: str, params: object = None) -> None:
+        if query.startswith("SELECT"):
+            self._found = self._conn.row
+            return
+        if query.startswith("INSERT") and isinstance(params, tuple):
+            self._conn.row = (params[1], params[2], params[3])
+            self._conn.writes += 1
+            self._found = None
+
+    def fetchone(self) -> tuple[object, ...] | None:
+        return self._found
+
+    def fetchall(self) -> list[tuple[object, ...]]:
+        return []
+
+    def close(self) -> None:
+        return None
+
+
+class _Conn:
+    def __init__(self) -> None:
+        self.row: tuple[object, ...] | None = None
+        self.writes = 0
+
+    def cursor(self) -> _Row:
+        return _Row(self)
+
+    def commit(self) -> None:
+        return None
+
+    def rollback(self) -> None:
+        return None
+
+    def close(self) -> None:
+        return None
+
+
+class _Silent:
+    def cursor(self) -> object:
+        raise AssertionError("cursor")
+
+    def commit(self) -> None:
+        raise AssertionError("commit")
+
+    def rollback(self) -> None:
+        return None
+
+    def close(self) -> None:
+        return None
+
+
+class _Forge:
+    def list_issues(self, **kwargs: object) -> list[object]:
+        raise AssertionError("list")
+
+
+class _Spy:
+    def load(self, repository: str) -> ProjectLine | None:
+        raise AssertionError(repository)
+
+    def save(self, line: ProjectLine) -> None:
+        raise AssertionError(line.environment)
+
+
+def _rows(output: list[str]) -> list[dict[str, object]]:
+    return [json.loads(line[line.index("{") :]) for line in output]
+
+
+class TestEnvironmentDecision(unittest.TestCase):
+    def test_absent_or_empty_means_staging_and_other_values_are_unknown(self) -> None:
+        self.assertEqual(environment_from_env({}), "staging")
+        self.assertEqual(environment_from_env({ENV_VAR: "  "}), "staging")
+        self.assertEqual(environment_from_env({ENV_VAR: "prod"}), "prod")
+        with self.assertRaises(ProjectEnvError) as caught:
+            environment_from_env({ENV_VAR: HOSTILE})
+        self.assertNotIn("example.invalid", str(caught.exception))
+
+    def test_forbidden_incomplete_and_same_environment(self) -> None:
+        forbidden = decide(HOSTILE, "prod", CODES)
+        incomplete = decide("staging", "prod", MISSING)
+        same = decide("prod", "prod", CODES)
+        self.assertEqual((forbidden.decision, forbidden.reason, forbidden.persist), ("refused", "forbidden", False))
+        self.assertEqual(forbidden.environment, "")
+        self.assertIs(forbidden.deploys, False)
+        self.assertEqual(
+            (incomplete.decision, incomplete.reason, incomplete.environment, incomplete.persist),
+            ("refused", "promotion_incomplete", "staging", False),
+        )
+        self.assertEqual((same.decision, same.reason, same.persist), ("unchanged", "unchanged", False))
+
+
+class TestEnvironmentStore(unittest.TestCase):
+    def test_promotion_idempotence_rollback_and_restart(self) -> None:
+        conn = _Conn()
+        store = PostgresProjectStore(conn)
+        with self.assertLogs("brain_core.cycle_journal", level="INFO") as captured:
+            refused = apply(store, REPO, "prod", MISSING, WHEN)
+            accepted = apply(store, REPO, "prod", CODES, WHEN)
+            again = apply(store, REPO, "prod", CODES, LATER)
+        self.assertEqual(refused.reason, "promotion_incomplete")
+        self.assertEqual((accepted.decision, accepted.reason, accepted.deploys), ("accepted", "promotion", False))
+        self.assertEqual((again.decision, again.reason), ("unchanged", "unchanged"))
+        self.assertEqual(conn.writes, 1)
+        fresh = PostgresProjectStore(conn)
+        line = fresh.load(REPO)
+        assert line is not None
+        self.assertEqual((line.environment, line.reason, line.recorded_at), ("prod", "promotion", WHEN))
+        rolled = apply(fresh, REPO, "staging", (), LATER)
+        self.assertEqual((rolled.decision, rolled.reason, rolled.environment), ("accepted", "rollback", "staging"))
+        reread = PostgresProjectStore(conn).load(REPO)
+        assert reread is not None
+        self.assertEqual((reread.environment, reread.reason, reread.recorded_at), ("staging", "rollback", LATER))
+        self.assertEqual(conn.writes, 2)
+        text = "\n".join(captured.output)
+        self.assertNotIn(HOSTILE, text)
+        self.assertEqual(
+            [(row["decision"], row["reason"]) for row in _rows(captured.output)],
+            [("refused", "promotion_incomplete"), ("accepted", "promotion"), ("unchanged", "unchanged")],
+        )
+
+    def test_unknown_request_does_not_touch_the_store(self) -> None:
+        with self.assertLogs("brain_core.cycle_journal", level="INFO") as captured:
+            decision = apply(_Spy(), REPO, HOSTILE, CODES, WHEN)
+        self.assertEqual(decision.decision, "refused")
+        self.assertEqual(decision.reason, "unknown")
+        self.assertIs(decision.persist, False)
+        self.assertIs(decision.deploys, False)
+        text = "\n".join(captured.output)
+        self.assertNotIn("example.invalid", text)
+        self.assertNotIn("https://", text)
+        self.assertEqual(_rows(captured.output)[0]["reason"], "unknown")
+
+    def test_a_stored_foreign_value_is_forbidden_and_not_echoed(self) -> None:
+        conn = _Conn()
+        conn.row = (HOSTILE, WHEN, "promotion")
+        decision = apply(PostgresProjectStore(conn), REPO, "prod", CODES, LATER)
+        self.assertEqual((decision.decision, decision.reason, decision.persist), ("refused", "forbidden", False))
+        self.assertEqual(conn.writes, 0)
+        self.assertEqual(conn.row[0], HOSTILE)
+
+
+class TestEnvironmentStartup(unittest.TestCase):
+    def test_run_refuses_before_any_write(self) -> None:
+        with self.assertLogs("brain_core.cycle_journal", level="INFO") as captured:
+            with self.assertRaises(InvalidLectureError):
+                run(
+                    _Forge(),
+                    repository=REPO,
+                    environ={ENV_VAR: HOSTILE},
+                    connection=_Silent(),
+                    sleep=lambda _duration: None,
+                )
+        text = "\n".join(captured.output)
+        self.assertNotIn("example.invalid", text)
+        self.assertEqual(_rows(captured.output)[0]["reason"], "unknown")
+
+    def test_main_exits_before_the_connection(self) -> None:
+        with self.assertLogs("brain_core.cycle_journal", level="INFO") as captured:
+            with self.assertRaises(SystemExit) as caught:
+                main(object(), repository=REPO, environ={ENV_VAR: "hors-liste"}, connection=_Silent())
+        self.assertEqual(caught.exception.code, 2)
+        self.assertNotIn("hors-liste", "\n".join(captured.output))

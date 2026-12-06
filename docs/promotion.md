@@ -22,6 +22,9 @@ Les migrations appliquées sont exactement les paires de `src/brain_core/persist
 - `0006_loop_runtime`
 - `0007_launch_guard`
 - `0008_poll_cursor`
+- `0009_project_environment`
+
+Ces quatre constats sont aussi des codes déjà observés : `ci_green`, `verification_ok`, `cycle_summary`, `migrations_listed`. Le passage ne les redécouvre pas.
 
 `schema_migrations` porte ces versions et l'empreinte du script de montée. Une version absente, un trou, une paire incomplète ou une empreinte différente arrête le passage. Le nom de la variable de connexion est `BRAIN_CORE_DATABASE_URL`. Sa valeur n'est pas écrite ici.
 
@@ -50,3 +53,13 @@ Si le schéma doit reculer, la descente suit l'ordre inverse par `MigrationRunne
 ## 5. Où tracer
 
 La trace est le message d'Axel dans le chat d'Infra. Il porte le commit de `main`, le constat des prérequis, le oui de production, puis, en cas de retour, la décision et les versions descendues. Il ne porte ni secret, ni jeton, ni valeur de `BRAIN_CORE_DATABASE_URL`, ni adresse, ni hôte, ni nom de machine.
+
+## 6. Environnement courant
+
+Un projet est le dépôt `owner/name`. Un seul environnement courant : `staging` ou `prod`. `BRAIN_PROJECT_ENV` vaut `staging` si elle est absente ou vide. Toute autre valeur est refusée, code `unknown`, avant toute écriture. La valeur refusée n'est pas recopiée.
+
+La migration `0009_project_environment` garde une ligne par dépôt : `repository`, `environment`, `recorded_at`, `reason`.
+
+`staging` vers `prod` exige les quatre codes. Il en manque un : refus `promotion_incomplete`, la ligne ne change pas. La raison enregistrée d'un passage accepté est `promotion`. `prod` vers `staging` est autorisé et tracé, raison `rollback`. Le même environnement est idempotent : aucune nouvelle ligne, raison `unchanged`. Toute autre transition est refusée, code `forbidden`.
+
+Aucune décision ne déploie. Aucun appel de forge ne déploie. `deploys` reste faux. Chaque décision est une ligne `kind` `environment` du journal `brain_core.cycle_journal` : identifiants et codes seulement. Cette ligne ne remplace pas le message du chat d'Infra.

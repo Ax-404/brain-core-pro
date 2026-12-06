@@ -40,7 +40,8 @@ from brain_core.forge.github import (
 from brain_core.forge.ports import Forge
 from brain_core.harnais import Authorization, HarnessExecutionAdapter
 from brain_core.harnais.transport import CursorTransport
-from brain_core.cycle_journal import write_cycle, write_events
+from brain_core.cycle_journal import write_cycle, write_environment, write_events
+from brain_core.environnement import ProjectEnvError, environment_from_env
 from brain_core.garde import (
     ClosedGuard,
     GuardConfigError,
@@ -187,6 +188,9 @@ def run(
     tick. Tant que l'action code est A0, l'adaptateur n'est pas appelé.
     Sans connexion, aucune base n'est ouverte.
     """
+    source = os.environ if environ is None else environ
+    if not _project_environment_known(source, repository):
+        raise InvalidLectureError("L'environnement du projet est inconnu.")
     pause = DEFAULT_READ_INTERVAL if interval is None else interval
     if not isinstance(pause, timedelta) or pause <= timedelta(0):
         raise InvalidLectureError(
@@ -365,6 +369,8 @@ def main(
         transport=transport,
     )
     env = os.environ if environ is None else environ
+    if not _project_environment_known(env, repository_name):
+        raise SystemExit(2)
     owned = False
     opened = connection
     try:
@@ -588,6 +594,22 @@ def _merge_closed(live: dict[int, str], extra: dict[int, str]) -> dict[int, str]
         if reason == "merged" or number not in merged:
             merged[number] = reason
     return merged
+
+
+def _project_environment_known(environ: Mapping[str, str], repository: str) -> bool:
+    """Refuse une valeur hors staging|prod avant toute écriture."""
+    try:
+        environment_from_env(environ)
+    except ProjectEnvError:
+        write_environment(
+            repository=repository,
+            decision="refused",
+            reason="unknown",
+            environment="",
+            read_at=datetime.now(timezone.utc),
+        )
+        return False
+    return True
 
 
 def _moment(clock: Callable[[], datetime] | None) -> datetime:
