@@ -56,4 +56,4 @@ GitHub réutilise le transport injecté. Les demandes sont triées par mise à j
 
 ## 8. Ce que le tick ne fait pas
 
-Le tick ne fusionne pas, ne déploie pas, n'ajoute pas de commentaire et ne ferme pas d'issue. La clôture est refusée sans vérification et ne ferme pas l'issue. Il n'ouvre aucun serveur et n'écrit rien sur la forge. Le passage de staging à la production est décrit dans `docs/promotion.md`. Le tick n'en exécute aucune étape.
+Le tick ne fusionne pas, ne déploie pas, n'ajoute pas de commentaire et ne ferme pas d'issue. La clôture est refusée sans vérification et ne ferme pas l'issue. Il n'ouvre aucun serveur et n'écrit rien sur la forge. Le passage de staging à la production, l'environnement courant `staging` ou `prod`, et les codes déjà constatés sont décrits dans `docs/promotion.md`. Le tick n'en exécute aucune étape. `deploys` reste faux.

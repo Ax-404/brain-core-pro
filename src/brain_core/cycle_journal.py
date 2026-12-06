@@ -186,6 +186,35 @@ def _emit(payload: dict[str, object]) -> None:
     _LOG.info("%s", json.dumps(payload, ensure_ascii=True, sort_keys=True, separators=(",", ":")))
 
 
+_ENV_DECISION = frozenset({"accepted", "refused", "unchanged"})
+_ENV_REASON = frozenset(
+    {"promotion", "promotion_incomplete", "rollback", "unchanged", "forbidden", "unknown"}
+)
+
+
+def write_environment(
+    *,
+    repository: str,
+    decision: str,
+    reason: str,
+    environment: str,
+    read_at: datetime,
+) -> None:
+    """Une décision d'environnement : identifiants et codes, rien d'autre."""
+    if decision not in _ENV_DECISION or reason not in _ENV_REASON:
+        return
+    payload: dict[str, object] = {
+        "kind": "environment",
+        "ts": _stamp(read_at),
+        "repository": _repository(repository),
+        "decision": decision,
+        "reason": reason,
+    }
+    if environment in {"staging", "prod"}:
+        payload["environment"] = environment
+    _emit(payload)
+
+
 _EVENT_CODE = re.compile(r"^[a-z_]{1,32}$")
 _EVENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$")
 
