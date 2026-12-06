@@ -38,6 +38,7 @@ La fin de la contrainte ramène le palier effectif au plus bas des plafonds enco
 
 - Un acteur `agent` est toujours refusé (`agent_cannot_merge`), même avec un oui écrit.
 - Une demande `automatic=True` est toujours refusée (`automatic_merge_forbidden`).
+- Lorsque `merge` est `A2`, le garde-fou appelle le constat des conditions. Une condition manquante refuse l'automatisme. `merges_automatically` reste faux.
 - `agent_may_merge` et `merges_automatically` valent toujours faux.
 - Un acteur `owner` n'est pas refusé par ce garde-fou seulement s'il présente un oui écrit et que la demande n'est pas automatique. La décision n'accomplit pas la fusion.
 

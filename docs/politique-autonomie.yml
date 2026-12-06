@@ -14,6 +14,8 @@ mission_launch: A0
 # La fusion humaine reste à Axel. deploy, approve, policy_change, scope_change,
 # mission_launch et issue restent A0. code reste A1. palier_par_defaut reste A0.
 # auto_merge reste false : ce texte autorise la politique et ne fusionne pas.
+# Le parseur, le garde-fou et la commande appliquent ces conditions.
+# Une condition manquante refuse l'automatisme. merges reste faux.
 # Conditions cumulatives, toutes obligatoires :
 # aucun fichier de gouvernance touché (politique d'autonomie, faits durables,
 # workflows CI, ruleset, docs de gouvernance) ;

@@ -772,6 +772,33 @@ class TestLectureCommand(unittest.TestCase):
         self.assertEqual(log, ["list", "get"])
         self.assertEqual(adapter.calls, 0)
 
+    def test_merge_a2_refuses_automation_when_the_switch_is_absent(self) -> None:
+        log: list[object] = []
+        hidden = "valeur-qui-ne-doit-pas-sortir"
+        result = run(
+            ScriptedForge([[_issue(1, (MISSION_GO_LABEL,))]], log),
+            repository=REPO,
+            environ={"BRAIN_AUTO_MERGE": hidden},
+            clock=FixedClock(),
+            sleep=_sleep(log),
+            policy_text=_policy(code="A0").replace("merge: A0\n", "merge: A2\n"),
+        )
+        self.assertTrue(result.prepared)
+        self.assertFalse(result.launched)
+        self.assertIs(result.merges, False)
+        self.assertIn("switch_refused", result.automation_reasons)
+        self.assertNotIn(hidden, " ".join(result.automation_reasons))
+        absent = run(
+            ScriptedForge([[_issue(2, (MISSION_GO_LABEL,))]], log),
+            repository=REPO,
+            environ={},
+            clock=FixedClock(),
+            sleep=_sleep(log),
+            policy_text=_policy(code="A0").replace("merge: A0\n", "merge: A2\n"),
+        )
+        self.assertIs(absent.merges, False)
+        self.assertIn("switch_absent", absent.automation_reasons)
+
     def test_policy_is_read_from_the_checkout_and_from_a_package_without_docs(self) -> None:
         expected = (ROOT / "docs" / "politique-autonomie.yml").read_text(encoding="utf-8")
         self.assertEqual(commande._default_policy_text(), expected)

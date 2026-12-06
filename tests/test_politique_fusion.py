@@ -6,7 +6,13 @@ import ast
 import unittest
 from pathlib import Path
 
-from brain_core.autonomy import AutonomyLevel, parse_policy
+from brain_core.autonomy import (
+    ActorRole,
+    AutonomyLevel,
+    MergeActor,
+    evaluate_merge_guard,
+    parse_policy,
+)
 from brain_core.politique_fusion import (
     ACTOR,
     SWITCH_NAME,
@@ -98,6 +104,11 @@ class TestFusionPolicy(unittest.TestCase):
         self.assertIs(policy.level_for("merge"), AutonomyLevel.A2)
         self.assertIs(policy.level_for("code"), AutonomyLevel.A1)
         self.assertIs(policy.level_for("deploy"), AutonomyLevel.A0)
+        self.assertIs(policy.merges, False)
+        self.assertIn("switch_absent", policy.automation_reasons)
+        self.assertIn("ci_red", policy.automation_reasons)
+        self.assertIn("verdict_absent", policy.automation_reasons)
+        self.assertIn("branch_behind", policy.automation_reasons)
 
     def test_governance_file_refuses(self) -> None:
         paths = (
@@ -109,6 +120,14 @@ class TestFusionPolicy(unittest.TestCase):
             ".github/rulesets/main.json",
             "docs/politique.md",
             "./docs/autonomie.md",
+            "docs/foo/../politique-autonomie.yml",
+            "docs/./politique-autonomie.yml",
+            "docs/politique-autonomie.yml ",
+            " docs/faits-durables.md",
+            "docs//regles-anti-slop.yml",
+            "src/brain_core/../../.github/workflows/ci.yml",
+            "./scripts/ci/./scan_secrets.py",
+            "foo/../ruleset.yml",
         )
         for path in paths:
             with self.subTest(path=path):
@@ -116,6 +135,55 @@ class TestFusionPolicy(unittest.TestCase):
                 self.assertIn("governance_touched", decision.reasons)
                 self.assertIs(decision.merges, False)
                 self.assertIs(decision.conditions_met, False)
+
+    def test_disguised_governance_path_blocks_a_ready_request(self) -> None:
+        disguised = (
+            "docs/foo/../politique-autonomie.yml ",
+            "docs/./faits-durables.md",
+            "src/../.github/workflows/ci.yml",
+            "docs/politique.md/../politique-autonomie.yml",
+        )
+        for path in disguised:
+            with self.subTest(path=path):
+                decision = evaluate_fusion_policy(_request(paths=(path,)))
+                self.assertIn("governance_touched", decision.reasons)
+                self.assertIs(decision.conditions_met, False)
+                self.assertIs(decision.merges, False)
+        plain = evaluate_fusion_policy(_request(paths=("src/brain_core/lecture.py",)))
+        self.assertNotIn("governance_touched", plain.reasons)
+
+    def test_loaded_policy_and_guard_refuse_without_merging(self) -> None:
+        policy = parse_policy((ROOT / "docs" / "politique-autonomie.yml").read_text(encoding="utf-8"))
+        self.assertIs(policy.merges, False)
+        self.assertTrue(policy.automation_reasons)
+        agent = MergeActor(role=ActorRole.AGENT, name="Agent Git CI")
+        automatic = evaluate_merge_guard(agent, automatic=True, policy=policy)
+        self.assertFalse(automatic.allowed)
+        self.assertIs(automatic.merges_automatically, False)
+        self.assertIn("automatic_merge_forbidden", automatic.reasons)
+        self.assertIn("switch_absent", automatic.reasons)
+        self.assertIn("agent_cannot_merge", automatic.reasons)
+        owner = MergeActor(role=ActorRole.OWNER, name="Axel")
+        human = evaluate_merge_guard(
+            owner,
+            owner_written_yes=True,
+            automatic=False,
+            policy=policy,
+        )
+        self.assertTrue(human.allowed)
+        self.assertIs(human.merges_automatically, False)
+        self.assertNotIn("switch_absent", human.reasons)
+        ready = evaluate_merge_guard(
+            owner,
+            owner_written_yes=True,
+            automatic=True,
+            policy=policy,
+            fusion=_request(),
+        )
+        self.assertFalse(ready.allowed)
+        self.assertIs(ready.merges_automatically, False)
+        self.assertIn("automatic_merge_forbidden", ready.reasons)
+        self.assertNotIn("switch_absent", ready.reasons)
 
     def test_red_ci_refuses(self) -> None:
         for name in ("test_green", "secrets_green"):
@@ -195,7 +263,7 @@ class TestFusionPolicy(unittest.TestCase):
             FusionPolicyDecision(reasons=("autre",), conditions_met=False)
 
     def test_module_does_not_call_a_forge(self) -> None:
-        path = ROOT / "src" / "brain_core" / "politique_fusion.py"
+        path = ROOT / "src" / "brain_core" / "autonomy" / "fusion_policy.py"
         content = path.read_text(encoding="utf-8")
         tree = ast.parse(content)
         modules: list[str] = []
@@ -215,6 +283,13 @@ class TestFusionPolicy(unittest.TestCase):
         self.assertNotIn("webhook", content.lower())
         self.assertNotIn("merge", names)
         self.assertNotIn("auto_merge", names)
+        for relative in (
+            "src/brain_core/autonomy/policy.py",
+            "src/brain_core/autonomy/merge_guard.py",
+            "src/brain_core/commande.py",
+        ):
+            source = (ROOT / relative).read_text(encoding="utf-8")
+            self.assertIn("evaluate_fusion_policy", source)
 
 
 if __name__ == "__main__":

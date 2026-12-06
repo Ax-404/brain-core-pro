@@ -11,6 +11,12 @@ from enum import StrEnum
 from typing import Literal
 
 from brain_core.autonomy.errors import InvalidAutonomyError
+from brain_core.autonomy.fusion_policy import (
+    FusionPolicyRequest,
+    absent_fusion_request,
+    evaluate_fusion_policy,
+)
+from brain_core.autonomy.levels import AutonomyLevel
 from brain_core.autonomy.policy import AutonomyPolicy
 from brain_core.autonomy.validation import (
     require_non_empty_str,
@@ -71,6 +77,7 @@ def evaluate_merge_guard(
     owner_written_yes: bool = False,
     automatic: bool = False,
     policy: AutonomyPolicy | None = None,
+    fusion: FusionPolicyRequest | None = None,
 ) -> MergeGuardDecision:
     """Évalue si une fusion est compatible avec le garde-fou.
 
@@ -93,6 +100,7 @@ def evaluate_merge_guard(
     reasons: list[str] = []
     if automatic:
         reasons.append("automatic_merge_forbidden")
+    reasons.extend(_automatic_bounds(policy, automatic, fusion))
     if actor.role is ActorRole.AGENT:
         reasons.append("agent_cannot_merge")
     elif not owner_written_yes:
@@ -104,3 +112,21 @@ def evaluate_merge_guard(
         merges_automatically=False,
         reasons=tuple(reasons),
     )
+
+
+def _automatic_bounds(
+    policy: AutonomyPolicy,
+    automatic: bool,
+    fusion: FusionPolicyRequest | None,
+) -> tuple[str, ...]:
+    """Refuse l'automatisme A2 si une condition manque. Ne fusionne pas."""
+    if policy.level_for("merge") is not AutonomyLevel.A2:
+        return ()
+    checked = evaluate_fusion_policy(
+        fusion if fusion is not None else absent_fusion_request()
+    )
+    if checked.merges is not False:
+        raise InvalidAutonomyError("Le garde-fou ne fusionne pas.")
+    if not automatic or checked.conditions_met:
+        return ()
+    return checked.reasons

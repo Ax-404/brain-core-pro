@@ -24,6 +24,7 @@ import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
+from typing import Literal
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from importlib import resources
@@ -31,6 +32,12 @@ from importlib.resources.abc import Traversable
 from pathlib import Path
 
 from brain_core.autonomy import AutonomyLevel, parse_policy
+from brain_core.autonomy.fusion_policy import (
+    FusionPolicyError,
+    absent_fusion_request,
+    evaluate_fusion_policy,
+    switch_value,
+)
 from brain_core.forge.github import (
     GITHUB_TOKEN_ENV_VAR,
     GitHubForge,
@@ -99,8 +106,14 @@ class LectureCommandResult:
     prepared: bool = False
     launched: bool = False
     recorded: ExecutionRunRecord | None = None
+    merges: Literal[False] = False
+    automation_reasons: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
+        if self.merges is not False:
+            raise InvalidLectureError("La commande ne fusionne pas.")
+        if not isinstance(self.automation_reasons, tuple):
+            raise InvalidLectureError("Les motifs de fusion sont illisibles.")
         if not isinstance(self.interval, timedelta) or self.interval <= timedelta(0):
             raise InvalidLectureError(
                 "L'intervalle de lecture doit être un timedelta strictement positif."
@@ -210,6 +223,15 @@ def run(
     policy = parse_policy(
         _default_policy_text() if policy_text is None else policy_text
     )
+    try:
+        fusion = evaluate_fusion_policy(absent_fusion_request(switch_value(source)))
+    except FusionPolicyError:
+        raise InvalidLectureError("L'interrupteur de fusion est illisible.") from None
+    if fusion.merges is not False:
+        raise InvalidLectureError("La commande ne fusionne pas.")
+    automation_reasons = (
+        fusion.reasons if policy.level_for("merge") is AutonomyLevel.A2 else ()
+    )
     code_level = policy.level_for("code")
     journal = PostgresRepository(connection) if connection is not None else None
     launch_guard = _launch_guard(connection, environ)
@@ -252,6 +274,8 @@ def run(
                 prepared=True,
                 launched=False,
                 recorded=_record_prepared(connection, cycle),
+                merges=fusion.merges,
+                automation_reasons=automation_reasons,
             )
         closed = _learned(
             forge,
@@ -288,6 +312,8 @@ def run(
         ticks=tuple(ticks),
         prepared=False,
         launched=bool(ticks),
+        merges=fusion.merges,
+        automation_reasons=automation_reasons,
     )
 
 
