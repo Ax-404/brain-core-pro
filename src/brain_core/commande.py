@@ -25,18 +25,26 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 from typing import Literal
+from typing import Protocol, runtime_checkable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from importlib import resources
 from importlib.resources.abc import Traversable
 from pathlib import Path
 
-from brain_core.autonomy import AutonomyLevel, parse_policy
+from brain_core.autonomy import AutonomyLevel, AutonomyPolicy, parse_policy
 from brain_core.autonomy.fusion_policy import (
     FusionPolicyError,
+    FusionPolicyRequest,
     absent_fusion_request,
     evaluate_fusion_policy,
     switch_value,
+)
+from brain_core.fusion_ci import (
+    AutoMergeDecision,
+    FusionNote,
+    MergeTarget,
+    attempt_ci_merge,
 )
 from brain_core.forge.github import (
     GITHUB_TOKEN_ENV_VAR,
@@ -175,6 +183,66 @@ def _launch_guard(
     return PostgresLaunchGuard(connection, config)
 
 
+def _trigger_ci_merge(
+    forge: Forge,
+    repository: str,
+    switch: str | None,
+    policy: AutonomyPolicy,
+    clock: Callable[[], datetime] | None,
+) -> AutoMergeDecision | None:
+    """Déclenche l'essai si la forge factice est là et que merge est A2."""
+    if policy.level_for("merge") is not AutonomyLevel.A2:
+        return None
+    if not isinstance(forge, FusionNote):
+        return None
+    moment = None if clock is None else clock()
+    case = _observed_case(forge)
+    if case is None:
+        return attempt_ci_merge(
+            forge,
+            MergeTarget(repository, 0, ""),
+            absent_fusion_request(switch),
+            unknown=("unobserved",),
+            now=moment,
+        )
+    return attempt_ci_merge(forge, case[0], case[1], now=moment)
+
+
+@runtime_checkable
+class _CiCase(Protocol):
+    """Cas déjà observé fourni par la forge factice."""
+
+    def ci_merge_case(self) -> tuple[MergeTarget, FusionPolicyRequest] | None: ...
+
+
+def _observed_case(
+    forge: FusionNote,
+) -> tuple[MergeTarget, FusionPolicyRequest] | None:
+    if not isinstance(forge, _CiCase):
+        return None
+    found = forge.ci_merge_case()
+    if not isinstance(found, tuple) or len(found) != 2:
+        return None
+    target, request = found
+    if not isinstance(target, MergeTarget) or not isinstance(request, FusionPolicyRequest):
+        return None
+    return (target, request)
+
+
+def _automation_reasons(
+    policy: AutonomyPolicy,
+    fusion_reasons: tuple[str, ...],
+    ci: AutoMergeDecision | None,
+) -> tuple[str, ...]:
+    if ci is not None and ci.decision == "refuse":
+        return ci.reasons
+    if ci is not None:
+        return ()
+    if policy.level_for("merge") is AutonomyLevel.A2:
+        return fusion_reasons
+    return ()
+
+
 def run(
     forge: Forge,
     *,
@@ -224,14 +292,14 @@ def run(
         _default_policy_text() if policy_text is None else policy_text
     )
     try:
-        fusion = evaluate_fusion_policy(absent_fusion_request(switch_value(source)))
+        switch = switch_value(source)
+        fusion = evaluate_fusion_policy(absent_fusion_request(switch))
+        ci = _trigger_ci_merge(forge, repository, switch, policy, clock)
     except FusionPolicyError:
         raise InvalidLectureError("L'interrupteur de fusion est illisible.") from None
-    if fusion.merges is not False:
+    if fusion.merges is not False or (ci is not None and ci.merges is not False):
         raise InvalidLectureError("La commande ne fusionne pas.")
-    automation_reasons = (
-        fusion.reasons if policy.level_for("merge") is AutonomyLevel.A2 else ()
-    )
+    automation_reasons = _automation_reasons(policy, fusion.reasons, ci)
     code_level = policy.level_for("code")
     journal = PostgresRepository(connection) if connection is not None else None
     launch_guard = _launch_guard(connection, environ)
