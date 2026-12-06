@@ -317,7 +317,8 @@ class TestAntiSlopBoundaries(unittest.TestCase):
         self.assertIn("auto_merge: false", policy)
         self.assertIn("mission_launch: A0", policy)
         self.assertIn("code: A1", policy)
-        for name in ("issue", "approve", "merge", "deploy", "policy_change", "scope_change"):
+        self.assertIn("merge: A2", policy)
+        for name in ("issue", "approve", "deploy", "policy_change", "scope_change"):
             self.assertIn(f"{name}: A0", policy)
         source = (ROOT / "src" / "brain_core" / "anti_slop.py").read_text(encoding="utf-8")
         workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")

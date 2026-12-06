@@ -8,9 +8,9 @@ Les seuls paliers sont `A0`, `A1`, `A2` et `A3`. `A0` est le plus bas, `A3` le p
 
 - `AutonomyPolicy()` et `effective_level()` partent en `A0` lorsqu'aucune politique n'est fournie.
 - `parse_policy` applique le même défaut si `palier_par_defaut` est absent.
-- Le texte `docs/politique-autonomie.yml` fixe ce défaut à `A0` et `auto_merge: false`.
+- Le texte `docs/politique-autonomie.yml` fixe ce défaut à `A0` et `auto_merge: false`. `merge` y est `A2`.
 
-`auto_merge: true` est rejeté. Aucune fusion automatique n'existe.
+`auto_merge: true` est rejeté. Aucune fusion automatique n'existe. (obsolète 2026-12-06 : le fichier place `merge` à `A2` pour Agent Git CI, sous conditions. Ce module ne fusionne toujours pas.)
 
 ## 2. Palier effectif
 
@@ -38,6 +38,7 @@ La fin de la contrainte ramène le palier effectif au plus bas des plafonds enco
 
 - Un acteur `agent` est toujours refusé (`agent_cannot_merge`), même avec un oui écrit.
 - Une demande `automatic=True` est toujours refusée (`automatic_merge_forbidden`).
+- Lorsque `merge` est `A2`, le garde-fou appelle le constat des conditions. Une condition manquante refuse l'automatisme. `merges_automatically` reste faux.
 - `agent_may_merge` et `merges_automatically` valent toujours faux.
 - Un acteur `owner` n'est pas refusé par ce garde-fou seulement s'il présente un oui écrit et que la demande n'est pas automatique. La décision n'accomplit pas la fusion.
 

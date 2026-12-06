@@ -9,8 +9,10 @@ aucun palier.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
 
 from brain_core.autonomy.errors import InvalidAutonomyError
+from brain_core.autonomy.fusion_policy import absent_fusion_request, evaluate_fusion_policy
 from brain_core.autonomy.levels import DEFAULT_AUTONOMY_LEVEL, AutonomyLevel
 from brain_core.autonomy.validation import require_strict_bool
 
@@ -40,6 +42,8 @@ class AutonomyPolicy:
     level: AutonomyLevel = DEFAULT_AUTONOMY_LEVEL
     auto_merge: bool = False
     actions: tuple[tuple[str, AutonomyLevel], ...] = _DEFAULT_ACTIONS
+    automation_reasons: tuple[str, ...] = ()
+    merges: Literal[False] = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.level, AutonomyLevel):
@@ -58,6 +62,7 @@ class AutonomyPolicy:
             if name != _ACTION_ORDER[index] or not isinstance(level, AutonomyLevel):
                 raise InvalidAutonomyError("Les paliers par action sont invalides.")
             _require_action_level(name, level)
+        _require_automation(self.automation_reasons, self.merges)
 
     def level_for(self, action: str) -> AutonomyLevel:
         """Retourne le palier écrit pour une action connue."""
@@ -73,7 +78,8 @@ def parse_policy(text: str) -> AutonomyPolicy:
     Les clés absentes valent A0 et ``auto_merge: false``. Toute demande de
     fusion automatique est rejetée. ``issue``, ``code``, ``approve`` et
     ``merge`` acceptent A0, A1 ou A2. Les quatre autres actions n'acceptent
-    que A0. Cette lecture n'applique aucune montée.
+    que A0. Si ``merge`` est A2, les conditions absentes refusent
+    l'automatisme. Cette lecture ne fusionne pas et n'applique aucune montée.
     """
     if not isinstance(text, str):
         raise InvalidAutonomyError("La politique doit être un texte.")
@@ -120,11 +126,27 @@ def parse_policy(text: str) -> AutonomyPolicy:
         (name, found_actions.get(name, DEFAULT_AUTONOMY_LEVEL))
         for name in _ACTION_ORDER
     )
+    merge_level = dict(actions)["merge"]
+    reasons: tuple[str, ...] = ()
+    if merge_level is AutonomyLevel.A2:
+        reasons = evaluate_fusion_policy(absent_fusion_request()).reasons
     return AutonomyPolicy(
         level=DEFAULT_AUTONOMY_LEVEL if found_level is None else found_level,
         auto_merge=False if found_auto_merge is None else found_auto_merge,
         actions=actions,
+        automation_reasons=reasons,
+        merges=False,
     )
+
+
+def _require_automation(reasons: object, merges: object) -> None:
+    if merges is not False:
+        raise InvalidAutonomyError("La politique ne fusionne pas.")
+    if not isinstance(reasons, tuple):
+        raise InvalidAutonomyError("Les motifs de fusion sont illisibles.")
+    for reason in reasons:
+        if not isinstance(reason, str) or reason == "":
+            raise InvalidAutonomyError("Les motifs de fusion sont illisibles.")
 
 
 def _parse_action_value(action: str, value: str, line_number: int) -> AutonomyLevel:

@@ -295,17 +295,17 @@ class TestObservation(unittest.TestCase):
             self.assertIn("auto_merge: false", text)
             self.assertIn("palier_par_defaut: A0", text)
             self.assertIn("code: A1", text)
+            self.assertIn("merge: A2", text)
             for action in (
                 "issue",
                 "approve",
-                "merge",
                 "deploy",
                 "policy_change",
                 "scope_change",
                 "mission_launch",
             ):
                 self.assertIn(f"{action}: A0", text)
-            self.assertNotIn("A2", text)
+            self.assertNotIn("A3", text)
 
     def test_a0_to_a1_can_be_eligible_without_being_applied(self) -> None:
         decision = evaluate_level_rise(

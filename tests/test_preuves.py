@@ -112,7 +112,7 @@ class TestProofReading(unittest.TestCase):
         recorded: list[TransportRequest] = []
         text = POLICY_PATH.read_text(encoding="utf-8").replace("approve: A0", "approve: A2", 1)
         policy = parse_policy(text)
-        self.assertIs(policy.level_for("merge"), AutonomyLevel.A0)
+        self.assertIs(policy.level_for("merge"), AutonomyLevel.A2)
         decision = prepare_fix_comment(
             _forge(recorded),
             pull_number=7,
@@ -218,7 +218,7 @@ class TestProofReading(unittest.TestCase):
             "issue: A0",
             "code: A1",
             "approve: A0",
-            "merge: A0",
+            "merge: A2",
             "deploy: A0",
             "policy_change: A0",
             "scope_change: A0",
