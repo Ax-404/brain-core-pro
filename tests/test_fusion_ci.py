@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import json
+import threading
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -53,6 +54,21 @@ class FakeForge:
         if self.fail_note:
             raise FusionCiError("illisible")
         self.notes.append((pull, sha))
+
+
+class FlipForge(FakeForge):
+    """La seconde lecture de tête renvoie un autre sha."""
+
+    def __init__(self) -> None:
+        super().__init__(HEAD)
+        self.reads = 0
+
+    def current_head(self, pull: int) -> str:
+        del pull
+        self.reads += 1
+        if self.reads >= 2:
+            return OTHER
+        return HEAD
 
 
 def _observations(**overrides: object) -> FusionObservations:
@@ -192,6 +208,44 @@ class TestAutoMerge(unittest.TestCase):
         self.assertIn("head_changed", captured.output[-1])
         self.assertNotIn(OTHER, " ".join(decision.reasons))
 
+    def test_head_that_moves_before_the_note_is_not_accepted(self) -> None:
+        forge = FlipForge()
+        with self.assertLogs("brain_core.cycle_journal", level="INFO") as captured:
+            decision = attempt_ci_merge(forge, _target(HEAD), _request(), now=WHEN)
+        self.assertEqual(decision.decision, "refuse")
+        self.assertEqual(decision.reasons, ("head_changed",))
+        self.assertIs(decision.merges, False)
+        self.assertEqual(forge.notes, [])
+        self.assertGreaterEqual(forge.reads, 2)
+        self.assertIn("head_changed", captured.output[-1])
+        self.assertNotIn(OTHER, " ".join(decision.reasons))
+        self.assertNotIn(OTHER, " ".join(captured.output))
+
+    def test_crossing_attempts_note_once(self) -> None:
+        forge = FakeForge()
+        barrier = threading.Barrier(2)
+        outcomes: list[str] = []
+        guard = threading.Lock()
+
+        def worker() -> None:
+            barrier.wait()
+            decision = attempt_ci_merge(forge, _target(), _request(), now=WHEN)
+            with guard:
+                outcomes.append(decision.decision)
+
+        first = threading.Thread(target=worker)
+        second = threading.Thread(target=worker)
+        first.start()
+        second.start()
+        first.join()
+        second.join()
+        self.assertEqual(forge.notes, [(7, HEAD)])
+        self.assertEqual(sorted(outcomes), ["accept", "unchanged"])
+        self.assertIs(
+            attempt_ci_merge(forge, _target(), _request(), now=WHEN).merges,
+            False,
+        )
+
     def test_same_head_is_noted_only_once(self) -> None:
         forge = FakeForge()
         first = attempt_ci_merge(forge, _target(), _request(), now=WHEN)
@@ -253,6 +307,8 @@ class TestAutoMerge(unittest.TestCase):
         policy = (ROOT / "docs" / "politique-autonomie.yml").read_text(encoding="utf-8")
         self.assertIn("merge: A2\n", policy)
         self.assertIn("auto_merge: false\n", policy)
+        command = (ROOT / "src" / "brain_core" / "commande.py").read_text(encoding="utf-8")
+        self.assertIn("attempt_ci_merge", command)
 
 
 if __name__ == "__main__":

@@ -12,7 +12,15 @@ from typing import Any
 from unittest.mock import patch
 
 from brain_core import commande
+from brain_core.autonomy.fusion_policy import (
+    ACTOR,
+    SWITCH_ON,
+    FusionConstraints,
+    FusionObservations,
+    FusionPolicyRequest,
+)
 from brain_core.commande import main, resolve_forge, run
+from brain_core.fusion_ci import MergeTarget
 from brain_core.persistence import DATABASE_URL_ENV
 from brain_core.forge.github import GitHubForge, TransportRequest, github_http_transport
 from brain_core.contracts import (
@@ -57,6 +65,35 @@ class ScriptedForge:
             if issue.number == number:
                 return issue
         raise ForgeError("absente")
+
+
+class NotingForge(ScriptedForge):
+    """Forge factice qui peut noter une acceptation. Aucun appel réseau."""
+
+    def __init__(
+        self,
+        rounds: list[list[ForgeIssue]],
+        log: list[object],
+        case: tuple[MergeTarget, FusionPolicyRequest] | None,
+        head: str,
+    ) -> None:
+        super().__init__(rounds, log)
+        self._case = case
+        self.head = head
+        self.notes: list[tuple[int, str]] = []
+
+    def current_head(self, pull: int) -> str:
+        del pull
+        return self.head
+
+    def recorded(self, pull: int, sha: str) -> bool:
+        return (pull, sha) in self.notes
+
+    def note(self, pull: int, sha: str) -> None:
+        self.notes.append((pull, sha))
+
+    def ci_merge_case(self) -> tuple[MergeTarget, FusionPolicyRequest] | None:
+        return self._case
 
 
 class RecordingAdapter:
@@ -798,6 +835,61 @@ class TestLectureCommand(unittest.TestCase):
         )
         self.assertIs(absent.merges, False)
         self.assertIn("switch_absent", absent.automation_reasons)
+
+    def test_command_triggers_the_ci_merge_on_a_fake_forge(self) -> None:
+        log: list[object] = []
+        head = "c" * 40
+        ready = FusionPolicyRequest(
+            paths=("src/brain_core/lecture.py",),
+            observations=FusionObservations(
+                test_green=True,
+                secrets_green=True,
+                verification="success",
+                posted_by_expected_app=True,
+                up_to_date=True,
+                verdict="PRÊT",
+            ),
+            constraints=FusionConstraints(
+                destructive_migration=False,
+                rollback_possible=True,
+                actor=ACTOR,
+                switch=SWITCH_ON,
+                redeployed=True,
+                status_live=True,
+            ),
+        )
+        target = MergeTarget(repository=REPO, pull=9, head_sha=head)
+        forge = NotingForge(
+            [[_issue(3, (MISSION_GO_LABEL,))]],
+            log,
+            (target, ready),
+            head,
+        )
+        result = run(
+            forge,
+            repository=REPO,
+            environ={"BRAIN_AUTO_MERGE": SWITCH_ON},
+            clock=FixedClock(),
+            sleep=_sleep(log),
+            policy_text=_policy(code="A0").replace("merge: A0\n", "merge: A2\n"),
+        )
+        self.assertTrue(result.prepared)
+        self.assertFalse(result.launched)
+        self.assertIs(result.merges, False)
+        self.assertEqual(result.automation_reasons, ())
+        self.assertEqual(forge.notes, [(9, head)])
+        quiet = NotingForge([[_issue(4, (MISSION_GO_LABEL,))]], log, None, head)
+        refused = run(
+            quiet,
+            repository=REPO,
+            environ={},
+            clock=FixedClock(),
+            sleep=_sleep(log),
+            policy_text=_policy(code="A0").replace("merge: A0\n", "merge: A2\n"),
+        )
+        self.assertIs(refused.merges, False)
+        self.assertIn("indeterminate", refused.automation_reasons)
+        self.assertEqual(quiet.notes, [])
 
     def test_policy_is_read_from_the_checkout_and_from_a_package_without_docs(self) -> None:
         expected = (ROOT / "docs" / "politique-autonomie.yml").read_text(encoding="utf-8")

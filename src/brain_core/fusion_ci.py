@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import re
+from threading import Lock
 from typing import Literal, Protocol, runtime_checkable
 
 from brain_core.autonomy.fusion_policy import (
@@ -23,6 +24,7 @@ from brain_core.cycle_journal import write_events
 _REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}/[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
 _HEX = frozenset("0123456789abcdef")
 _DECISIONS = frozenset({"refuse", "accept", "unchanged"})
+_GUARD = Lock()
 
 
 class FusionCiError(Exception):
@@ -116,15 +118,30 @@ def _apply(
     sha: str,
     moment: datetime,
 ) -> AutoMergeDecision:
-    current = _read_head(forge, pull)
-    if current != sha:
-        reason = "head_changed" if _sha(current) else "indeterminate"
-        return _close(repo, pull, sha, "refuse", (reason,), moment)
-    if forge.recorded(pull, sha):
-        return _close(repo, pull, sha, "unchanged", ("idempotent",), moment)
-    if not _note(forge, pull, sha):
-        return _close(repo, pull, sha, "refuse", ("indeterminate",), moment)
-    return _close(repo, pull, sha, "accept", ("ready",), moment)
+    decision, reasons = _claim(forge, pull, sha)
+    return _close(repo, pull, sha, decision, reasons, moment)
+
+
+def _claim(forge: FusionNote, pull: int, sha: str) -> tuple[str, tuple[str, ...]]:
+    """Relit la tête juste avant la note. Un seul essai note."""
+    with _GUARD:
+        if forge.recorded(pull, sha):
+            return ("unchanged", ("idempotent",))
+        seen = _read_head(forge, pull)
+        if seen != sha:
+            return ("refuse", (_head_reason(seen),))
+        again = _read_head(forge, pull)
+        if again != sha:
+            return ("refuse", (_head_reason(again),))
+        if not _note(forge, pull, sha):
+            return ("refuse", ("indeterminate",))
+        return ("accept", ("ready",))
+
+
+def _head_reason(current: str) -> str:
+    if _sha(current):
+        return "head_changed"
+    return "indeterminate"
 
 
 def _blocked(request: FusionPolicyRequest, unknown: object) -> tuple[str, ...]:
