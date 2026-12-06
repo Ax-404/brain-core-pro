@@ -165,7 +165,7 @@ class TestLaunchQueue(unittest.TestCase):
             "issue: A0",
             "code: A1",
             "approve: A0",
-            "merge: A0",
+            "merge: A2",
             "deploy: A0",
             "policy_change: A0",
             "scope_change: A0",

@@ -98,7 +98,12 @@ class TestLevelsAndPolicy(unittest.TestCase):
             "scope_change",
             "mission_launch",
         ):
-            expected = AutonomyLevel.A1 if action == "code" else AutonomyLevel.A0
+            if action == "code":
+                expected = AutonomyLevel.A1
+            elif action == "merge":
+                expected = AutonomyLevel.A2
+            else:
+                expected = AutonomyLevel.A0
             self.assertIs(policy.level_for(action), expected)
         raised = parse_policy(
             "issue: A2\ncode: A2\napprove: A2\nmerge: A2\n"
@@ -304,7 +309,7 @@ class TestAutonomyPackageBoundaries(unittest.TestCase):
         self.assertIn("preuve « staging validé »", text)
         self.assertIn("aucun webhook", text)
         self.assertNotIn("<<<<<<<", text)
-        self.assertEqual(text.count("\n- "), 50)
+        self.assertEqual(text.count("\n- "), 51)
 
 
 if __name__ == "__main__":

@@ -8,9 +8,9 @@ Les seuls paliers sont `A0`, `A1`, `A2` et `A3`. `A0` est le plus bas, `A3` le p
 
 - `AutonomyPolicy()` et `effective_level()` partent en `A0` lorsqu'aucune politique n'est fournie.
 - `parse_policy` applique le même défaut si `palier_par_defaut` est absent.
-- Le texte `docs/politique-autonomie.yml` fixe ce défaut à `A0` et `auto_merge: false`.
+- Le texte `docs/politique-autonomie.yml` fixe ce défaut à `A0` et `auto_merge: false`. `merge` y est `A2`.
 
-`auto_merge: true` est rejeté. Aucune fusion automatique n'existe.
+`auto_merge: true` est rejeté. Aucune fusion automatique n'existe. (obsolète 2026-12-06 : le fichier place `merge` à `A2` pour Agent Git CI, sous conditions. Ce module ne fusionne toujours pas.)
 
 ## 2. Palier effectif
 
