@@ -3,6 +3,7 @@
 Sans ``--lancer``, aucun lancement n'est appelé. La remise exige
 ``BRAIN_RECETTE_REPOSITORY``, égal à la cible et présent dans
 ``BRAIN_ALLOWED_REPOSITORIES``. En prod, elle est refusée.
+Le verdict pose ``brain-pro-ci/recette`` sur le SHA encore en tête.
 """
 
 from __future__ import annotations
@@ -33,6 +34,31 @@ _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}/[A-Za-z0-9][A-Za-z0-9._-]{
 _NOM = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
 _CASES = ("refus", "plafonds", "issue-illisible")
 _WARN = frozenset({"indetermine", "verrou"})
+_STATUS_LOG = frozenset(
+    {
+        "statut_success",
+        "statut_failure",
+        "statut_error",
+        "statut_idempotent",
+        "statut_permission",
+        "statut_retry",
+        "statut_illisible",
+        "statut_avance",
+        "statut_refus",
+    }
+)
+_STATUS_WARN = frozenset(
+    {
+        "statut_permission",
+        "statut_retry",
+        "statut_illisible",
+        "statut_avance",
+        "statut_refus",
+    }
+)
+_POSTED = {"success": "statut_success", "failure": "statut_failure", "error": "statut_error"}
+_READ_STATES = frozenset({"success", "failure", "error", "pending", "absent", "permission", "unavailable"})
+_PUT_RESULTS = frozenset({"ok", "permission", "unavailable"})
 IssueSnap = tuple[tuple[int, str, tuple[str, ...]], ...]
 PullSnap = tuple[tuple[int, str, str], ...]
 
@@ -54,6 +80,15 @@ class Request:
 
 
 @dataclass(frozen=True)
+class _Bound:
+    client: object
+    executor: object | None
+    path: Path
+    accepted: bool
+    env: Mapping[str, str]
+
+
+@dataclass(frozen=True)
 class Scenario:
     nom: str
     issues: IssueSnap
@@ -71,6 +106,12 @@ class Seen:
     journal: frozenset[str]
     unreadable: bool
     launched: bool
+
+
+@dataclass(frozen=True)
+class _Pass:
+    seen: Seen | None
+    moved: bool
 
 
 def main(
@@ -103,7 +144,7 @@ def main(
         _write(path, "", scenario.nom, ecarts)
         return 1
     forge = client if client is not None else _open_client(env, client_factory)
-    return _run(request, scenario, forge, executor, path, accepted)
+    return _run(request, scenario, _Bound(forge, executor, path, accepted, env))
 
 
 def console(argv: list[str] | None = None) -> None:
@@ -111,34 +152,36 @@ def console(argv: list[str] | None = None) -> None:
     raise SystemExit(main(argv))
 
 
-def _run(
-    request: Request,
-    scenario: Scenario,
-    client: object,
-    executor: object | None,
-    path: Path,
-    accepted: bool,
-) -> int:
+def _run(request: Request, scenario: Scenario, bound: _Bound) -> int:
+    client = bound.client
     sha = _retry(lambda: _text(client, "head"))
     if sha is None or not sha_ok(sha):
         _warn("indetermine")
-        _write(path, "", scenario.nom, _prefix(accepted))
-        return 2
-    seen = _cycles(request, scenario, client, executor, sha)
-    if seen is None:
+        return _close(bound, scenario.nom, "", False)
+    passed = _cycles(request, scenario, client, bound.executor, sha)
+    if passed.seen is None:
         _warn("indetermine")
-        _write(path, sha, scenario.nom, _prefix(accepted))
-        return 2
+        return _close(bound, scenario.nom, sha, passed.moved)
     extra = _restore(client, scenario)
     if extra is None:
         _warn("indetermine")
-        _write(path, sha, scenario.nom, _prefix(accepted))
-        return 2
-    ecarts = [*_ecarts(scenario, seen), *extra]
-    if not accepted:
+        return _close(bound, scenario.nom, sha, False)
+    ecarts = [*_ecarts(scenario, passed.seen), *extra]
+    if not bound.accepted:
         ecarts = ["chemin_verdict", *ecarts]
-    _write(path, sha, scenario.nom, ecarts)
-    return 1 if ecarts else 0
+    code = 1 if ecarts else 0
+    _write(bound.path, sha, scenario.nom, ecarts)
+    if _pose(bound, code, False, sha):
+        return code
+    _warn("indetermine")
+    _write(bound.path, sha, scenario.nom, _prefix(bound.accepted))
+    return 2
+
+
+def _close(bound: _Bound, nom: str, sha: str, moved: bool) -> int:
+    _write(bound.path, sha, nom, _prefix(bound.accepted))
+    _pose(bound, 2, moved, sha if sha_ok(sha) else "")
+    return 2
 
 
 def _cycles(
@@ -147,7 +190,7 @@ def _cycles(
     client: object,
     executor: object | None,
     sha: str,
-) -> Seen | None:
+) -> _Pass:
     decisions: set[str] = set()
     statuts: set[str] = set()
     journal: set[str] = set()
@@ -155,13 +198,14 @@ def _cycles(
     for _ in range(request.cycles):
         current = _retry(lambda: _text(client, "head"))
         if current != sha:
-            return None
+            return _Pass(None, isinstance(current, str))
         step = _step(client, scenario, sha, decisions, statuts, journal)
         if step is None:
-            return None
+            return _Pass(None, False)
         unreadable = unreadable or step
     launched = _launch(executor, request.launch)
-    return Seen(frozenset(decisions), frozenset(statuts), frozenset(journal), unreadable, launched)
+    seen = Seen(frozenset(decisions), frozenset(statuts), frozenset(journal), unreadable, launched)
+    return _Pass(seen, False)
 
 
 def _step(
@@ -534,6 +578,19 @@ def _write(path: Path, sha: str, scenario: str, ecarts: list[str]) -> None:
         _warn("indetermine")
 
 
+def _forge_value(forge: object, name: str, *args: str) -> str:
+    method = getattr(forge, name, None)
+    if not callable(method):
+        raise RecetteUnavailable()
+    try:
+        value = method(*args)
+    except ForgeError:
+        raise RecetteUnavailable() from None
+    if not isinstance(value, str):
+        raise RecetteUnavailable()
+    return value
+
+
 def _comment_codes(payload: object) -> tuple[str, ...]:
     if not isinstance(payload, list):
         return ()
@@ -545,6 +602,124 @@ def _comment_codes(payload: object) -> tuple[str, ...]:
         if isinstance(body, str) and _CODE.fullmatch(body):
             rows.append(body)
     return tuple(rows)
+
+
+def _pose(bound: _Bound, code: int, moved: bool, tested: str) -> bool:
+    """Pose le contexte. Faux si la tête relue n'est plus le SHA testé."""
+    if _prod(bound.env):
+        _journal("statut_refus")
+        return True
+    if moved:
+        _journal("statut_avance")
+        return True
+    parsed = _verdict_file(bound.path)
+    if parsed is None:
+        _journal("statut_illisible")
+        return True
+    sha, ecarts = parsed
+    if not sha_ok(sha) or sha != tested:
+        if sha_ok(tested) and sha != tested:
+            _journal("statut_illisible")
+        return True
+    if not _still_head(bound.client, sha):
+        return False
+    if _status_ready(bound.client):
+        _send(bound.client, sha, _state_for(code, ecarts))
+    return True
+
+
+def _verdict_file(path: Path) -> tuple[str, list[str]] | None:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    sha = payload.get("sha")
+    ecarts = payload.get("ecarts")
+    if not isinstance(sha, str) or not isinstance(ecarts, list):
+        return None
+    if not all(isinstance(item, str) and _CODE.fullmatch(item) for item in ecarts):
+        return None
+    return sha, list(ecarts)
+
+
+def _state_for(code: int, ecarts: list[str]) -> str:
+    if code == 2:
+        return "error"
+    if code != 0 or ecarts:
+        return "failure"
+    return "success"
+
+
+def _still_head(client: object, sha: str) -> bool:
+    current = _retry(lambda: _text(client, "head"))
+    if current == sha:
+        return True
+    if current is None:
+        _warn("indetermine")
+        return False
+    _journal("statut_avance")
+    return False
+
+
+def _status_ready(client: object) -> bool:
+    names = ("recette_status", "put_recette")
+    return all(callable(getattr(client, name, None)) for name in names)
+
+
+def _send(client: object, sha: str, state: str) -> None:
+    if state not in _POSTED:
+        return
+    current = _status_now(client, sha)
+    if current == "permission":
+        _journal("statut_permission")
+        return
+    if current == state:
+        _journal("statut_idempotent")
+        return
+    for _attempt in range(_ATTEMPTS):
+        result = _status_put(client, sha, state)
+        if result == "ok":
+            _journal(_POSTED[state])
+            return
+        if result == "permission":
+            _journal("statut_permission")
+            return
+    _journal("statut_retry")
+
+
+def _status_now(client: object, sha: str) -> str:
+    try:
+        value = _call(client, "recette_status", sha)
+    except RecetteUnavailable:
+        return "unavailable"
+    except ForgeError:
+        return "unavailable"
+    if isinstance(value, str) and value in _READ_STATES:
+        return value
+    return "unavailable"
+
+
+def _status_put(client: object, sha: str, state: str) -> str:
+    try:
+        value = _call(client, "put_recette", sha, state)
+    except RecetteUnavailable:
+        return "unavailable"
+    except ForgeError:
+        return "unavailable"
+    if isinstance(value, str) and value in _PUT_RESULTS:
+        return value
+    return "unavailable"
+
+
+def _journal(reason: str) -> None:
+    if reason not in _STATUS_LOG:
+        return
+    if reason in _STATUS_WARN:
+        _LOG.warning("event=recette reason=%s", reason)
+        return
+    _LOG.info("event=recette reason=%s", reason)
 
 
 def _warn(reason: str) -> None:
@@ -579,6 +754,18 @@ class _GitHubView:
             return self._forge.main_head()
         except ForgeError:
             raise RecetteUnavailable() from None
+
+    def recette_status(self, sha: str) -> str:
+        value = _forge_value(self._forge, "recette_status", sha)
+        if value in _READ_STATES:
+            return value
+        raise RecetteUnavailable()
+
+    def put_recette(self, sha: str, state: str) -> str:
+        value = _forge_value(self._forge, "put_recette", sha, state)
+        if value in _PUT_RESULTS:
+            return value
+        raise RecetteUnavailable()
 
     def decisions(self) -> tuple[str, ...]:
         found: list[str] = []

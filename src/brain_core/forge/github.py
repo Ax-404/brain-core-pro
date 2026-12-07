@@ -41,6 +41,12 @@ from brain_core.forge.ports import (
 
 
 GITHUB_TOKEN_ENV_VAR = "GITHUB_TOKEN"
+RECETTE_CONTEXT = "brain-pro-ci/recette"
+_RECETTE_TEXT = {
+    "success": "sans_ecart",
+    "failure": "avec_ecarts",
+    "error": "indetermine",
+}
 
 
 class MissingGitHubTokenError(ForgeError):
@@ -502,15 +508,38 @@ class GitHubForge:
         if not sha_ok(sha) or state not in {"success", "failure"}:
             return "unavailable"
         description = "controles_passes" if state == "success" else "controles_echoues"
+        return self._post_status(sha, state, CONTEXT, description)
+
+    def recette_status(self, sha: str) -> str:
+        """Dernier état du contexte de recette, ou un code d'échec."""
+        if not sha_ok(sha):
+            return "unavailable"
+        try:
+            payload = self._request(
+                method="GET",
+                path=f"/repos/{self._owner}/{self._repo}/commits/{sha}/statuses",
+            )
+        except ForgeError:
+            return "unavailable"
+        return _context_code(payload, RECETTE_CONTEXT)
+
+    def put_recette(self, sha: str, state: str) -> str:
+        """Pose le contexte de recette. Rend ok, permission ou unavailable."""
+        description = _RECETTE_TEXT.get(state, "")
+        if not sha_ok(sha) or description == "":
+            return "unavailable"
+        return self._post_status(sha, state, RECETTE_CONTEXT, description)
+
+    def _post_status(self, sha: str, state: str, context: str, description: str) -> str:
         try:
             payload = self._request(
                 method="POST",
                 path=f"/repos/{self._owner}/{self._repo}/statuses/{sha}",
-                json_body={"state": state, "context": CONTEXT, "description": description},
+                json_body={"state": state, "context": context, "description": description},
             )
         except ForgeError:
             return "unavailable"
-        return _put_result(payload)
+        return _put_result(payload, context)
 
 
 def _pull(item: object) -> AgentPull | None:
@@ -542,13 +571,37 @@ def _check(item: object) -> ForeignCheck | None:
     return ForeignCheck(name=name, conclusion=conclusion_of(item.get("status"), item.get("conclusion")))
 
 
-def _context_state(item: object) -> str | None:
-    if not isinstance(item, dict) or item.get("context") != CONTEXT:
+def _context_state(item: object, context: str = CONTEXT) -> str | None:
+    if not isinstance(item, dict) or item.get("context") != context:
         return None
     state = item.get("state")
     if state in {"success", "failure", "error", "pending"}:
         return str(state)
     return None
+
+
+def _context_code(payload: object, context: str) -> str:
+    http = _http_code(payload)
+    if http != "":
+        return http
+    if not isinstance(payload, list):
+        return "unavailable"
+    for item in payload:
+        state = _context_state(item, context)
+        if state is not None:
+            return state
+    return "absent"
+
+
+def _http_code(payload: object) -> str:
+    if not isinstance(payload, dict):
+        return ""
+    code = payload.get("status")
+    if type(code) is not int or "context" in payload:
+        return ""
+    if code in {401, 403}:
+        return "permission"
+    return "unavailable"
 
 
 def _write_result(payload: object) -> str:
@@ -563,14 +616,13 @@ def _write_result(payload: object) -> str:
     return "unavailable"
 
 
-def _put_result(payload: object) -> str:
+def _put_result(payload: object, context: str = CONTEXT) -> str:
     if not isinstance(payload, dict):
         return "unavailable"
-    code = payload.get("status")
-    if type(code) is int and "context" not in payload:
-        if code in {401, 403}:
-            return "permission"
-        return "unavailable"
-    if payload.get("context") == CONTEXT and payload.get("state") in {"success", "failure"}:
+    http = _http_code(payload)
+    if http != "":
+        return http
+    allowed = ("success", "failure") if context == CONTEXT else ("success", "failure", "error")
+    if payload.get("context") == context and payload.get("state") in allowed:
         return "ok"
     return "unavailable"
