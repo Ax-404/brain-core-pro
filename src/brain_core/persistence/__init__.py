@@ -23,6 +23,7 @@ from brain_core.persistence.migrations import (
     SCHEMA_MIGRATIONS_TABLE,
     Migration,
     MigrationRunner,
+    assert_migration_names,
     compute_checksum,
     load_migrations,
 )
@@ -69,6 +70,7 @@ __all__ = [
     "VALID_VERIFICATION_OUTCOMES",
     "VerificationEvidenceInput",
     "VerificationEvidenceRecord",
+    "assert_migration_names",
     "compute_checksum",
     "load_migrations",
     "open_connection",

@@ -13,6 +13,7 @@ dependencies = ["PyJWT[crypto]==2.15.1"]
 
 [project.scripts]
 brain-lecture = "brain_core.commande:main"
+controle = "brain_core.controle:console"
 recette = "brain_core.recette:console"
 
 [project.optional-dependencies]

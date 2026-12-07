@@ -29,3 +29,13 @@ Le retour arrière est une décision écrite du propriétaire, pas une action d'
 La preuve `staging validé` ne donne pas non plus le droit de revenir en arrière. Elle ne désigne aucun hôte et aucune machine. Ce document ne décrit pas de procédure sur un serveur : aucun ordre de remise en route, aucun fichier de service, aucun emplacement de données. Les fonctions citées plus haut ne savent pas revenir en arrière ; elles continuent de rendre une décision, et `deploys` reste faux.
 
 Le retour d'une migration de schéma est un autre sujet. Il est décrit dans `docs/persistance.md` et ne constitue pas un déploiement.
+
+## 5. Contrôle lu avant le geste
+
+`controle` prend un SHA et ne déploie rien. Elle n'écrit ni statut, ni fichier, ni schéma. Le motif journalisé ne contient pas le jeton.
+
+Le SHA doit être la tête de `main`. Sur ce SHA, le job `test`, le statut `brain-pro-ci/verification` et le statut `brain-pro-ci/recette` valent `success`. Les noms du répertoire `src/brain_core/persistence/sql/` forment des paires `.up.sql` et `.down.sql`, numérotées depuis `0001` sans trou. La recette reste exigée : aucun argument et aucune variable ne la retire.
+
+Un point manquant rend le code 1. Le motif est `tete`, `job_absent`, `job_echec`, `job_attente`, `verification_absent`, `verification_echec`, `verification_attente`, `recette_absent`, `recette_echec`, `recette_attente`, `migrations`, `refus`, `illisible`, `jeton`, `usage` ou `depot`.
+
+Le dépôt vient de `BRAIN_GITHUB_OWNER` et `BRAIN_GITHUB_REPOSITORY`. Le jeton est celui de l'adaptateur GitHub déjà en place : jeton d'installation, sinon `GITHUB_TOKEN`. Aucune variable nouvelle n'est lue.
