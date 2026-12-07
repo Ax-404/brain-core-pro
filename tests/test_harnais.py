@@ -814,7 +814,8 @@ class TestHarnessBoundaries(unittest.TestCase):
         self.assertIn("- Brief :", text)
         self.assertIn("`### OBJECTIF`", text)
         self.assertIn("- Sécurité : le verdict traite chaque point", text)
-        self.assertEqual(text.count("\n- "), 54)
+        self.assertIn("\n- Corrections automatiques :", text)
+        self.assertEqual(text.count("\n- "), 55)
         self.assertEqual(
             list(brain_core.__all__),
             [

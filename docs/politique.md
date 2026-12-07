@@ -1,6 +1,6 @@
 # Politique
 
-Ce texte reformule la politique déjà tenue par `brain_core.autonomy`, `docs/autonomie.md` et les faits durables. Il n'ajoute aucune règle.
+Ce texte reformule la politique déjà tenue par `brain_core.autonomy`, `docs/autonomie.md` et les faits durables. Il n'ajoute aucune règle. (obsolète 2026-12-07 : le plafond de deux corrections automatiques, motif plafond_corrections, est écrit dans ce texte.)
 
 ## Départ
 
@@ -19,6 +19,12 @@ La politique chargée, le garde-fou et la commande appliquent ces conditions. Un
 Une montée n'est possible qu'après 10 fusions et 3 jours d'observation réunis, et seulement par une pull request de gouvernance séparée, fusionnée par le propriétaire.
 
 Le lancement de mission reste en `A0`.
+
+## Corrections
+
+Deux corrections automatiques au plus sur une demande. La suivante s'arrête, motif `plafond_corrections`.
+
+Seul un événement humain, au sens déjà défini dans la section 5 de `docs/orchestrateur.md`, remet ce compteur à zéro. L'acteur est nommé par la forge. Il est différent du compte de service `brain-pro-dev-bot[bot]` et de toute identité d'agent. L'horodatage est strictement postérieur à la dernière tentative. Un commentaire fait par un humain compte. Un changement fait par un humain compte. Aucun commit ne remet ce compteur à zéro. Le délai minimal reste. Le plafond par jour reste.
 
 ## Production
 
