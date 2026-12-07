@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from importlib import resources
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 from unittest.mock import patch
 
 from brain_core import commande
@@ -644,7 +644,8 @@ class TestLectureCommand(unittest.TestCase):
         self.assertEqual(seen.get("repository"), "brain-core-pro")
         passed = seen.get("environ")
         self.assertIsInstance(passed, Mapping)
-        self.assertEqual(cast(Mapping[str, str], passed).get("BRAIN_PROJECT_ENV"), "staging")
+        found = passed.get("BRAIN_PROJECT_ENV") if isinstance(passed, Mapping) else None
+        self.assertEqual(found, "staging")
 
     def test_installed_argv_reaches_resolve_forge(self) -> None:
         with patch("brain_core.commande.resolve_forge", side_effect=SystemExit(2)) as spy:
