@@ -32,7 +32,7 @@ La fonction `get_active_forge` lit la variable d'environnement `FORGE_ACTIVE`.
 `GitHubForge` implémente le protocole `Forge` en déléguant chaque requête à un transport callable injecté.
 
 - Aucun appel réseau n'est effectué par défaut.
-- Le jeton d'installation est utilisé lorsque `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID` et `GITHUB_APP_PRIVATE_KEY_PATH` sont tous présents. Les lectures et le statut passent par ce jeton. Le fichier de clé doit être un fichier régulier dont les permissions ne dépassent pas `0600`. Une clé illisible ou trop exposée arrête l'appel, sans repli.
+- Le jeton d'installation est utilisé lorsque `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID` et `GITHUB_APP_PRIVATE_KEY_PATH` sont tous présents (obsolète 2026-12-07 : le démarrage de `brain-lecture` ignorait ces variables et exigeait un jeton). Les lectures et le statut passent par ce jeton. Le fichier de clé doit être un fichier régulier dont les permissions ne dépassent pas `0600`. Une clé illisible ou trop exposée arrête l'appel, sans repli.
 - Si l'une de ces variables manque, l'appel reprend le jeton actuel : l'argument de l'adaptateur, sinon `GITHUB_TOKEN`, lu au moment de l'appel. Un avertissement est journalisé, sans valeur.
 - Aucune de ces variables n'a de valeur dans le dépôt. Le jeton, le JWT et la clé ne sont ni journalisés ni affichés dans la représentation des objets ou des requêtes.
 
@@ -100,6 +100,8 @@ La correspondance retourne uniquement le numéro GitHub lu dans la clé de synch
 En `staging`, la commande lit `BRAIN_ALLOWED_REPOSITORIES` avant tout appel de forge. La valeur est une liste de dépôts `owner/name`, séparés par des virgules. Le dépôt visé est celui de la commande : arguments, puis `BRAIN_GITHUB_OWNER` et `BRAIN_GITHUB_REPOSITORY`. Il doit figurer dans la liste. Une liste absente, vide ou mal formée arrête le démarrage, code de sortie 2. Le journal porte un seul code : `absent`, `empty`, `malformed` ou `refused`. Il ne recopie ni la liste, ni le propriétaire, ni le dépôt.
 
 En `prod`, cette liste n'est pas lue. Le démarrage n'en a pas besoin.
+
+`brain-lecture` accepte au démarrage un jeton, argument ou `GITHUB_TOKEN` non vide, ou une configuration d'application complète. Les trois variables `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID` et `GITHUB_APP_PRIVATE_KEY_PATH` sont non vides, et le fichier de clé est un fichier régulier lisible dont les permissions sont au plus `0600`. `0400` passe. `0644` refuse. Une variable manquante ou vide, une clé absente, illisible ou trop ouverte, sans jeton, arrête le démarrage, code 2, sans appel réseau. Si cette configuration est incomplète et qu'un jeton est fourni, le jeton reste le repli et le démarrage n'est pas refusé. L'appel garde l'ordre déjà écrit : jeton d'installation, puis jeton.
 
 La commande `recette` lit aussi `BRAIN_RECETTE_REPOSITORY`. Cette variable doit être égale au dépôt cible, et ce dépôt doit figurer dans `BRAIN_ALLOWED_REPOSITORIES`. (obsolète 2026-12-07 : elle nomme le dépôt de test, jamais le dépôt réel.) En `prod`, la commande refuse avant toute lecture ou écriture. Le verdict porte `verrou`. Aucune valeur n'est recopiée. La tête d'une demande n'est pas réécrite par la remise : le correctif d'état ne change pas le SHA, et une différence reste l'écart `tete`.
 
