@@ -198,7 +198,8 @@ class MigrationRunner:
             cursor = self._connection.cursor()
             try:
                 cursor.execute(
-                    f"SELECT version, checksum FROM {SCHEMA_MIGRATIONS_TABLE} ORDER BY version ASC"
+                    f"SELECT version, checksum FROM {SCHEMA_MIGRATIONS_TABLE} "  # nosec B608 # identifiants fixes
+                    "ORDER BY version ASC"
                 )
                 rows = cursor.fetchall()
             finally:
@@ -257,7 +258,8 @@ class MigrationRunner:
                 try:
                     cursor.execute(migration.up_sql)
                     cursor.execute(
-                        f"INSERT INTO {SCHEMA_MIGRATIONS_TABLE} (version, name, checksum) "
+                        f"INSERT INTO {SCHEMA_MIGRATIONS_TABLE} "  # nosec B608 # identifiants fixes
+                        "(version, name, checksum) "
                         "VALUES (%s, %s, %s)",
                         (migration.version, migration.name, migration.checksum),
                     )
@@ -324,7 +326,7 @@ class MigrationRunner:
                 try:
                     cursor.execute(migration.down_sql)
                     cursor.execute(
-                        f"DELETE FROM {SCHEMA_MIGRATIONS_TABLE} WHERE version = %s",
+                        f"DELETE FROM {SCHEMA_MIGRATIONS_TABLE} WHERE version = %s",  # nosec B608 # identifiants fixes
                         (version,),
                     )
                 finally:

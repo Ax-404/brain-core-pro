@@ -401,7 +401,7 @@ class TestMissionLoopPersistence(unittest.TestCase):
         )
         loaded = repo.load_open_loop()
         self.assertIsNotNone(loaded)
-        assert loaded is not None
+        assert loaded is not None  # nosec B101 # assertion de test
         self.assertEqual(loaded["phase"], "authorization")
         self.assertEqual(loaded["labels"], ("brain/mission-go",))
         self.assertEqual(loaded["verifications"], ())
@@ -468,7 +468,7 @@ class TestMissionLoopPersistence(unittest.TestCase):
         )
         loaded = repo.load_open_loop()
         self.assertIsNotNone(loaded)
-        assert loaded is not None
+        assert loaded is not None  # nosec B101 # assertion de test
         self.assertEqual(loaded["verifications"], carried)
 
 

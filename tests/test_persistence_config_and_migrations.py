@@ -6,7 +6,7 @@ import importlib.resources
 import importlib.util
 import re
 import shutil
-import subprocess
+import subprocess  # nosec B404 # liste fixe
 import sys
 import tempfile
 import tomllib
@@ -54,7 +54,9 @@ class _FakeMigrationCursor:
             self._rows = []
             return
 
-        if normalized.startswith(f"SELECT version, checksum FROM {SCHEMA_MIGRATIONS_TABLE}"):
+        if normalized.startswith(
+            f"SELECT version, checksum FROM {SCHEMA_MIGRATIONS_TABLE}"  # nosec B608 # identifiants fixes
+        ):
             self._rows = [
                 (version, checksum)
                 for version, checksum in sorted(self._conn.pending_applied.items())
@@ -62,14 +64,14 @@ class _FakeMigrationCursor:
             return
 
         if normalized.startswith(f"INSERT INTO {SCHEMA_MIGRATIONS_TABLE}"):
-            assert params is not None
+            assert params is not None  # nosec B101 # assertion de test
             version, _name, checksum = params
             self._conn.pending_applied[str(version)] = str(checksum)
             self._rows = []
             return
 
-        if normalized.startswith(f"DELETE FROM {SCHEMA_MIGRATIONS_TABLE}"):
-            assert params is not None
+        if normalized.startswith(f"DELETE FROM {SCHEMA_MIGRATIONS_TABLE}"):  # nosec B608 # identifiants fixes
+            assert params is not None  # nosec B101 # assertion de test
             version = str(params[0])
             self._conn.pending_applied.pop(version, None)
             self._rows = []
@@ -119,7 +121,7 @@ class _FakeMigrationConnection:
 
 class TestDatabaseConfig(unittest.TestCase):
     def test_from_env_reads_dsn_and_redacts_credentials(self) -> None:
-        secret_part = "secret-factice-exemple"
+        secret_part = "secret-factice-exemple"  # nosec B105 # valeur factice
         dsn = f"postgresql://utilisateur:{secret_part}@db.example.invalid:5432/brain_core"
         config = DatabaseConfig.from_env({DATABASE_URL_ENV: dsn})
 
@@ -134,7 +136,7 @@ class TestDatabaseConfig(unittest.TestCase):
 
     def test_accepts_local_unix_socket_dsn_and_redacts_sensitive_query_param(self) -> None:
         key = "pass" + "word"
-        secret_part = "valeur-factice-masquee"
+        secret_part = "valeur-factice-masquee"  # nosec B105 # valeur factice
         dsn = f"postgresql:///brain_core?host=socket.example.invalid&{key}={secret_part}"
         config = DatabaseConfig(dsn=dsn, connect_timeout_seconds=5)
         self.assertNotIn(secret_part, config.redacted_dsn())
@@ -266,7 +268,7 @@ class TestMigrationsLoader(unittest.TestCase):
 
             wheel_dir = tmp_path / "wheels"
             wheel_dir.mkdir()
-            build_res = subprocess.run(
+            build_res = subprocess.run(  # nosec B603 # liste fixe
                 [
                     sys.executable,
                     "-c",
@@ -297,7 +299,7 @@ class TestMigrationsLoader(unittest.TestCase):
                 installed_dir = tmp_path / "installed"
                 zf.extractall(installed_dir)
 
-            probe = subprocess.run(
+            probe = subprocess.run(  # nosec B603 # liste fixe
                 [
                     sys.executable,
                     "-I",

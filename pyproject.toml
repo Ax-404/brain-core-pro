@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools==84.2.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -16,7 +16,7 @@ brain-lecture = "brain_core.commande:main"
 recette = "brain_core.recette:console"
 
 [project.optional-dependencies]
-dev = ["pytest", "ruff", "mypy", "PyYAML==6.0.1"]
+dev = ["pytest==9.2.0", "ruff==0.17.6", "mypy==2.4.1", "PyYAML==6.0.1", "pip-audit==2.10.1", "bandit==1.9.4"]
 
 [tool.setuptools]
 package-dir = { "" = "src" }

@@ -18,7 +18,7 @@ from brain_core.statut import CONTEXT
 ROOT = Path(__file__).resolve().parents[1]
 SHA_A = "a" * 40
 SHA_B = "b" * 40
-SECRET = "jeton-factice"
+SECRET = "jeton-factice"  # nosec B105 # valeur factice
 OWNER = "alpha"
 REPO = "beta"
 
@@ -494,7 +494,7 @@ class TestRecette(unittest.TestCase):
 
     def test_an_http_error_on_restore_is_not_success(self) -> None:
         transport = _Router()
-        forge = GitHubForge(owner=OWNER, repo=REPO, transport=transport, token="essai")
+        forge = GitHubForge(owner=OWNER, repo=REPO, transport=transport, token="essai")  # nosec B106 # valeur factice
         view = _GitHubView(forge)
         work = self._work(_readable_scenario())
         code = self._invoke(work, view, extra=(), launch=None)

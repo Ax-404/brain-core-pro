@@ -18,7 +18,7 @@ from brain_core.orchestrateur import Orchestrateur
 REPO = "example.invalid/org/projet"
 WHEN = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
 TITLE = "TITRE-NE-DOIT-PAS-FUIR"
-SECRET = "corps-secret"
+SECRET = "corps-secret"  # nosec B105 # valeur factice
 HOST = "https://example.invalid/secret"
 READY = "### OBJECTIF\nfaire\n### FINI QUAND\ntermine\n### JAMAIS\nrien"
 
@@ -66,7 +66,7 @@ class TestReadBrief(unittest.TestCase):
     def test_the_agent_text_starts_with_oui_chef_and_omits_the_title(self) -> None:
         text = agent_text(READY)
         self.assertIsNotNone(text)
-        assert text is not None
+        assert text is not None  # nosec B101 # assertion de test
         self.assertTrue(text.startswith("Oui chef\n"))
         self.assertIn("Reformule l'objectif, le critère de fin et les interdits avant de coder.", text)
         self.assertIn("### OBJECTIF\nfaire\n", text)

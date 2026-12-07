@@ -18,7 +18,7 @@ import shlex
 import shutil
 import socket
 import struct
-import subprocess
+import subprocess  # nosec B404 # liste fixe
 import tempfile
 import unittest
 from typing import Any
@@ -305,7 +305,7 @@ class TestPostgresLocalInstance(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        assert _PG_BINS is not None
+        assert _PG_BINS is not None  # nosec B101 # assertion de test
         initdb_bin, pg_ctl_bin = _PG_BINS
         cls._pg_ctl = pg_ctl_bin
         cls._tmpdir = tempfile.TemporaryDirectory(prefix="bcpg_")
@@ -315,7 +315,7 @@ class TestPostgresLocalInstance(unittest.TestCase):
         cls._socket_dir.mkdir()
         log_file = root / "pg.log"
 
-        init_res = subprocess.run(
+        init_res = subprocess.run(  # nosec B603 # liste fixe
             [
                 str(initdb_bin),
                 "-D",
@@ -334,7 +334,7 @@ class TestPostgresLocalInstance(unittest.TestCase):
             cls._tmpdir.cleanup()
             raise RuntimeError(f"Échec initdb local : {init_res.stderr}")
 
-        start_res = subprocess.run(
+        start_res = subprocess.run(  # nosec B603 # liste fixe
             [
                 str(pg_ctl_bin),
                 "-D",
@@ -356,7 +356,7 @@ class TestPostgresLocalInstance(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls) -> None:
-        subprocess.run(
+        subprocess.run(  # nosec B603 # liste fixe
             [str(cls._pg_ctl), "-D", str(cls._data_dir), "-m", "immediate", "-w", "stop"],
             capture_output=True,
             text=True,
@@ -410,7 +410,7 @@ class TestPostgresLocalInstance(unittest.TestCase):
             cur.close()
         observer.commit()
         self.assertIsNotNone(row)
-        assert row is not None
+        assert row is not None  # nosec B101 # assertion de test
         self.assertEqual(
             str(row[0]),
             "idle",
@@ -684,7 +684,7 @@ class TestPostgresLocalInstance(unittest.TestCase):
         )
         self._assert_not_in_transaction(conn, observer, context="get_issue()")
         self.assertIsNotNone(still_open)
-        assert still_open is not None
+        assert still_open is not None  # nosec B101 # assertion de test
         self.assertEqual(still_open.state, "open")
         self.assertEqual(len(repo.list_closure_proofs(issue_id=gh_issue.id)), 1)
         self._assert_not_in_transaction(conn, observer, context="list_closure_proofs()")

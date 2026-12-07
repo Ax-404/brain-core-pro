@@ -40,7 +40,7 @@ from brain_core.forge.ports import (
 )
 
 
-GITHUB_TOKEN_ENV_VAR = "GITHUB_TOKEN"
+GITHUB_TOKEN_ENV_VAR = "GITHUB_TOKEN"  # nosec B105 # nom de variable
 RECETTE_CONTEXT = "brain-pro-ci/recette"
 _RECETTE_TEXT = {
     "success": "sans_ecart",

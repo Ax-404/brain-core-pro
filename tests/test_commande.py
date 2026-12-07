@@ -417,7 +417,7 @@ class TestLectureCommand(unittest.TestCase):
             forge,
             repository=REPO,
             owner="Ax-404",
-            token="jeton-factice-exemple",
+            token="jeton-factice-exemple",  # nosec B106 # valeur factice
             environ=_prod(),
             transport=transport,
             sleep=_sleep(log),
@@ -427,7 +427,7 @@ class TestLectureCommand(unittest.TestCase):
 
     def test_command_wires_the_prepared_request_to_the_given_transport(self) -> None:
         recorded: list[TransportRequest] = []
-        token = "jeton-factice-exemple"
+        token = "jeton-factice-exemple"  # nosec B105 # valeur factice
 
         def transport(request: TransportRequest) -> object:
             recorded.append(request)

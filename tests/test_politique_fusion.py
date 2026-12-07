@@ -219,7 +219,7 @@ class TestFusionPolicy(unittest.TestCase):
                 )
                 self.assertEqual(decision.reasons, ("switch_absent",))
                 self.assertNotIn("oui", " ".join(decision.reasons))
-        token = "valeur-qui-ne-doit-pas-sortir"
+        token = "valeur-qui-ne-doit-pas-sortir"  # nosec B105 # valeur factice
         decision = evaluate_fusion_policy(
             _request(constraints=_constraints(switch=token))
         )
@@ -249,7 +249,7 @@ class TestFusionPolicy(unittest.TestCase):
         self.assertIs(ready.merges, False)
 
     def test_unreadable_input_does_not_echo_the_supplied_value(self) -> None:
-        token = "chemin-interdit"
+        token = "chemin-interdit"  # nosec B105 # valeur factice
         with self.assertRaises(FusionPolicyError) as caught:
             FusionPolicyRequest(
                 paths=(token,),

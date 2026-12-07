@@ -21,7 +21,7 @@ class TestIssueSyncKey(unittest.TestCase):
         )
         key = parse_issue_sync_key(body, forge_author=SYNC_BOT_AUTHOR)
         self.assertIsNotNone(key)
-        assert key is not None
+        assert key is not None  # nosec B101 # assertion de test
         self.assertEqual(key.issue_number, 42)
         self.assertEqual(key.item_type, "issue")
         self.assertEqual(key.author, "Ax-404")
@@ -30,7 +30,7 @@ class TestIssueSyncKey(unittest.TestCase):
         body = "<!-- github-sync:issue=108;type=pull-request;author=alice-test -->\r\nCorps"
         key = parse_issue_sync_key(body, forge_author=SYNC_BOT_AUTHOR)
         self.assertIsNotNone(key)
-        assert key is not None
+        assert key is not None  # nosec B101 # assertion de test
         self.assertEqual(key.issue_number, 108)
         self.assertEqual(key.item_type, "pull-request")
         self.assertEqual(key.author, "alice-test")
@@ -68,7 +68,7 @@ class TestCommentSyncKey(unittest.TestCase):
         )
         key = parse_comment_sync_key(body, forge_author=SYNC_BOT_AUTHOR)
         self.assertIsNotNone(key)
-        assert key is not None
+        assert key is not None  # nosec B101 # assertion de test
         self.assertEqual(key.comment_id, 901)
         self.assertEqual(key.kind, "comment")
         self.assertEqual(key.issue_number, 42)
@@ -78,7 +78,7 @@ class TestCommentSyncKey(unittest.TestCase):
         body = "<!-- github-sync:comment=902;kind=review-comment;issue=12;author=bob-test -->"
         key = parse_comment_sync_key(body, forge_author=SYNC_BOT_AUTHOR)
         self.assertIsNotNone(key)
-        assert key is not None
+        assert key is not None  # nosec B101 # assertion de test
         self.assertEqual(key.comment_id, 902)
         self.assertEqual(key.kind, "review-comment")
         self.assertEqual(key.issue_number, 12)
@@ -110,7 +110,7 @@ class TestPullRequestMetadata(unittest.TestCase):
         )
         meta = parse_pr_metadata(body, forge_author=SYNC_BOT_AUTHOR)
         self.assertIsNotNone(meta)
-        assert meta is not None
+        assert meta is not None  # nosec B101 # assertion de test
         self.assertEqual(meta.base, "main")
         self.assertEqual(meta.head, "feat/forge")
         self.assertEqual(meta.state, "open")

@@ -83,7 +83,7 @@ class TestGiteaBackupAdapter(unittest.TestCase):
         issue = interpret_gitea_issue(raw_pr_issue)
         self.assertTrue(issue.is_pull_request)
         self.assertIsNotNone(issue.pr_metadata)
-        assert issue.pr_metadata is not None
+        assert issue.pr_metadata is not None  # nosec B101 # assertion de test
         self.assertEqual(issue.pr_metadata.base, "main")
         self.assertEqual(issue.pr_metadata.head, "feat/forge")
         self.assertEqual(issue.pr_metadata.state, "open")
@@ -157,7 +157,7 @@ class TestGitHubAdapter(unittest.TestCase):
         with self.assertRaises(MissingGitHubTokenError):
             forge.list_issues()
 
-        test_token = "jeton-factice-exemple-invalid"
+        test_token = "jeton-factice-exemple-invalid"  # nosec B105 # valeur factice
         env["GITHUB_TOKEN"] = test_token
 
         issues = forge.list_issues(labels=("brain/mission-go",))
@@ -188,7 +188,7 @@ class TestGitHubAdapter(unittest.TestCase):
             owner="Ax-404",
             repo="brain-core-pro",
             transport=forbidden_transport,
-            token="jeton-argument-factice",
+            token="jeton-argument-factice",  # nosec B106 # valeur factice
         )
         with self.assertRaises(InvalidPullRequestError):
             forge.open_pull_request(
@@ -201,7 +201,7 @@ class TestGitHubAdapter(unittest.TestCase):
 
     def test_http_transport_sends_the_prepared_request_through_a_fake_opener(self) -> None:
         captured: list[urllib.request.Request] = []
-        token = "jeton-factice-exemple"
+        token = "jeton-factice-exemple"  # nosec B105 # valeur factice
 
         class _Response:
             def read(self) -> bytes:
@@ -338,7 +338,7 @@ class TestGitHubAdapter(unittest.TestCase):
         self.assertEqual(result["body"], '{"message":"refus"}')
 
     def test_other_error_hides_the_token(self) -> None:
-        token = "jeton-factice-exemple"
+        token = "jeton-factice-exemple"  # nosec B105 # valeur factice
 
         def opener(http_request: urllib.request.Request) -> object:
             del http_request

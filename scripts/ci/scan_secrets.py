@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Analyse les fichiers suivis du dépôt à la recherche de marqueurs de secrets."""
+"""Analyse les fichiers suivis et, avec --historique, toutes les refs git."""
 
 from __future__ import annotations
 
 import os
 import re
-import subprocess
+import subprocess  # nosec B404 # liste fixe
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -102,7 +102,7 @@ def iter_candidate_files(root: Path) -> list[Path]:
     """Liste les fichiers suivis (ou non ignorés) du dépôt en excluant .git."""
     git_dir = root / ".git"
     if git_dir.exists():
-        result = subprocess.run(
+        result = subprocess.run(  # nosec B603, B607 # liste fixe
             ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
             cwd=root,
             capture_output=True,
@@ -140,10 +140,51 @@ def scan_repository(root: Path) -> list[SecretFinding]:
     return findings
 
 
+def scan_history(root: Path) -> list[SecretFinding]:
+    """Analyse `git log -p --all` sans considérer un échec git comme un dépôt sain."""
+    result = subprocess.run(  # nosec B603, B607 # liste fixe
+        ["git", "log", "-p", "--all"],
+        cwd=root,
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise OSError("historique git illisible")
+    text = result.stdout.decode("utf-8", errors="surrogateescape")
+    return scan_text(text, path_label="historique")
+
+
+def _parse_args(args: list[str]) -> tuple[bool, Path] | None:
+    historical = False
+    positional: list[str] = []
+    for arg in args:
+        if arg == "--historique":
+            historical = True
+        elif arg.startswith("-"):
+            return None
+        else:
+            positional.append(arg)
+    if len(positional) > 1:
+        return None
+    root = Path(positional[0]).resolve() if positional else Path.cwd().resolve()
+    return historical, root
+
+
 def main(argv: Iterable[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    root = Path(args[0]).resolve() if args else Path.cwd().resolve()
-    findings = scan_repository(root)
+    parsed = _parse_args(args)
+    if parsed is None:
+        sys.stderr.write("Usage : scan_secrets.py [--historique] [repertoire]\n")
+        return 2
+    historical, root = parsed
+    if historical:
+        try:
+            findings = scan_history(root)
+        except OSError:
+            sys.stderr.write("Erreur : historique git illisible.\n")
+            return 2
+    else:
+        findings = scan_repository(root)
     if findings:
         for finding in findings:
             print(

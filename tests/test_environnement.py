@@ -137,12 +137,12 @@ class TestEnvironmentStore(unittest.TestCase):
         self.assertEqual(conn.writes, 1)
         fresh = PostgresProjectStore(conn)
         line = fresh.load(REPO)
-        assert line is not None
+        assert line is not None  # nosec B101 # assertion de test
         self.assertEqual((line.environment, line.reason, line.recorded_at), ("prod", "promotion", WHEN))
         rolled = apply(fresh, REPO, "staging", (), LATER)
         self.assertEqual((rolled.decision, rolled.reason, rolled.environment), ("accepted", "rollback", "staging"))
         reread = PostgresProjectStore(conn).load(REPO)
-        assert reread is not None
+        assert reread is not None  # nosec B101 # assertion de test
         self.assertEqual((reread.environment, reread.reason, reread.recorded_at), ("staging", "rollback", LATER))
         self.assertEqual(conn.writes, 2)
         text = "\n".join(captured.output)

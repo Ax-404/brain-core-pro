@@ -100,7 +100,7 @@ class TestMissionContract(unittest.TestCase):
         self.assertFalse(decision.halted)
         self.assertEqual(decision.reasons, ())
         self.assertIsNotNone(decision.mission)
-        assert decision.mission is not None
+        assert decision.mission is not None  # nosec B101 # assertion de test
         self.assertEqual(decision.mission.issue.number, 10)
         self.assertEqual(decision.mission.author, "Ax-404")
 
