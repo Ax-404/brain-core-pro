@@ -311,7 +311,8 @@ class TestAutonomyPackageBoundaries(unittest.TestCase):
         self.assertNotIn("<<<<<<<", text)
         self.assertIn("- Brief :", text)
         self.assertIn("`### OBJECTIF`", text)
-        self.assertEqual(text.count("\n- "), 52)
+        self.assertIn("- Sécurité : le verdict traite chaque point", text)
+        self.assertEqual(text.count("\n- "), 53)
 
 
 if __name__ == "__main__":
