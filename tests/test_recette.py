@@ -410,10 +410,19 @@ class TestRecette(unittest.TestCase):
         self.assertIn("externe", store.labels)
 
     def test_the_lock_refuses_prod_a_missing_name_and_a_different_target(self) -> None:
+        spaced = _env(allowed=True, recette=True)
+        spaced["BRAIN_PROJECT_ENV"] = " prod"
+        upper = _env(allowed=True, recette=True)
+        upper["BRAIN_PROJECT_ENV"] = "PROD"
+        listed = _env(allowed=True)
+        listed[ALLOWED_REPOSITORIES_ENV] = "gamma/delta"
         cases = (
             _env(allowed=True, prod=True, recette=True),
             _env(allowed=True, recette=False),
             _env(allowed=True) | {_RECETTE: f"{OWNER}/gamma"},
+            spaced,
+            upper,
+            listed,
         )
         for values in cases:
             with self.subTest(prod=values.get("BRAIN_PROJECT_ENV"), named=values.get(_RECETTE, "")):
@@ -431,46 +440,9 @@ class TestRecette(unittest.TestCase):
                 self.assertNotIn(OWNER, text)
                 self.assertNotIn(REPO, text)
                 self.assertNotIn("gamma", text)
-
-    def test_spaced_or_upper_prod_refuses_before_any_client_call(self) -> None:
-        for raw in (" prod", "PROD"):
-            with self.subTest(raw=raw):
-                values = _env(allowed=True, recette=True)
-                values["BRAIN_PROJECT_ENV"] = raw
-                work = self._work()
-                code = main(
-                    ["--scenario", "scenario.json", "--cycles", "1"],
-                    environ=values,
-                    client=_Boom(),
-                    cwd=work,
-                    client_factory=self._factory,
-                )
-                text = json.dumps(self._payload(work))
-                self.assertEqual(code, 1)
-                self.assertEqual(self._payload(work)["ecarts"], ["verrou"])
-                self.assertNotIn(raw, text)
-                self.assertNotIn(OWNER, text)
-                self.assertNotIn(REPO, text)
-
-    def test_a_valid_list_without_the_target_refuses(self) -> None:
-        other = "gamma/delta"
-        values = _env(allowed=True) | {ALLOWED_REPOSITORIES_ENV: other}
-        work = self._work()
-        code = main(
-            ["--scenario", "scenario.json", "--cycles", "1"],
-            environ=values,
-            client=_Boom(),
-            cwd=work,
-            client_factory=self._factory,
-        )
-        text = json.dumps(self._payload(work))
-        self.assertEqual(code, 1)
-        self.assertEqual(self._payload(work)["ecarts"], ["verrou"])
-        self.assertNotIn(OWNER, text)
-        self.assertNotIn(REPO, text)
-        self.assertNotIn(other, text)
-        self.assertNotIn("gamma", text)
-        self.assertNotIn("delta", text)
+                self.assertNotIn("delta", text)
+                self.assertNotIn(" prod", text)
+                self.assertNotIn("PROD", text)
 
     def test_an_http_error_on_restore_is_not_success(self) -> None:
         transport = _Router()
