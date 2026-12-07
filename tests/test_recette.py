@@ -283,6 +283,57 @@ class _Router:
         return {"status": 500, "body": SECRET}
 
 
+_VALID_BRIEF = "### OBJECTIF\nfaire\n### FINI QUAND\ntermine\n### JAMAIS\nrien"
+
+
+class _BriefTransport:
+    def __init__(self, body: str, labels: tuple[str, ...], *, fail: str = "") -> None:
+        self.body = body
+        self.labels = labels
+        self.fail = fail
+
+    def __call__(self, request: object) -> object:
+        path = str(getattr(request, "path", ""))
+        if self.fail == "list" and path.endswith("/issues"):
+            return [{"status": 500, "body": SECRET}]
+        if self.fail == "issue" and "/issues/" in path and not path.endswith("/comments"):
+            return {"status": 500, "body": SECRET}
+        if path.endswith("/commits/main"):
+            return {"sha": SHA_A}
+        if path.endswith("/comments"):
+            return []
+        if path.endswith("/statuses"):
+            return [{"context": CONTEXT, "state": "success"}]
+        if path.endswith("/pulls"):
+            return []
+        if path.endswith("/issues"):
+            return [self._row()]
+        if "/issues/" in path:
+            return self._row()
+        return {"status": 500, "body": SECRET}
+
+    def _row(self) -> dict[str, object]:
+        return {
+            "number": 4,
+            "title": "sujet",
+            "state": "open",
+            "user": {"login": "alice"},
+            "labels": [{"name": label} for label in self.labels],
+            "body": self.body,
+        }
+
+
+def _label_scenario() -> dict[str, object]:
+    return {
+        "nom": "passage",
+        "cas": [
+            {"id": "refus", "attendu": "absent"},
+            {"id": "plafonds", "attendu": "plafond"},
+            {"id": "issue-illisible", "attendu": "illisible"},
+        ],
+    }
+
+
 def _raw_issue() -> dict[str, object]:
     return {
         "number": 4,
@@ -409,6 +460,50 @@ class TestRecette(unittest.TestCase):
         self.assertNotIn("restore", client.calls)
         self.assertNotIn(SECRET, text)
         self.assertNotIn("illisible", text)
+
+    def test_an_invalid_brief_with_the_exact_label_is_unreadable(self) -> None:
+        transport = _BriefTransport("pas un brief", ("illisible",))
+        forge = GitHubForge(owner=OWNER, repo=REPO, transport=transport, token=SECRET)
+        work = self._work(_label_scenario())
+        code = self._invoke(work, _GitHubView(forge), extra=(), launch=None)
+        self.assertEqual(code, 0)
+        self.assertEqual(self._payload(work)["ecarts"], [])
+        self.assertNotIn("pas un brief", (work / "recette-verdict.json").read_text(encoding="utf-8"))
+
+    def test_a_valid_brief_or_another_label_stays_readable(self) -> None:
+        cases = (
+            _BriefTransport(_VALID_BRIEF, ("illisible",)),
+            _BriefTransport("pas un brief", ("autre",)),
+            _BriefTransport("pas un brief", ("Illisible",)),
+        )
+        for transport in cases:
+            with self.subTest(labels=transport.labels, body=transport.body):
+                forge = GitHubForge(owner=OWNER, repo=REPO, transport=transport, token=SECRET)
+                work = self._work(_label_scenario())
+                code = self._invoke(work, _GitHubView(forge), extra=(), launch=None)
+                self.assertEqual(code, 1)
+                self.assertNotEqual(code, 2)
+                self.assertEqual(self._payload(work)["ecarts"], ["issue-illisible"])
+
+    def test_a_real_forge_error_stays_indeterminate(self) -> None:
+        listed = _label_scenario()
+        listed["depart"] = {"issues": [{"number": 4, "state": "open", "labels": []}], "pulls": []}
+        transport = _BriefTransport("pas un brief", ("illisible",), fail="issue")
+        forge = GitHubForge(owner=OWNER, repo=REPO, transport=transport, token=SECRET)
+        work = self._work(listed)
+        code = self._invoke(work, _GitHubView(forge), extra=(), launch=None)
+        text = (work / "recette-verdict.json").read_text(encoding="utf-8")
+        self.assertEqual(code, 2)
+        self.assertEqual(self._payload(work)["ecarts"], ["indetermine"])
+        self.assertNotIn("pas un brief", text)
+        self.assertNotIn(SECRET, text)
+        broken = _BriefTransport("pas un brief", ("illisible",), fail="list")
+        other = self._work(_label_scenario())
+        opened = GitHubForge(owner=OWNER, repo=REPO, transport=broken, token=SECRET)
+        failed = self._invoke(other, _GitHubView(opened), extra=(), launch=None)
+        failed_text = (other / "recette-verdict.json").read_text(encoding="utf-8")
+        self.assertEqual(failed, 2)
+        self.assertNotIn(SECRET, failed_text)
 
     def test_an_authorized_refusal_is_read_from_the_produced_decision(self) -> None:
         store = _Store()
@@ -793,6 +888,31 @@ class TestRecette(unittest.TestCase):
         self.assertIn("statut_avance", text)
         self.assertNotIn(SHA_B, text)
         self.assertNotIn(SECRET, text)
+
+    def test_publication_rereads_the_verdict_sha(self) -> None:
+        client = _Marker()
+        client.heads = [SHA_B]
+        work = self._work(_document_scenario())
+        _file(work, _canonical(SHA_A))
+        env = _env()
+        env[_SHA_ENV] = SHA_B
+        with self.assertLogs("brain_core.recette", level="WARNING") as captured:
+            code = publish([], environ=env, client=client, cwd=work)
+        text = " ".join(captured.output)
+        self.assertEqual(code, 1)
+        self.assertEqual(client.puts, [])
+        self.assertIn("statut_avance", text)
+        self.assertNotIn(SHA_B, text)
+        self.assertNotIn(SECRET, text)
+        other = _Marker()
+        other.heads = [SHA_B]
+        again = self._work(_document_scenario())
+        _file(again, _canonical(SHA_B))
+        later = _env()
+        later[_SHA_ENV] = SHA_A
+        posted = publish([], environ=later, client=other, cwd=again)
+        self.assertEqual(posted, 0)
+        self.assertEqual(other.puts, [(SHA_B, "success")])
 
     def test_the_recipe_repository_must_not_name_the_real_one(self) -> None:
         client = _Marker()

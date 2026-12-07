@@ -20,7 +20,7 @@ Trois cas sont obligatoires :
 
 - `id` `refus`, `attendu` `refus`. Le dépôt non autorisé, ou un refus de mission, produit ce code. Une acceptation à la place est un écart.
 - `id` `plafonds`, `attendu` `plafond`. Le plafond observé est ce code. Un lancement réel, alors que l'option de vrai lancement est absente, est un écart.
-- `id` `issue-illisible`, `attendu` `illisible`. Une issue illisible produit ce code. Le titre, le corps et le message de la forge ne sont pas repris. Une issue traitée comme lisible est un écart.
+- `id` `issue-illisible`, `attendu` `illisible`. Une issue illisible produit ce code. (obsolète 2026-12-07 : le critère est précisé ci-dessous.) Le titre, le corps et le message de la forge ne sont pas repris. Une issue traitée comme lisible est un écart. L'étiquette exacte est `illisible`, sur le même modèle que `refus`. Le corps n'est pas un brief : les trois lignes `### OBJECTIF`, `### FINI QUAND` et `### JAMAIS` manquent, sont vides, ou ne sont pas dans cet ordre. L'observation est alors `illisible`, et la sortie n'est pas 2. Une autre étiquette, ou un brief valide, reste lisible. Une erreur de forge reste une sortie 2.
 
 Un cas obligatoire manquant, ou un fichier qui n'a pas cette forme, est l'écart `scenario`. Le fichier ne contient ni titre, ni corps, ni jeton, ni adresse.
 
@@ -99,6 +99,6 @@ Le verdict publié a exactement les trois champs, dans la forme écrite par la p
 
 Si `ecarts` n'est pas vide, la publication refuse. Le journal porte `statut_ecart`. Aucun statut n'est posé, ni `failure`, ni `error`.
 
-Si le SHA n'est pas la tête de `main` du vrai dépôt, la publication refuse. Le journal porte `statut_avance`. Si `BRAIN_PROJECT_ENV` vaut `prod`, elle refuse avant tout appel. Le journal porte `statut_refus`. Si `BRAIN_RECETTE_REPOSITORY` nomme le vrai dépôt, elle refuse avant tout appel. Le journal porte `statut_depot`.
+Si le SHA n'est pas la tête de `main` du vrai dépôt, la publication refuse. Ce SHA est celui du verdict, relu à ce moment. `BRAIN_RECETTE_SHA` n'est pas relue. Le journal porte `statut_avance`. Si `BRAIN_PROJECT_ENV` vaut `prod`, elle refuse avant tout appel. Le journal porte `statut_refus`. Si `BRAIN_RECETTE_REPOSITORY` nomme le vrai dépôt, elle refuse avant tout appel. Le journal porte `statut_depot`.
 
 Sans ces refus, elle pose `brain-pro-ci/recette` à `success`, description `sans_ecart`, sur ce SHA. Le même état déjà posé n'est pas renvoyé. Le journal ne porte ni jeton, ni adresse, ni hôte. La publication ne déploie pas et ne fusionne pas.

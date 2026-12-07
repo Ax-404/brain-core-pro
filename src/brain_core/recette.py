@@ -60,6 +60,9 @@ _LABEL = re.compile(r"^[a-z0-9][a-z0-9/_-]{0,40}$")
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}/[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
 _NOM = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
 _CASES = ("refus", "plafonds", "issue-illisible")
+_UNREADABLE_LABEL = "illisible"
+_BRIEF_TITLES = ("### OBJECTIF", "### FINI QUAND", "### JAMAIS")
+_BRIEF_FOLDED = frozenset(title.casefold() for title in _BRIEF_TITLES)
 _WARN = frozenset({"indetermine", "verrou", "sans_base"})
 _LEDGER: ContextVar[object | None] = ContextVar("recette_ledger", default=None)
 _STATUS_LOG = frozenset(
@@ -305,13 +308,62 @@ def _step(
     decisions.update(found_decisions)
     statuts.update(found_statuts)
     journal.update(found_journal)
-    unreadable = False
+    marked = _marked(client)
+    if marked is None:
+        return None
+    unreadable = marked
     for number, _state, _labels in scenario.issues:
         state = _issue_state(client, number)
         if state is None:
             return None
         unreadable = unreadable or state == "illisible"
     return unreadable
+
+
+def _marked(client: object) -> bool | None:
+    """Vrai si une issue étiquetée n'est pas un brief. None si la forge échoue."""
+    method = getattr(client, "marked", None)
+    if not callable(method):
+        return False
+    try:
+        value = method()
+    except RecetteUnreadable:
+        return True
+    except RecetteUnavailable:
+        return None
+    except ForgeError:
+        return None
+    if isinstance(value, bool):
+        return value
+    return None
+
+
+def _brief_gap(labels: object, body: object) -> bool:
+    """Vrai pour l'étiquette exacte et un corps qui n'est pas un brief."""
+    if not isinstance(labels, tuple) or _UNREADABLE_LABEL not in labels:
+        return False
+    if not isinstance(body, str):
+        return False
+    return not _valid_brief(body)
+
+
+def _valid_brief(body: str) -> bool:
+    """Trois titres exacts, dans l'ordre, chacun suivi d'un texte non vide."""
+    found: list[tuple[int, str]] = []
+    lines = body.splitlines()
+    for index, line in enumerate(lines):
+        if line in _BRIEF_TITLES:
+            found.append((index, line))
+            continue
+        if line.strip().casefold() in _BRIEF_FOLDED:
+            return False
+    if tuple(kind for _index, kind in found) != _BRIEF_TITLES:
+        return False
+    for position, (index, _title) in enumerate(found):
+        end = found[position + 1][0] if position + 1 < len(found) else len(lines)
+        if "\n".join(lines[index + 1 : end]).strip() == "":
+            return False
+    return True
 
 
 def _issue_state(client: object, number: int) -> str | None:
@@ -1033,13 +1085,24 @@ class _GitHubView:
             found.extend(_comment_codes(self._forge.read_comments(number)))
         return tuple(found)
 
+    def marked(self) -> bool:
+        try:
+            rows = self._forge.list_issues(state="all")
+        except ForgeError:
+            raise RecetteUnavailable() from None
+        return any(
+            _brief_gap(getattr(item, "labels", ()), getattr(item, "body", None)) for item in rows
+        )
+
     def issue(self, number: int) -> None:
         try:
-            self._forge.get_issue(number)
+            found = self._forge.get_issue(number)
         except RecetteUnreadable:
             raise
         except ForgeError:
             raise RecetteUnavailable() from None
+        if _brief_gap(getattr(found, "labels", ()), getattr(found, "body", None)):
+            raise RecetteUnreadable()
 
     def restore(self, issues: IssueSnap, pulls: PullSnap) -> str:
         managed = frozenset(label for _number, _state, labels in issues for label in labels)

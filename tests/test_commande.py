@@ -14,7 +14,6 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from importlib import resources
 from pathlib import Path
-from typing import Any
 from unittest.mock import patch
 
 from brain_core import commande
@@ -155,16 +154,16 @@ def _policy(*, code: str = "A0") -> str:
 class _FakeCursor:
     def __init__(self, conn: _FakeConnection) -> None:
         self._conn = conn
-        self._rows: list[tuple[Any, ...]] = []
+        self._rows: list[tuple[object, ...]] = []
 
-    def execute(self, query: str, params: Any = None) -> None:
+    def execute(self, query: str, params: object = None) -> None:
         self._conn.queries.append((query, params))
         self._rows = self._conn.queued.pop(0) if self._conn.queued else []
 
-    def fetchone(self) -> tuple[Any, ...] | None:
+    def fetchone(self) -> tuple[object, ...] | None:
         return self._rows[0] if self._rows else None
 
-    def fetchall(self) -> list[tuple[Any, ...]]:
+    def fetchall(self) -> list[tuple[object, ...]]:
         return list(self._rows)
 
     def close(self) -> None:
@@ -172,9 +171,9 @@ class _FakeCursor:
 
 
 class _FakeConnection:
-    def __init__(self, queued: list[list[tuple[Any, ...]]]) -> None:
+    def __init__(self, queued: list[list[tuple[object, ...]]]) -> None:
         self.queued = queued
-        self.queries: list[tuple[str, Any]] = []
+        self.queries: list[tuple[str, object]] = []
         self.commits = 0
         self.rollbacks = 0
 
