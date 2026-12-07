@@ -392,10 +392,11 @@ class TestCeiling(unittest.TestCase):
                     ["--scenario", "scenario.json", "--cycles", "1"],
                     environ={
                         "BRAIN_GITHUB_OWNER": "alpha",
-                        "BRAIN_GITHUB_REPOSITORY": "beta",
+                        "BRAIN_GITHUB_REPOSITORY": "delta",
                         "BRAIN_PROJECT_ENV": "staging",
                         "BRAIN_ALLOWED_REPOSITORIES": "alpha/beta",
                         "BRAIN_RECETTE_REPOSITORY": "alpha/beta",
+                        "BRAIN_RECETTE_SHA": SHA,
                     },
                     client=_RecetteClient(),
                     executor=executor,

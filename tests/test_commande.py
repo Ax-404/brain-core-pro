@@ -5,14 +5,16 @@ from __future__ import annotations
 import ast
 import io
 import logging
+import os
 import sys
 import tempfile
 import unittest
+from collections.abc import Mapping
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from importlib import resources
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from unittest.mock import patch
 
 from brain_core import commande
@@ -618,6 +620,32 @@ class TestLectureCommand(unittest.TestCase):
         self.assertEqual(spy.call_args.kwargs["owner"], "Ax-404")
         self.assertEqual(spy.call_args.kwargs["repository"], "brain-core-pro")
 
+    def test_the_installed_entry_reads_argv_and_environ(self) -> None:
+        env = {
+            "BRAIN_PROJECT_ENV": "staging",
+            "BRAIN_ALLOWED_REPOSITORIES": "Ax-404/brain-core-pro",
+            "GITHUB_TOKEN": "jeton-factice",  # nosec B105 # valeur factice
+        }
+        seen: dict[str, object] = {}
+
+        def stop(*_args: object, **kwargs: object) -> None:
+            raw = kwargs.get("environ")
+            if isinstance(raw, Mapping):
+                kwargs["environ"] = dict(raw)
+            seen.update(kwargs)
+            raise SystemExit(2)
+
+        with patch.dict(os.environ, env, clear=True):
+            with patch.object(commande.sys, "argv", ["outil", "Ax-404", "brain-core-pro"]):
+                with patch("brain_core.commande.resolve_forge", side_effect=stop):
+                    with self.assertRaises(SystemExit):
+                        commande.console()
+        self.assertEqual(seen.get("owner"), "Ax-404")
+        self.assertEqual(seen.get("repository"), "brain-core-pro")
+        passed = seen.get("environ")
+        self.assertIsInstance(passed, Mapping)
+        self.assertEqual(cast(Mapping[str, str], passed).get("BRAIN_PROJECT_ENV"), "staging")
+
     def test_installed_argv_reaches_resolve_forge(self) -> None:
         with patch("brain_core.commande.resolve_forge", side_effect=SystemExit(2)) as spy:
             with patch.object(commande.sys, "argv", ["brain-lecture", "Ax-404", "brain-core-pro"]):
@@ -1006,7 +1034,7 @@ class TestLectureCommand(unittest.TestCase):
         self.assertNotIn("socket", content)
         self.assertNotIn("webhook", content.lower())
         project = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-        self.assertIn('brain-lecture = "brain_core.commande:main"', project)
+        self.assertIn('brain-lecture = "brain_core.commande:console"', project)
 
 
 class _MemoryConnection:

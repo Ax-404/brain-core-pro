@@ -520,6 +520,16 @@ def _lecture_handler(logger: logging.Logger) -> logging.Handler | None:
     return None
 
 
+def console(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = None) -> None:
+    """Point d'entrée installable. Sans argument, lit la ligne et l'environnement."""
+    args = list(sys.argv[1:]) if argv is None else list(argv)
+    source = os.environ if environ is None else environ
+    positional = [item for item in args if isinstance(item, str) and not item.startswith("-")]
+    owner = positional[0] if positional else None
+    repository = positional[1] if len(positional) > 1 else None
+    main(owner, repository, environ=source)
+
+
 def main(
     forge: Forge | str | None = None,
     repository_positional: str | None = None,
