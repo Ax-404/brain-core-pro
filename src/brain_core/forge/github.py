@@ -486,14 +486,14 @@ class GitHubForge:
         )
         return _write_result(payload)
 
-    def write_pull(self, number: int, state: str, head: str) -> str:
-        """Remet l'état et la tête de la demande du scénario."""
-        if number < 1 or state not in {"open", "closed"} or not sha_ok(head):
+    def write_pull(self, number: int, state: str) -> str:
+        """Remet l'état seul. L'API ignore la tête, elle n'est pas envoyée."""
+        if number < 1 or state not in {"open", "closed"}:
             return "unavailable"
         payload = self._request(
             method="PATCH",
             path=f"/repos/{self._owner}/{self._repo}/pulls/{number}",
-            json_body={"state": state, "head": head},
+            json_body={"state": state},
         )
         return _write_result(payload)
 
@@ -528,7 +528,9 @@ def _pull(item: object) -> AgentPull | None:
         return None
     merged_at = item.get("merged_at")
     merged = item.get("merged") is True or (isinstance(merged_at, str) and bool(merged_at.strip()))
-    return AgentPull(number=number, sha=sha, head=ref, merged=merged)
+    raw_state = item.get("state")
+    state = raw_state if raw_state in {"open", "closed"} else ("closed" if merged else "open")
+    return AgentPull(number=number, sha=sha, head=ref, merged=merged, state=state)
 
 
 def _check(item: object) -> ForeignCheck | None:

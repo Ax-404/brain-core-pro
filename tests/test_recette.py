@@ -23,7 +23,10 @@ OWNER = "alpha"
 REPO = "beta"
 
 
-def _env(*, allowed: bool = True, prod: bool = False) -> dict[str, str]:
+_RECETTE = "BRAIN_RECETTE_REPOSITORY"
+
+
+def _env(*, allowed: bool = True, prod: bool = False, recette: bool | None = None) -> dict[str, str]:
     values = {
         "BRAIN_GITHUB_OWNER": OWNER,
         "BRAIN_GITHUB_REPOSITORY": REPO,
@@ -31,6 +34,9 @@ def _env(*, allowed: bool = True, prod: bool = False) -> dict[str, str]:
     }
     if allowed:
         values[ALLOWED_REPOSITORIES_ENV] = f"{OWNER}/{REPO}"
+    use_recette = allowed and not prod if recette is None else recette
+    if use_recette:
+        values[_RECETTE] = f"{OWNER}/{REPO}"
     return values
 
 
@@ -94,10 +100,11 @@ class _Issue:
 
 
 class _Pull:
-    def __init__(self, number: int, sha: str, merged: bool) -> None:
+    def __init__(self, number: int, sha: str, merged: bool, state: str | None = None) -> None:
         self.number = number
         self.sha = sha
         self.merged = merged
+        self.state = state if state in {"open", "closed"} else ("closed" if merged else "open")
 
 
 class _Store:
@@ -135,11 +142,11 @@ class _Store:
         self.labels = labels
         return "ok"
 
-    def write_pull(self, number: int, state: str, head: str) -> str:
-        self.writes.append(("pull", number, state, head))
+    def write_pull(self, number: int, state: str) -> str:
+        self.writes.append(("pull", number, state))
         for item in self.pulls:
             if item.number == number:
-                item.sha = head
+                item.state = state
                 item.merged = state == "closed"
         return "ok"
 
@@ -230,8 +237,8 @@ class _Router:
             return [{"context": CONTEXT, "state": "success"}]
         if path.endswith("/pulls"):
             return [
-                {"number": 8, "merged": False, "head": {"ref": "mission/8", "sha": SHA_B}},
-                {"number": 9, "merged": False, "head": {"ref": "mission/9", "sha": SHA_B}},
+                {"number": 8, "state": "closed", "merged": False, "head": {"ref": "mission/8", "sha": SHA_B}},
+                {"number": 9, "state": "closed", "merged": False, "head": {"ref": "mission/9", "sha": SHA_B}},
             ]
         if path.endswith("/issues/4") or path.endswith("/issues"):
             return _raw_issue() if path.endswith("/issues/4") else [_raw_issue()]
@@ -292,13 +299,14 @@ class TestRecette(unittest.TestCase):
                 )
                 payload = self._payload(work)
                 text = json.dumps(payload)
-                self.assertEqual(code, 0)
-                self.assertEqual(payload["ecarts"], [])
+                self.assertEqual(code, 1)
+                self.assertEqual(payload["ecarts"], ["verrou"])
                 self.assertEqual(payload["sha"], "")
                 self.assertNotIn("lisible", text)
                 self.assertNotIn("issue-illisible", text)
                 self.assertNotIn(SECRET, text)
                 self.assertNotIn(OWNER, text)
+                self.assertNotIn(REPO, text)
 
     def test_the_ceiling_holds_until_the_flag(self) -> None:
         held = _Launch()
@@ -349,18 +357,80 @@ class TestRecette(unittest.TestCase):
         self.assertEqual(gap, 1)
         self.assertEqual(self._payload(other)["ecarts"], ["refus"])
 
-    def test_a_pull_patch_writes_only_the_scenario_head(self) -> None:
+    def test_a_patch_does_not_change_the_head(self) -> None:
         store = _Store()
         store.issue_state = "open"
-        store.pulls = [_Pull(8, SHA_B, False), _Pull(9, SHA_A, False)]
+        store.labels = ("refus",)
+        store.pulls = [_Pull(8, SHA_B, False, "closed"), _Pull(9, SHA_A, False, "open")]
+        view = _GitHubView(store)
+        work = self._work()
+        code = self._invoke(work, view, extra=(), launch=None)
+        text = (work / "recette-verdict.json").read_text(encoding="utf-8")
+        self.assertEqual(code, 1)
+        self.assertEqual(self._payload(work)["ecarts"], ["tete"])
+        self.assertEqual(store.writes, [("pull", 8, "open")])
+        self.assertEqual(store.pulls[0].sha, SHA_B)
+        self.assertEqual(store.pulls[0].state, "open")
+        self.assertNotIn(SHA_B, text)
+        self.assertTrue(all(item[1] != 9 for item in store.writes))
+
+    def test_a_closed_unmerged_pull_keeps_its_state(self) -> None:
+        store = _Store()
+        store.issue_state = "open"
+        store.labels = ("refus",)
+        store.pulls = [_Pull(8, SHA_A, False, "closed")]
+        body = _scenario()
+        depart = body["depart"]
+        self.assertIsInstance(depart, dict)
+        if isinstance(depart, dict):
+            pulls = depart["pulls"]
+            self.assertIsInstance(pulls, list)
+            if isinstance(pulls, list) and isinstance(pulls[0], dict):
+                pulls[0]["state"] = "closed"
+        work = self._work(body)
+        code = self._invoke(work, _GitHubView(store), extra=(), launch=None)
+        self.assertEqual(code, 0)
+        self.assertEqual(store.writes, [])
+        self.assertEqual(store.pulls[0].state, "closed")
+        self.assertFalse(store.pulls[0].merged)
+
+    def test_foreign_labels_stay(self) -> None:
+        store = _Store()
+        store.labels = ("refus", "externe")
         view = _GitHubView(store)
         work = self._work()
         code = self._invoke(work, view, extra=(), launch=None)
         self.assertEqual(code, 0)
-        self.assertEqual(store.writes, [("pull", 8, "open", SHA_A)])
-        again = self._invoke(work, view, extra=(), launch=None)
-        self.assertEqual(again, 0)
         self.assertEqual(len(store.writes), 1)
+        labels = store.writes[0][3]
+        self.assertIsInstance(labels, tuple)
+        if isinstance(labels, tuple):
+            self.assertIn("externe", labels)
+            self.assertIn("refus", labels)
+        self.assertIn("externe", store.labels)
+
+    def test_the_lock_refuses_prod_a_missing_name_and_a_different_target(self) -> None:
+        cases = (
+            _env(allowed=True, prod=True, recette=True),
+            _env(allowed=True, recette=False),
+            _env(allowed=True) | {_RECETTE: f"{OWNER}/gamma"},
+        )
+        for values in cases:
+            with self.subTest(prod=values.get("BRAIN_PROJECT_ENV"), named=values.get(_RECETTE, "")):
+                work = self._work()
+                code = main(
+                    ["--scenario", "scenario.json", "--cycles", "1"],
+                    environ=values,
+                    client=_Boom(),
+                    cwd=work,
+                    client_factory=self._factory,
+                )
+                text = json.dumps(self._payload(work))
+                self.assertEqual(code, 1)
+                self.assertEqual(self._payload(work)["ecarts"], ["verrou"])
+                self.assertNotIn(OWNER, text)
+                self.assertNotIn(REPO, text)
+                self.assertNotIn("gamma", text)
 
     def test_an_http_error_on_restore_is_not_success(self) -> None:
         transport = _Router()
@@ -374,8 +444,9 @@ class TestRecette(unittest.TestCase):
         self.assertEqual(len(transport.patches), 3)
         paths = {path for path, _body in transport.patches}
         self.assertEqual(paths, {f"/repos/{OWNER}/{REPO}/pulls/8"})
-        expected = {"state": "open", "head": SHA_A}
+        expected = {"state": "open"}
         self.assertEqual([body for _path, body in transport.patches], [expected, expected, expected])
+        self.assertNotIn(SHA_B, text)
         self.assertNotIn(SECRET, text)
 
     def test_the_document_scenario_is_accepted(self) -> None:

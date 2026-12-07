@@ -6,7 +6,7 @@ Ce document fige la commande `recette`. Il ne l'ajoute pas. Il ne déploie rien 
 
 Une passe exécute un nombre fixé de cycles sur un SHA lu au départ. Elle compare les observations à un scénario, écrit un verdict, puis remet le dépôt à l'état initial.
 
-La remise n'a lieu que si le dépôt est accepté par `BRAIN_ALLOWED_REPOSITORIES`.
+La remise n'a lieu que si le dépôt est accepté par `BRAIN_ALLOWED_REPOSITORIES`. Elle exige aussi `BRAIN_RECETTE_REPOSITORY`, égal à la cible et présent dans cette liste. En prod, elle est refusée avant toute lecture : l'écart est `verrou`. La tête d'une demande n'est pas remise : une différence est l'écart `tete`.
 
 ## 2. Non-objectifs
 
@@ -49,7 +49,7 @@ recette --scenario CHEMIN --cycles N [--verdict CHEMIN] [--lancer]
 
 La sortie est 0 si la liste d'écarts est vide. Elle est 1 si cette liste contient au moins un écart. Elle est 2 si le résultat est indéterminé : instabilité GitHub, ou délai dépassé après trois essais. Il n'y a pas d'autre code.
 
-La remise à l'état initial n'agit que sur un dépôt qui passe `BRAIN_ALLOWED_REPOSITORIES`. Si la liste est absente, vide, mal formée, ou si le dépôt n'y figure pas, la remise n'appelle pas la forge et ne modifie rien.
+La remise à l'état initial n'agit que sur un dépôt qui passe `BRAIN_ALLOWED_REPOSITORIES`. Si la liste est absente, vide, mal formée, ou si le dépôt n'y figure pas, la remise n'appelle pas la forge et ne modifie rien. `BRAIN_RECETTE_REPOSITORY` doit nommer cette même cible. En prod, la commande s'arrête avec l'écart `verrou`, sans recopier les valeurs. La tête d'une demande n'est pas réécrite : si elle diffère, l'écart est `tete`.
 
 ## 5. Verdicts
 

@@ -101,6 +101,8 @@ En `staging`, la commande lit `BRAIN_ALLOWED_REPOSITORIES` avant tout appel de f
 
 En `prod`, cette liste n'est pas lue. Le démarrage n'en a pas besoin.
 
+La commande `recette` lit aussi `BRAIN_RECETTE_REPOSITORY`. Cette variable doit être égale au dépôt cible, et ce dépôt doit figurer dans `BRAIN_ALLOWED_REPOSITORIES`. En `prod`, la commande refuse avant toute lecture ou écriture. Le verdict porte `verrou`. Aucune valeur n'est recopiée. La tête d'une demande n'est pas réécrite par la remise : le correctif d'état ne change pas le SHA, et une différence reste l'écart `tete`.
+
 `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID` et `GITHUB_APP_PRIVATE_KEY_PATH` restent les trois noms du jeton d'installation. Aucune valeur de ces variables n'est écrite dans le dépôt.
 
 ## 8. Retour depuis le secours (`brain_core.forge.return_copy`)

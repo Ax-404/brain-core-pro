@@ -31,6 +31,7 @@ class AgentPull:
     sha: str
     head: str
     merged: bool
+    state: str = "open"
 
 
 @dataclass(frozen=True)
