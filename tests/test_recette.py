@@ -432,6 +432,46 @@ class TestRecette(unittest.TestCase):
                 self.assertNotIn(REPO, text)
                 self.assertNotIn("gamma", text)
 
+    def test_spaced_or_upper_prod_refuses_before_any_client_call(self) -> None:
+        for raw in (" prod", "PROD"):
+            with self.subTest(raw=raw):
+                values = _env(allowed=True, recette=True)
+                values["BRAIN_PROJECT_ENV"] = raw
+                work = self._work()
+                code = main(
+                    ["--scenario", "scenario.json", "--cycles", "1"],
+                    environ=values,
+                    client=_Boom(),
+                    cwd=work,
+                    client_factory=self._factory,
+                )
+                text = json.dumps(self._payload(work))
+                self.assertEqual(code, 1)
+                self.assertEqual(self._payload(work)["ecarts"], ["verrou"])
+                self.assertNotIn(raw, text)
+                self.assertNotIn(OWNER, text)
+                self.assertNotIn(REPO, text)
+
+    def test_a_valid_list_without_the_target_refuses(self) -> None:
+        other = "gamma/delta"
+        values = _env(allowed=True) | {ALLOWED_REPOSITORIES_ENV: other}
+        work = self._work()
+        code = main(
+            ["--scenario", "scenario.json", "--cycles", "1"],
+            environ=values,
+            client=_Boom(),
+            cwd=work,
+            client_factory=self._factory,
+        )
+        text = json.dumps(self._payload(work))
+        self.assertEqual(code, 1)
+        self.assertEqual(self._payload(work)["ecarts"], ["verrou"])
+        self.assertNotIn(OWNER, text)
+        self.assertNotIn(REPO, text)
+        self.assertNotIn(other, text)
+        self.assertNotIn("gamma", text)
+        self.assertNotIn("delta", text)
+
     def test_an_http_error_on_restore_is_not_success(self) -> None:
         transport = _Router()
         forge = GitHubForge(owner=OWNER, repo=REPO, transport=transport, token="essai")

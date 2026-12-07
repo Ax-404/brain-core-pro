@@ -448,7 +448,7 @@ def _labels(value: object) -> tuple[str, ...] | None:
 
 def _lock(env: Mapping[str, str], owner: str, repo: str) -> bool:
     """Vrai si la recette peut lire. Prod et verrou manquant restent dehors."""
-    if env.get(ENV_VAR) == PROD:
+    if _prod(env):
         return False
     target = f"{owner}/{repo}"
     if _NAME.fullmatch(target) is None:
@@ -457,6 +457,11 @@ def _lock(env: Mapping[str, str], owner: str, repo: str) -> bool:
     if not isinstance(named, str) or named.strip() != target:
         return False
     return _listed(env, target)
+
+
+def _prod(env: Mapping[str, str]) -> bool:
+    raw = env.get(ENV_VAR, "")
+    return isinstance(raw, str) and raw.strip().casefold() == PROD
 
 
 def _listed(env: Mapping[str, str], target: str) -> bool:
