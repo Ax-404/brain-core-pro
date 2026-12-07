@@ -143,7 +143,7 @@ def _issue(number: int, labels: tuple[str, ...]) -> ForgeIssue:
     return ForgeIssue(
         number=number,
         title=TITLE,
-        body="voir " + URL + " " + TOKEN,
+        body="### OBJECTIF\nvoir " + URL + " " + TOKEN + "\n### FINI QUAND\ntermine\n### JAMAIS\nrien",
         author=DEFAULT_AUTHORIZED_AUTHOR,
         state="open",
         labels=labels,

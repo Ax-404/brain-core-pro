@@ -37,7 +37,7 @@ from brain_core.persistence.launch_guard import PostgresLaunchGuard
 
 REPO = "example.invalid/org/projet"
 WHEN = datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc)
-BODY = "corps-secret"
+BODY = "### OBJECTIF\ncorps-secret\n### FINI QUAND\ntermine\n### JAMAIS\nrien"
 
 
 def _view(

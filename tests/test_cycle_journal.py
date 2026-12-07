@@ -31,7 +31,7 @@ REPO = "example.invalid/org/projet"
 WHEN = datetime(2026, 1, 1, tzinfo=timezone.utc)
 TITLE = "TITRE-NE-DOIT-PAS-FUIR"
 URL = "https://example.invalid/secret-chemin"
-BODY = "voir " + URL + " jeton-factice"
+BODY = "### OBJECTIF\nvoir " + URL + " jeton-factice\n### FINI QUAND\ntermine\n### JAMAIS\nrien"
 
 
 class _Clock:
