@@ -80,7 +80,7 @@ from brain_core.persistence.poll_store import PostgresPollStore
 from brain_core.sondage import PollConfigError, PollSource, PollStore, decision_rows, poll_once
 from brain_core.sondage import config_from_env as poll_config_from_env
 from brain_core.sondage import stored_closures
-from brain_core.statut import closure_of, publish
+from brain_core.statut import closure_of, publish, publish_main
 from brain_core.persistence import (
     DATABASE_URL_ENV,
     ConfigurationError,
@@ -371,7 +371,7 @@ def run(
             tick=ticks[-1],
             notes=launch_guard.take_notes(),
             closed=closed,
-            statuses=publish(forge),
+            statuses=(*publish(forge), *publish_main(forge)),
         )
         _dwell(
             sleeper,
