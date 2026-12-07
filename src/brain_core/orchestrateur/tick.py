@@ -191,6 +191,7 @@ class Orchestrateur:
         self._finished: set[tuple[str, int]] = set()
         self._loaded = False
         self._launch_claim: Callable[..., GuardDecision] | None = None
+        self._correction_gate: Callable[[int], GuardDecision | None] | None = None
         self._closed: dict[int, str] = {}
         self._memory_guard: MemoryGuard | None = None
         self._attempt = 0
@@ -210,6 +211,14 @@ class Orchestrateur:
                 "Le garde-fou de relance doit être appelable."
             )
         self._launch_claim = claim
+
+    def use_correction_gate(self, gate: Callable[[int], GuardDecision | None]) -> None:
+        """Refuse une relance lorsque le plafond de corrections est atteint."""
+        if not callable(gate):
+            raise InvalidOrchestrateurError(
+                "Le plafond de corrections doit être appelable."
+            )
+        self._correction_gate = gate
 
     def use_closed_issues(self, issues: Mapping[int, str]) -> None:
         """Empêche de relancer une issue dont la demande est vérifiée ou fusionnée."""
@@ -311,6 +320,9 @@ class Orchestrateur:
         return None
 
     def _claim(self, mission: Mission, reading: CycleReading) -> GuardDecision:
+        blocked = self._blocked(mission.issue.number)
+        if blocked is not None:
+            return blocked
         claim = self._launch_claim
         if claim is None:
             if self._memory_guard is None:
@@ -323,6 +335,19 @@ class Orchestrateur:
             now=reading.read_at,
             attempt=f"{self._process}:{self._attempt}:{mission.issue.number}",
         )
+
+    def _blocked(self, number: int) -> GuardDecision | None:
+        gate = self._correction_gate
+        if gate is None:
+            return None
+        found = gate(number)
+        if found is None:
+            return None
+        if not isinstance(found, GuardDecision) or found.issue_number != number:
+            raise InvalidOrchestrateurError("Le plafond de corrections est illisible.")
+        if found.reason != "plafond_corrections":
+            raise InvalidOrchestrateurError("Le plafond de corrections est illisible.")
+        return found
 
     def _read_once(self) -> CycleReading:
         if self._forge is None:

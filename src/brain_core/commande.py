@@ -59,11 +59,13 @@ from brain_core.forge.ports import Forge
 from brain_core.harnais import Authorization, HarnessExecutionAdapter
 from brain_core.harnais.transport import CursorTransport
 from brain_core.cycle_journal import write_cycle, write_environment, write_events
+from brain_core.corrections import CorrectionRequest, CorrectionSignal
 from brain_core.depot import note_repository_refusal, repository_refusal
 from brain_core.environnement import ProjectEnvError, environment_from_env
 from brain_core.garde import (
     ClosedGuard,
     GuardConfigError,
+    GuardNote,
     config_from_env,
     log_config_error,
     log_no_database,
@@ -83,7 +85,7 @@ from brain_core.persistence.poll_store import PostgresPollStore
 from brain_core.sondage import PollConfigError, PollSource, PollStore, decision_rows, poll_once
 from brain_core.sondage import config_from_env as poll_config_from_env
 from brain_core.sondage import stored_closures
-from brain_core.statut import closure_of, publish, publish_main
+from brain_core.statut import StatusDecision, closure_of, publish, publish_main, sha_ok
 from brain_core.persistence import (
     DATABASE_URL_ENV,
     ConfigurationError,
@@ -93,6 +95,7 @@ from brain_core.persistence import (
     PostgresRepository,
     open_connection,
 )
+from brain_core.persistence.correction_store import PostgresCorrectionStore
 from brain_core.persistence.launch_guard import PostgresLaunchGuard
 
 
@@ -175,6 +178,46 @@ class LectureCommandResult:
             raise InvalidLectureError(
                 "L'arrêt de la commande est celui de la dernière lecture."
             )
+
+
+def _observe_humans(ledger: PostgresCorrectionStore, cycle: CycleReading) -> None:
+    """Un commentaire humain postérieur remet le compteur à zéro."""
+    for item in cycle.qualified:
+        signals = tuple(CorrectionSignal("comment", login, moment) for login, moment in item.actors)
+        if signals:
+            ledger.observe("issue", item.ref.number, signals)
+
+
+def _note_test_failures(
+    ledger: PostgresCorrectionStore,
+    statuses: tuple[StatusDecision, ...],
+    now: datetime,
+) -> None:
+    """Un échec de tests compte une tentative, une fois par SHA."""
+    for item in statuses:
+        if item.decision != "echec" or item.reason != "failure" or not sha_ok(item.sha):
+            continue
+        if item.issue is not None:
+            ledger.note(
+                CorrectionRequest("issue", item.issue, "tests", f"tests:{item.sha}:{item.issue}", now)
+            )
+            continue
+        if item.pull > 0:
+            ledger.note(
+                CorrectionRequest("pull", item.pull, "tests", f"tests:{item.sha}:{item.pull}", now)
+            )
+
+
+def _with_ceiling(
+    guard: object,
+    ledger: PostgresCorrectionStore | None,
+) -> tuple[GuardNote, ...]:
+    take = getattr(guard, "take_notes", None)
+    raw = take() if callable(take) else ()
+    base = raw if isinstance(raw, tuple) else ()
+    if ledger is None:
+        return base
+    return base + ledger.take_notes()
 
 
 def _launch_guard(
@@ -316,6 +359,7 @@ def run(
     code_level = policy.level_for("code")
     journal = PostgresRepository(connection) if connection is not None else None
     launch_guard = _launch_guard(connection, environ)
+    ledger = None if connection is None else PostgresCorrectionStore(connection, repository)
     orchestrateur = Orchestrateur(
         repository=repository,
         journal=journal,
@@ -331,6 +375,8 @@ def run(
         authorized_authors=authorized_authors,
     )
     orchestrateur.use_launch_guard(launch_guard.claim)
+    if ledger is not None:
+        orchestrateur.use_correction_gate(ledger.refusal)
     cycles: list[CycleReading] = []
     ticks: list[TickResult] = []
     while True:
@@ -367,14 +413,18 @@ def run(
             environ=environ,
         )
         orchestrateur.use_closed_issues(closed)
+        statuses = (*publish(forge), *publish_main(forge))
+        if ledger is not None:
+            _observe_humans(ledger, cycle)
+            _note_test_failures(ledger, statuses, cycle.read_at)
         ticks.append(orchestrateur.tick(cycle))
         write_cycle(
             repository=repository,
             cycle=cycle,
             tick=ticks[-1],
-            notes=launch_guard.take_notes(),
+            notes=_with_ceiling(launch_guard, ledger),
             closed=closed,
-            statuses=(*publish(forge), *publish_main(forge)),
+            statuses=statuses,
         )
         _dwell(
             sleeper,
