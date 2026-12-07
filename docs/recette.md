@@ -63,4 +63,22 @@ Le fichier ne porte ni secret, ni titre, ni corps, ni jeton, ni adresse. Si le S
 
 ## 6. Limites
 
-Une lecture instable est retentée au plus trois fois. Au-delà, la sortie est 2 et le texte d'erreur n'est pas écrit. La passe ne déploie pas et ne fusionne pas. Elle ne crée pas de quatrième code de sortie.
+Une lecture instable est retentée au plus trois fois. Au-delà, la sortie est 2 et le texte d'erreur n'est pas écrit. La passe ne déploie pas et ne fusionne pas. Elle ne crée pas de quatrième code de sortie. L'échec de la pose du statut laisse le code déjà décidé.
+
+## 7. Statut
+
+Après l'écriture du verdict, la commande pose un statut de commit sur le SHA testé. Le contexte est `brain-pro-ci/recette`. Ce statut est distinct de `brain-pro-ci/verification`.
+
+Le SHA est celui du verdict. La commande relit la tête de `main` avant la pose. Si cette tête diffère du SHA testé, la sortie devient 2, le verdict garde le SHA du début, et aucun statut n'est posé. Le journal porte `statut_avance`. Si la relecture échoue, la sortie est 2 et aucun statut n'est posé. L'ancien SHA ne reçoit pas un statut au titre de tête courante.
+
+L'état `success`, description `sans_ecart`, est posé quand la sortie est 0 et que `ecarts` est vide. L'état `failure`, description `avec_ecarts`, est posé quand `ecarts` n'est pas vide et que la sortie n'est pas 2. La sortie 2 pose l'état `error`, description `indetermine`.
+
+Si le dernier état de ce contexte sur ce SHA est déjà l'état voulu, la commande ne l'envoie pas une seconde fois. Le journal porte alors `statut_idempotent`. Une pose tenue porte `statut_success`, `statut_failure` ou `statut_error`.
+
+Un verdict absent, illisible, ou sans la forme `sha` et `ecarts`, ne pose pas `success`. Le journal porte `statut_illisible`.
+
+En prod, la commande refuse avant la passe. L'écart est `verrou`, le journal porte `verrou`, et aucun statut n'est posé. Si la pose est appelée en prod, elle refuse aussi : journal `statut_refus`, aucun appel de forge.
+
+Une pose refusée par la forge journalise `statut_permission` et s'arrête. Une pose indisponible est retentée au plus trois fois, puis le journal porte `statut_retry`. Le code de sortie ne change pas. Le journal ne reprend ni jeton, ni adresse, ni message de la forge.
+
+La pose ne déploie pas et ne fusionne pas. Elle n'ajoute pas de variable d'environnement. `--lancer` reste absent par défaut.

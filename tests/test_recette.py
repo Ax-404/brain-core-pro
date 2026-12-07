@@ -9,9 +9,9 @@ import unittest
 from pathlib import Path
 
 from brain_core.depot import ALLOWED_REPOSITORIES_ENV
-from brain_core.forge.github import GitHubForge
+from brain_core.forge.github import RECETTE_CONTEXT, GitHubForge
 from brain_core.forge.ports import ForgeError
-from brain_core.recette import RecetteUnavailable, RecetteUnreadable, _GitHubView, main
+from brain_core.recette import RecetteUnavailable, RecetteUnreadable, _Bound, _GitHubView, _pose, main
 from brain_core.statut import CONTEXT
 
 
@@ -110,6 +110,8 @@ class _Pull:
 class _Store:
     def __init__(self) -> None:
         self.writes: list[tuple[object, ...]] = []
+        self.status_puts: list[tuple[str, str]] = []
+        self.recette_states: dict[str, str] = {}
         self.issue_state = "closed"
         self.labels = ("refus",)
         self.pulls = [_Pull(8, SHA_A, False)]
@@ -120,6 +122,14 @@ class _Store:
     def current_status(self, sha: str) -> str:
         del sha
         return "success"
+
+    def recette_status(self, sha: str) -> str:
+        return self.recette_states.get(sha, "absent")
+
+    def put_recette(self, sha: str, state: str) -> str:
+        self.status_puts.append((sha, state))
+        self.recette_states[sha] = state
+        return "ok"
 
     def list_issues(self, *, state: str = "open") -> list[_Issue]:
         del state
@@ -261,6 +271,44 @@ class _Launch:
 
     def launch(self) -> None:
         self.calls += 1
+
+
+class _Marker(_Client):
+    def __init__(self) -> None:
+        super().__init__()
+        self.puts: list[tuple[str, str]] = []
+        self.answers: list[str] = []
+        self.states: dict[str, str] = {}
+        self.fail_put = False
+
+    def recette_status(self, sha: str) -> str:
+        self.calls.append("recette_status")
+        return self.states.get(sha, "absent")
+
+    def put_recette(self, sha: str, state: str) -> str:
+        self.calls.append("put_recette")
+        self.puts.append((sha, state))
+        if self.fail_put:
+            raise ForgeError(SECRET)
+        answer = self.answers.pop(0) if self.answers else "ok"
+        if answer == "ok":
+            self.states[sha] = state
+        return answer
+
+
+class _StatusTransport:
+    def __init__(self, answers: list[object]) -> None:
+        self.answers = answers
+        self.calls: list[tuple[str, str, object]] = []
+
+    def __call__(self, request: object) -> object:
+        method = str(getattr(request, "method", ""))
+        path = str(getattr(request, "path", ""))
+        body = getattr(request, "json_body", None)
+        self.calls.append((method, path, body))
+        if not self.answers:
+            return {"status": 500, "message": SECRET}
+        return self.answers.pop(0)
 
 
 class TestRecette(unittest.TestCase):
@@ -544,6 +592,187 @@ class TestRecette(unittest.TestCase):
         self.assertEqual(missed, 1)
         self.assertEqual(self._payload(other)["ecarts"], ["journal"])
         self.assertNotIn("autre", (other / "recette-verdict.json").read_text(encoding="utf-8"))
+
+    def test_success_is_posted_once_on_the_tested_sha(self) -> None:
+        client = _Marker()
+        work = self._work()
+        with self.assertLogs("brain_core.recette", level="INFO") as captured:
+            first = self._invoke(work, client, extra=(), launch=None)
+        self.assertEqual(first, 0)
+        self.assertEqual(client.puts, [(SHA_A, "success")])
+        self.assertIn("statut_success", " ".join(captured.output))
+        with self.assertLogs("brain_core.recette", level="INFO") as again:
+            second = self._invoke(work, client, extra=(), launch=None)
+        self.assertEqual(second, 0)
+        self.assertEqual(client.puts, [(SHA_A, "success")])
+        self.assertIn("statut_idempotent", " ".join(again.output))
+        self.assertNotIn("put_recette", again.output[-1])
+
+    def test_gaps_post_failure_and_code_two_posts_error(self) -> None:
+        readable = _Marker()
+        readable.unreadable = False
+        work = self._work()
+        code = self._invoke(work, readable, extra=(), launch=None)
+        self.assertEqual(code, 1)
+        self.assertEqual(readable.puts, [(SHA_A, "failure")])
+        broken = _Marker()
+        broken.secret_error = True
+        other = self._work()
+        with self.assertLogs("brain_core.recette", level="INFO") as captured:
+            indeterminate = self._invoke(other, broken, extra=(), launch=None)
+        text = " ".join(captured.output)
+        self.assertEqual(indeterminate, 2)
+        self.assertEqual(broken.puts, [(SHA_A, "error")])
+        self.assertIn("statut_error", text)
+        self.assertNotIn("statut_success", text)
+        self.assertNotIn(SECRET, text)
+
+    def test_permission_and_retry_do_not_change_the_exit_or_leak(self) -> None:
+        refused = _Marker()
+        refused.answers = ["permission"]
+        work = self._work()
+        with self.assertLogs("brain_core.recette", level="WARNING") as captured:
+            code = self._invoke(work, refused, extra=(), launch=None)
+        text = " ".join(captured.output)
+        self.assertEqual(code, 0)
+        self.assertEqual(refused.puts, [(SHA_A, "success")])
+        self.assertEqual(refused.states, {})
+        self.assertIn("statut_permission", text)
+        self.assertNotIn("statut_success", text)
+        self.assertNotIn(SECRET, text)
+        exhausted = _Marker()
+        exhausted.fail_put = True
+        other = self._work()
+        with self.assertLogs("brain_core.recette", level="WARNING") as captured:
+            retried = self._invoke(other, exhausted, extra=(), launch=None)
+        text = " ".join(captured.output)
+        self.assertEqual(retried, 0)
+        self.assertEqual(len(exhausted.puts), 3)
+        self.assertEqual(exhausted.states, {})
+        self.assertIn("statut_retry", text)
+        self.assertNotIn(SECRET, text)
+        self.assertNotIn("statut_success", text)
+
+    def test_a_changed_sha_is_not_marked_as_the_head(self) -> None:
+        moved = _Marker()
+        moved.heads = [SHA_A, SHA_A, SHA_B]
+        work = self._work()
+        with self.assertLogs("brain_core.recette", level="WARNING") as captured:
+            code = self._invoke(work, moved, extra=(), launch=None)
+        text = " ".join(captured.output)
+        self.assertEqual(code, 2)
+        self.assertEqual(self._payload(work)["sha"], SHA_A)
+        self.assertEqual(self._payload(work)["ecarts"], [])
+        self.assertEqual(moved.puts, [])
+        self.assertNotIn("recette_status", moved.calls)
+        self.assertNotIn("put_recette", moved.calls)
+        self.assertIn("statut_avance", text)
+        self.assertNotIn(SHA_B, text)
+        self.assertNotIn(SHA_B, (work / "recette-verdict.json").read_text(encoding="utf-8"))
+        self.assertNotIn(SECRET, text)
+        during = _Marker()
+        during.heads = [SHA_A, SHA_B]
+        other = self._work()
+        with self.assertLogs("brain_core.recette", level="WARNING") as captured:
+            shifted = self._invoke(other, during, extra=(), launch=None)
+        text = " ".join(captured.output)
+        self.assertEqual(shifted, 2)
+        self.assertEqual(self._payload(other)["sha"], SHA_A)
+        self.assertEqual(during.puts, [])
+        self.assertNotIn("put_recette", during.calls)
+        self.assertIn("statut_avance", text)
+        self.assertNotIn(SHA_B, text)
+
+    def test_an_unreadable_verdict_is_not_success(self) -> None:
+        client = _Marker()
+        work = self._work()
+        (work / "recette-verdict.json").mkdir()
+        with self.assertLogs("brain_core.recette", level="WARNING") as captured:
+            code = self._invoke(work, client, extra=(), launch=None)
+        text = " ".join(captured.output)
+        self.assertEqual(code, 0)
+        self.assertEqual(client.puts, [])
+        self.assertNotIn("put_recette", client.calls)
+        self.assertIn("statut_illisible", text)
+        self.assertNotIn("statut_success", text)
+        self.assertNotIn(SECRET, text)
+        garbage = self._work()
+        verdict = garbage / "recette-verdict.json"
+        verdict.write_text("{", encoding="utf-8")
+        bound = _Bound(client, None, verdict, True, _env())
+        with self.assertLogs("brain_core.recette", level="WARNING") as captured:
+            _pose(bound, 0, False, SHA_A)
+        text = " ".join(captured.output)
+        self.assertEqual(client.puts, [])
+        self.assertIn("statut_illisible", text)
+        self.assertNotIn("statut_success", text)
+        self.assertNotIn(SECRET, text)
+
+    def test_prod_refuses_before_any_status(self) -> None:
+        client = _Marker()
+        work = self._work()
+        code = main(
+            ["--scenario", "scenario.json", "--cycles", "1"],
+            environ=_env(prod=True),
+            client=client,
+            cwd=work,
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(self._payload(work)["ecarts"], ["verrou"])
+        self.assertEqual(client.calls, [])
+        self.assertEqual(client.puts, [])
+        bound = _Bound(client, None, work / "absent.json", True, _env(prod=True))
+        with self.assertLogs("brain_core.recette", level="WARNING") as captured:
+            _pose(bound, 0, False, SHA_A)
+        text = " ".join(captured.output)
+        self.assertEqual(client.puts, [])
+        self.assertIn("statut_refus", text)
+        self.assertNotIn(SECRET, text)
+        self.assertNotIn(OWNER, text)
+        self.assertNotIn(REPO, text)
+
+    def test_github_posts_the_recette_context_on_the_exact_sha(self) -> None:
+        hidden = "https://example.invalid/secret-chemin"
+        transport = _StatusTransport(
+            [
+                [
+                    {"context": CONTEXT, "state": "success", "target_url": hidden},
+                    {"context": RECETTE_CONTEXT, "state": "failure"},
+                ],
+                {"state": "error", "context": RECETTE_CONTEXT, "description": "indetermine"},
+                {"status": 403, "message": SECRET},
+            ]
+        )
+        forge = GitHubForge(owner=OWNER, repo=REPO, transport=transport, token=SECRET)
+        self.assertEqual(forge.recette_status(SHA_A), "failure")
+        self.assertNotIn(hidden, transport.calls[0][1])
+        self.assertEqual(forge.put_recette(SHA_A, "error"), "ok")
+        posted = transport.calls[1]
+        self.assertEqual(posted[0], "POST")
+        self.assertEqual(posted[1], f"/repos/{OWNER}/{REPO}/statuses/{SHA_A}")
+        self.assertEqual(
+            posted[2],
+            {"state": "error", "context": RECETTE_CONTEXT, "description": "indetermine"},
+        )
+        self.assertEqual(forge.put_recette(SHA_A, "success"), "permission")
+        self.assertNotIn(SECRET, json.dumps(posted[2]))
+        self.assertNotIn(hidden, json.dumps(posted[2]))
+        alone = _StatusTransport([[{"context": CONTEXT, "state": "success", "target_url": hidden}]])
+        other = GitHubForge(owner=OWNER, repo=REPO, transport=alone, token=SECRET)
+        self.assertEqual(other.recette_status(SHA_A), "absent")
+        self.assertEqual(other.put_recette(SHA_B, "pending"), "unavailable")
+        self.assertEqual(len(alone.calls), 1)
+
+    def test_the_view_posts_success_once(self) -> None:
+        store = _Store()
+        view = _GitHubView(store)
+        work = self._work()
+        code = self._invoke(work, view, extra=(), launch=None)
+        self.assertEqual(code, 0)
+        self.assertEqual(store.status_puts, [(SHA_A, "success")])
+        again = self._invoke(work, view, extra=(), launch=None)
+        self.assertEqual(again, 0)
+        self.assertEqual(store.status_puts, [(SHA_A, "success")])
 
     def test_the_command_name_is_recette(self) -> None:
         source = (ROOT / "src" / "brain_core" / "recette.py").read_text(encoding="utf-8")
