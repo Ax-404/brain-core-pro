@@ -17,6 +17,7 @@ import urllib.request
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from brain_core.harnais.brief import agent_text
 from brain_core.harnais.errors import HarnessRefusedError
 from brain_core.harnais.port import HarnessResult, Runtime, RuntimeStatus, Task
 
@@ -168,10 +169,10 @@ def _key_at_call(environ: Mapping[str, str] | None) -> str:
 
 
 def _passage_text(task: Task) -> str:
-    chunks = [part.strip() for part in (task.title, task.body) if part.strip()]
-    if not chunks:
+    text = agent_text(task.body)
+    if text is None:
         raise HarnessRefusedError()
-    return "\n\n".join(chunks)
+    return text
 
 
 def _runtime_status(value: object) -> RuntimeStatus:

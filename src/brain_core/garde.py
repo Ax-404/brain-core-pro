@@ -8,6 +8,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
+from brain_core.harnais.brief import read_brief
+
 _LOG = logging.getLogger("brain_core.garde")
 DEFAULT_MIN_INTERVAL_SECONDS = 21600
 DEFAULT_DAILY_CAP = 3
@@ -159,13 +161,13 @@ def evaluate(
         return _decision(claim.issue_number, "stopped", "plafond_journalier"), True
     last = _last_launch(records, claim.issue_number)
     if last is None:
-        return _decision(claim.issue_number, "launched", "premier"), True
+        return _opened(claim, "premier")
     if not human_event(claim.view, launched_at=last.recorded_at):
         return _decision(claim.issue_number, "refused", "sans_evenement_humain"), True
     limit = last.recorded_at + timedelta(seconds=config.min_interval_seconds)
     if claim.now < limit:
         return _decision(claim.issue_number, "refused", "delai_non_ecoule"), True
-    return _decision(claim.issue_number, "launched", "evenement_humain"), True
+    return _opened(claim, "evenement_humain")
 
 
 def observe(
@@ -329,6 +331,12 @@ def _last_launch(records: tuple[GuardRecord, ...], issue_number: int) -> GuardRe
         if found is None or record.recorded_at > found.recorded_at:
             found = record
     return found
+
+
+def _opened(claim: GuardClaim, reason: str) -> tuple[GuardDecision, bool]:
+    if read_brief(claim.view.body) is None:
+        return _decision(claim.issue_number, "refused", "brief_incomplet"), True
+    return _decision(claim.issue_number, "launched", reason), True
 
 
 def _decision(issue_number: int, outcome: str, reason: str) -> GuardDecision:

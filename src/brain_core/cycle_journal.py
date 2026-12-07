@@ -27,6 +27,7 @@ _REASON = {
     "sans_evenement_humain": "no_human_event",
     "premier": "first_launch",
     "evenement_humain": "human_event",
+    "brief_incomplet": "brief_incomplet",
 }
 
 

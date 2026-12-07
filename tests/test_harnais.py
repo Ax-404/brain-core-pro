@@ -141,7 +141,12 @@ class FixedClock:
         return WHEN
 
 
-def _issue(number: int, labels: tuple[str, ...], *, body: str = "donnée") -> ForgeIssue:
+def _issue(
+    number: int,
+    labels: tuple[str, ...],
+    *,
+    body: str = "### OBJECTIF\ndonnée\n### FINI QUAND\ntermine\n### JAMAIS\nrien",
+) -> ForgeIssue:
     return ForgeIssue(
         number=number,
         title="Titre",
@@ -310,7 +315,13 @@ class TestOrchestratorInjection(unittest.TestCase):
     def test_the_orchestrator_accepts_the_adapter_unchanged(self) -> None:
         fake = FakeTransport()
         adapter = HarnessExecutionAdapter(fake, authorization=Authorization(TOKEN))
-        forge = MemoryForge([_issue(6, (MISSION_GO_LABEL, DIFFICULTY_MARK), body=ORDER_TEXT)])
+        forge = MemoryForge([
+            _issue(
+                6,
+                (MISSION_GO_LABEL, DIFFICULTY_MARK),
+                body=f"### OBJECTIF\n{ORDER_TEXT}\n### FINI QUAND\ntermine\n### JAMAIS\nrien",
+            )
+        ])
         orchestrateur = Orchestrateur(
             repository=REPO,
             forge=forge,
@@ -507,7 +518,7 @@ def _task() -> Task:
         branch="mission/4",
         base_branch="main",
         title="Titre public",
-        body="Texte public.",
+        body="### OBJECTIF\nTexte public.\n### FINI QUAND\ntermine\n### JAMAIS\nrien",
         author=AuthorAssignment(route=AuthorRoute(profile="default")),
         reviewer=ReviewerAssignment(),
     )
@@ -544,7 +555,15 @@ class TestCursorTransport(unittest.TestCase):
         self.assertEqual(sent.full_url, "https://api.cursor.com/v0/agents")
         self.assertEqual(sent.get_header("Authorization"), f"Basic {basic}")
         body = json.loads(sent.data.decode("utf-8"))  # type: ignore[union-attr]
-        self.assertEqual(body["prompt"]["text"], "Titre public\n\nTexte public.")
+        self.assertEqual(
+            body["prompt"]["text"],
+            "Oui chef\n\n"
+            "Reformule l'objectif, le critère de fin et les interdits avant de coder.\n\n"
+            "### OBJECTIF\nTexte public.\n"
+            "### FINI QUAND\ntermine\n"
+            "### JAMAIS\nrien",
+        )
+        self.assertNotIn("Titre public", body["prompt"]["text"])
         self.assertEqual(body["model"], "grok-4.7")
         self.assertNotEqual(body["model"], "default")
         raw = sent.data
@@ -742,6 +761,7 @@ class TestHarnessBoundaries(unittest.TestCase):
             "enum",
             "brain_core.contracts",
             "brain_core.harnais.adapter",
+            "brain_core.harnais.brief",
             "brain_core.harnais.errors",
             "brain_core.harnais.port",
             "brain_core.harnais.routing",
