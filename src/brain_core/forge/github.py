@@ -475,6 +475,28 @@ class GitHubForge:
                 return state
         return None
 
+    def write_issue(self, number: int, state: str, labels: tuple[str, ...]) -> str:
+        """Remet l'état et les étiquettes. Rend ok ou unavailable."""
+        if number < 1 or state not in {"open", "closed"}:
+            return "unavailable"
+        payload = self._request(
+            method="PATCH",
+            path=f"/repos/{self._owner}/{self._repo}/issues/{number}",
+            json_body={"state": state, "labels": list(labels)},
+        )
+        return _write_result(payload)
+
+    def write_pull(self, number: int, state: str, head: str) -> str:
+        """Remet l'état et la tête de la demande du scénario."""
+        if number < 1 or state not in {"open", "closed"} or not sha_ok(head):
+            return "unavailable"
+        payload = self._request(
+            method="PATCH",
+            path=f"/repos/{self._owner}/{self._repo}/pulls/{number}",
+            json_body={"state": state, "head": head},
+        )
+        return _write_result(payload)
+
     def put_status(self, sha: str, state: str) -> str:
         """Pose le contexte. Rend ok, permission ou unavailable."""
         if not sha_ok(sha) or state not in {"success", "failure"}:
@@ -525,6 +547,18 @@ def _context_state(item: object) -> str | None:
     if state in {"success", "failure", "error", "pending"}:
         return str(state)
     return None
+
+
+def _write_result(payload: object) -> str:
+    """Une erreur HTTP, portée par un statut entier, n'est pas une remise."""
+    if not isinstance(payload, dict):
+        return "unavailable"
+    code = payload.get("status")
+    if type(code) is int:
+        return "unavailable"
+    if type(payload.get("number")) is int and payload.get("state") in {"open", "closed"}:
+        return "ok"
+    return "unavailable"
 
 
 def _put_result(payload: object) -> str:
