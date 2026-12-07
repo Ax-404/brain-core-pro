@@ -157,6 +157,57 @@ def load_migrations(directory: Path | str | None = None) -> tuple[Migration, ...
     return _validate_migration_sequence(migrations)
 
 
+def assert_migration_names(names: Sequence[object]) -> tuple[str, ...]:
+    """Rend les versions si les noms forment des paires complètes depuis 0001."""
+    return _versions_of(_group_names(names))
+
+
+def _group_names(names: Sequence[object]) -> dict[str, dict[str, str]]:
+    if isinstance(names, str) or not isinstance(names, Sequence):
+        raise MigrationError("La liste des migrations est illisible.")
+    grouped: dict[str, dict[str, str]] = {}
+    for raw in names:
+        _store_name(grouped, raw)
+    return grouped
+
+
+def _store_name(grouped: dict[str, dict[str, str]], raw: object) -> None:
+    if not isinstance(raw, str):
+        raise MigrationError("La liste des migrations est illisible.")
+    match = _MIGRATION_FILE_RE.fullmatch(raw)
+    if match is None:
+        raise MigrationError("Nom de fichier de migration non conforme.")
+    version, name, direction = match.groups()
+    if version == INITIAL_EMPTY_VERSION:
+        raise MigrationError("La numérotation des migrations doit commencer à 0001.")
+    bucket = grouped.setdefault(version, {})
+    if direction in bucket:
+        raise MigrationError("Fichier de migration en double.")
+    bucket[direction] = name
+
+
+def _versions_of(grouped: dict[str, dict[str, str]]) -> tuple[str, ...]:
+    if not grouped:
+        raise MigrationError("Aucune migration trouvée.")
+    versions = tuple(sorted(grouped))
+    for index, version in enumerate(versions, start=1):
+        _require_pair(grouped[version], version, f"{index:04d}")
+    return versions
+
+
+def _require_pair(bucket: dict[str, str], version: str, expected: str) -> None:
+    if version != expected:
+        raise MigrationError(
+            "La numérotation des migrations doit commencer à 0001 sans trou."
+        )
+    if tuple(sorted(bucket)) != ("down", "up"):
+        raise MigrationError(
+            "La migration doit posséder un fichier .up.sql et .down.sql."
+        )
+    if bucket["down"] != bucket["up"]:
+        raise MigrationError("Noms incohérents pour la migration.")
+
+
 class MigrationRunner:
     """Exécuteur transactionnel de migrations PostgreSQL montantes et descendantes."""
 
