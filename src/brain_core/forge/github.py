@@ -2,10 +2,11 @@
 
 ``GitHubForge`` construit la requête et la donne à une fonction. Sans cette
 fonction, aucun appel n'a lieu. ``github_http_transport`` envoie une requête
-déjà préparée à l'API publique et rend le JSON reçu. Le jeton provient
-uniquement de l'argument ou de la variable d'environnement ``GITHUB_TOKEN``
-au moment de l'appel, jamais d'une constante. Il n'est ni journalisé, ni
-placé dans une représentation.
+déjà préparée à l'API publique et rend le JSON reçu. Si les trois
+variables d'application sont présentes, l'appel utilise le jeton
+d'installation. Sinon, il reprend l'argument ou ``GITHUB_TOKEN`` au moment
+de l'appel, jamais une constante. Aucun jeton n'est journalisé ni placé
+dans une représentation.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from brain_core.statut import (
     conclusion_of,
     sha_ok,
 )
+from brain_core.forge.app_token import InstallationTokens
 from brain_core.forge.ports import (
     ForgeComment,
     ForgeError,
@@ -253,6 +255,7 @@ class GitHubForge:
         self._transport = transport
         self._token = token
         self._environ = environ
+        self._apps = InstallationTokens()
 
     def __repr__(self) -> str:
         return f"GitHubForge(owner={self._owner!r}, repo={self._repo!r})"
@@ -266,9 +269,12 @@ class GitHubForge:
         return self._repo
 
     def _resolve_token(self) -> str:
+        env = os.environ if self._environ is None else self._environ
+        minted = self._apps.bearer(env, self._send_exchange)
+        if minted:
+            return minted
         if self._token is not None and self._token.strip():
             return self._token.strip()
-        env = os.environ if self._environ is None else self._environ
         env_token = env.get(GITHUB_TOKEN_ENV_VAR, "").strip()
         if env_token:
             return env_token
@@ -276,6 +282,14 @@ class GitHubForge:
             "Aucun jeton GitHub disponible : fournissez un jeton en argument ou "
             f"définissez la variable d'environnement {GITHUB_TOKEN_ENV_VAR}."
         )
+
+    def _send_exchange(self, path: str, signed: str) -> object:
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {signed}",
+        }
+        request = TransportRequest(method="POST", path=path, headers=headers)
+        return self._transport(request)
 
     def _request(
         self,

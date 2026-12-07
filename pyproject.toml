@@ -9,7 +9,7 @@ description = "Structure minimale et couche forge pour brain-core-pro"
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "MIT" }
-dependencies = []
+dependencies = ["PyJWT[crypto]==2.15.1"]
 
 [project.scripts]
 brain-lecture = "brain_core.commande:main"
