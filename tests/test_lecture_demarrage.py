@@ -109,6 +109,10 @@ class TestLectureStartup(unittest.TestCase):
     def test_incomplete_app_exits_before_any_call(self) -> None:
         ready = _write_key(self.root, "ferme", 0o600, self.private)
         opened = _write_key(self.root, "ouverte", 0o644, self.private)
+        group = _write_key(self.root, "groupe", 0o660, self.private)
+        execute = _write_key(self.root, "execution", 0o700, self.private)
+        closed = _write_key(self.root, "nulle", 0o000, self.private)
+        target = _write_key(self.root, "cible", 0o644, self.private)
         cases = {
             "variable absente": self._drop(self._app(ready), GITHUB_APP_ID_ENV),
             "variable vide": self._blank(self._app(ready), GITHUB_APP_INSTALLATION_ID_ENV, ""),
@@ -116,6 +120,10 @@ class TestLectureStartup(unittest.TestCase):
             "cle absente": self._app(self.root / "absente"),
             "cle illisible": self._app(self.root),
             "cle ouverte": self._app(opened),
+            "mode 0660": self._app(group),
+            "mode 0700": self._app(execute),
+            "mode 000": self._app(closed),
+            "lien ouvert": self._app(self._link(target)),
         }
         for name, env in cases.items():
             with self.subTest(name=name):
@@ -133,15 +141,35 @@ class TestLectureStartup(unittest.TestCase):
 
     def test_incomplete_app_with_a_token_still_starts(self) -> None:
         ready = _write_key(self.root, "repli", 0o600, self.private)
-        opened = _write_key(self.root, "repli-ouverte", 0o644, self.private)
         missing = self._drop(self._app(ready), GITHUB_APP_INSTALLATION_ID_ENV)
         missing[GITHUB_TOKEN_ENV_VAR] = _TOKEN
         calls = self._start(missing)
-        self.assertTrue(all(not call.path.endswith("/access_tokens") for call in calls))
-        self.assertIn(f"Bearer {_TOKEN}", self._bearers(calls))
-        exposed = self._app(opened)
-        exposed[GITHUB_TOKEN_ENV_VAR] = _TOKEN
-        self.assertEqual(self._start(exposed), [])
+        self._assert_uses_token(calls)
+        opened = _write_key(self.root, "repli-ouverte", 0o644, self.private)
+        group = _write_key(self.root, "repli-groupe", 0o660, self.private)
+        execute = _write_key(self.root, "repli-execution", 0o700, self.private)
+        closed = _write_key(self.root, "repli-nulle", 0o000, self.private)
+        target = _write_key(self.root, "repli-cible", 0o644, self.private)
+        paths = (
+            opened,
+            group,
+            execute,
+            closed,
+            self._link(target),
+            self.root / "repli-absente",
+            self.root,
+        )
+        for path in paths:
+            with self.subTest(path=path.name):
+                env = self._app(path)
+                env[GITHUB_TOKEN_ENV_VAR] = _TOKEN
+                with self.assertLogs("brain_core.forge.app_token", level="WARNING") as captured:
+                    used = self._start(env)
+                self._assert_uses_token(used)
+                text = " ".join(captured.output)
+                self.assertNotIn("PRIVATE", text)
+                self.assertNotIn(_TOKEN, text)
+                self.assertNotIn(path.name, text)
 
     def _start(self, env: dict[str, str]) -> list[TransportRequest]:
         provider = _Provider()
@@ -176,6 +204,16 @@ class TestLectureStartup(unittest.TestCase):
         copied = dict(env)
         copied[key] = value
         return copied
+
+    def _link(self, target: Path) -> Path:
+        path = self.root / f"lien-{target.name}"
+        path.symlink_to(target)
+        return path
+
+    def _assert_uses_token(self, calls: list[TransportRequest]) -> None:
+        self.assertTrue(calls)
+        self.assertTrue(all(not call.path.endswith("/access_tokens") for call in calls))
+        self.assertIn(f"Bearer {_TOKEN}", self._bearers(calls))
 
     @staticmethod
     def _bearers(calls: list[TransportRequest]) -> list[str]:

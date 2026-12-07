@@ -72,7 +72,10 @@ class InstallationTokens:
             cached = self._fresh(now)
             if cached is not None:
                 return cached
-        kind, settings = _classify(env)
+        try:
+            kind, settings = _classify(env)
+        except AppTokenError:
+            kind, settings = ("incomplete", None)
         if settings is None:
             self._warn(kind)
             return ""
