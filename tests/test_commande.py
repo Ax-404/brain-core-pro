@@ -5,14 +5,15 @@ from __future__ import annotations
 import ast
 import io
 import logging
+import os
 import sys
 import tempfile
 import unittest
+from collections.abc import Mapping
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from importlib import resources
 from pathlib import Path
-from typing import Any
 from unittest.mock import patch
 
 from brain_core import commande
@@ -153,16 +154,16 @@ def _policy(*, code: str = "A0") -> str:
 class _FakeCursor:
     def __init__(self, conn: _FakeConnection) -> None:
         self._conn = conn
-        self._rows: list[tuple[Any, ...]] = []
+        self._rows: list[tuple[object, ...]] = []
 
-    def execute(self, query: str, params: Any = None) -> None:
+    def execute(self, query: str, params: object = None) -> None:
         self._conn.queries.append((query, params))
         self._rows = self._conn.queued.pop(0) if self._conn.queued else []
 
-    def fetchone(self) -> tuple[Any, ...] | None:
+    def fetchone(self) -> tuple[object, ...] | None:
         return self._rows[0] if self._rows else None
 
-    def fetchall(self) -> list[tuple[Any, ...]]:
+    def fetchall(self) -> list[tuple[object, ...]]:
         return list(self._rows)
 
     def close(self) -> None:
@@ -170,9 +171,9 @@ class _FakeCursor:
 
 
 class _FakeConnection:
-    def __init__(self, queued: list[list[tuple[Any, ...]]]) -> None:
+    def __init__(self, queued: list[list[tuple[object, ...]]]) -> None:
         self.queued = queued
-        self.queries: list[tuple[str, Any]] = []
+        self.queries: list[tuple[str, object]] = []
         self.commits = 0
         self.rollbacks = 0
 
@@ -618,6 +619,33 @@ class TestLectureCommand(unittest.TestCase):
         self.assertEqual(spy.call_args.kwargs["owner"], "Ax-404")
         self.assertEqual(spy.call_args.kwargs["repository"], "brain-core-pro")
 
+    def test_the_installed_entry_reads_argv_and_environ(self) -> None:
+        env = {
+            "BRAIN_PROJECT_ENV": "staging",
+            "BRAIN_ALLOWED_REPOSITORIES": "Ax-404/brain-core-pro",
+            "GITHUB_TOKEN": "jeton-factice",  # nosec B105 # valeur factice
+        }
+        seen: dict[str, object] = {}
+
+        def stop(*_args: object, **kwargs: object) -> None:
+            raw = kwargs.get("environ")
+            if isinstance(raw, Mapping):
+                kwargs["environ"] = dict(raw)
+            seen.update(kwargs)
+            raise SystemExit(2)
+
+        with patch.dict(os.environ, env, clear=True):
+            with patch.object(commande.sys, "argv", ["outil", "Ax-404", "brain-core-pro"]):
+                with patch("brain_core.commande.resolve_forge", side_effect=stop):
+                    with self.assertRaises(SystemExit):
+                        commande.console()
+        self.assertEqual(seen.get("owner"), "Ax-404")
+        self.assertEqual(seen.get("repository"), "brain-core-pro")
+        passed = seen.get("environ")
+        self.assertIsInstance(passed, Mapping)
+        found = passed.get("BRAIN_PROJECT_ENV") if isinstance(passed, Mapping) else None
+        self.assertEqual(found, "staging")
+
     def test_installed_argv_reaches_resolve_forge(self) -> None:
         with patch("brain_core.commande.resolve_forge", side_effect=SystemExit(2)) as spy:
             with patch.object(commande.sys, "argv", ["brain-lecture", "Ax-404", "brain-core-pro"]):
@@ -1006,7 +1034,7 @@ class TestLectureCommand(unittest.TestCase):
         self.assertNotIn("socket", content)
         self.assertNotIn("webhook", content.lower())
         project = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-        self.assertIn('brain-lecture = "brain_core.commande:main"', project)
+        self.assertIn('brain-lecture = "brain_core.commande:console"', project)
 
 
 class _MemoryConnection:

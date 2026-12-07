@@ -12,7 +12,6 @@ import os
 import re
 import sys
 from collections.abc import Mapping, Sequence
-from pathlib import Path
 
 from brain_core.forge.github import (
     RECETTE_CONTEXT,
@@ -98,9 +97,11 @@ def main(
     return _finish(evaluate(sha, reader))
 
 
-def console(argv: list[str] | None = None) -> None:
-    """Point d'entrée installable. Sans argument, lit la ligne de commande."""
-    raise SystemExit(main(_argv(argv)))
+def console(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = None) -> None:
+    """Point d'entrée installable. Sans argument, lit la ligne et l'environnement."""
+    args = list(sys.argv[1:]) if argv is None else list(argv)
+    source = os.environ if environ is None else environ
+    raise SystemExit(main(args, environ=source))
 
 
 def _collect(sha: str, lecture: object) -> tuple[str, ...]:
@@ -183,14 +184,6 @@ def _cli(argv: list[str] | None) -> str | None:
     if len(args) != 1 or not isinstance(args[0], str) or not sha_ok(args[0]):
         return None
     return args[0]
-
-
-def _argv(argv: list[str] | None) -> list[str]:
-    if argv is not None:
-        return list(argv)
-    if not sys.argv or Path(sys.argv[0]).name.split(".")[0] != "controle":
-        return []
-    return list(sys.argv[1:])
 
 
 def _reader(

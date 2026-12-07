@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import inspect
+import os
 import unittest
 from collections.abc import Mapping
 from pathlib import Path
@@ -341,6 +342,29 @@ class TestControle(unittest.TestCase):
         self.assertEqual(caught.exception.code, 0)
         self.assertEqual(lecture.calls, list(_READS))
         self.assertEqual(lecture.writes, 0)
+
+    def test_the_installed_entry_reads_argv_and_environ(self) -> None:
+        lecture = _Reads()
+        seen: dict[str, str] = {}
+
+        def opened(env: Mapping[str, str], transport: object) -> object:
+            del transport
+            seen["owner"] = str(env.get("BRAIN_GITHUB_OWNER", ""))
+            return lecture
+
+        env = {
+            "BRAIN_GITHUB_OWNER": "exemple",
+            "BRAIN_GITHUB_REPOSITORY": "depot",
+            "GITHUB_TOKEN": SECRET,
+        }
+        with patch.dict(os.environ, env, clear=True):
+            with patch("sys.argv", ["autre", SHA]):
+                with patch("brain_core.controle._open", side_effect=opened):
+                    with self.assertRaises(SystemExit) as caught:
+                        console()
+        self.assertEqual(caught.exception.code, 0)
+        self.assertEqual(seen.get("owner"), "exemple")
+        self.assertEqual(lecture.calls, list(_READS))
 
     def test_migration_names_follow_the_package_sequence(self) -> None:
         versions = assert_migration_names(_NAMES)

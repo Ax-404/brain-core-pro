@@ -12,9 +12,10 @@ license = { text = "MIT" }
 dependencies = ["PyJWT[crypto]==2.15.1"]
 
 [project.scripts]
-brain-lecture = "brain_core.commande:main"
+brain-lecture = "brain_core.commande:console"
 controle = "brain_core.controle:console"
 recette = "brain_core.recette:console"
+recette-publier = "brain_core.recette:publier"
 
 [project.optional-dependencies]
 dev = ["pytest==9.2.0", "ruff==0.17.6", "mypy==2.4.1", "PyYAML==6.0.1", "pip-audit==2.10.1", "bandit==1.9.4"]

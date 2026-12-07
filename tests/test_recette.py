@@ -3,15 +3,28 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import tempfile
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
+from unittest.mock import patch
 
 from brain_core.depot import ALLOWED_REPOSITORIES_ENV
 from brain_core.forge.github import RECETTE_CONTEXT, GitHubForge
 from brain_core.forge.ports import ForgeError
-from brain_core.recette import RecetteUnavailable, RecetteUnreadable, _Bound, _GitHubView, _pose, main
+from brain_core.recette import (
+    RecetteUnavailable,
+    RecetteUnreadable,
+    _GitHubView,
+    _open_client,
+    _open_status,
+    console,
+    main,
+    publish,
+    publier,
+)
 from brain_core.statut import CONTEXT
 
 
@@ -21,16 +34,22 @@ SHA_B = "b" * 40
 SECRET = "jeton-factice"  # nosec B105 # valeur factice
 OWNER = "alpha"
 REPO = "beta"
+_REAL = "delta"
 
 
 _RECETTE = "BRAIN_RECETTE_REPOSITORY"
+_TOKEN_ENV = "BRAIN_RECETTE_TOKEN"  # nosec B105 # nom de variable
+_SHA_ENV = "BRAIN_RECETTE_SHA"
+_RECIPE = "jeton-recette"  # nosec B105 # valeur factice
+_STATUS = "jeton-statut"  # nosec B105 # valeur factice
 
 
 def _env(*, allowed: bool = True, prod: bool = False, recette: bool | None = None) -> dict[str, str]:
     values = {
         "BRAIN_GITHUB_OWNER": OWNER,
-        "BRAIN_GITHUB_REPOSITORY": REPO,
+        "BRAIN_GITHUB_REPOSITORY": _REAL,
         "BRAIN_PROJECT_ENV": "prod" if prod else "staging",
+        _SHA_ENV: SHA_A,
     }
     if allowed:
         values[ALLOWED_REPOSITORIES_ENV] = f"{OWNER}/{REPO}"
@@ -38,6 +57,15 @@ def _env(*, allowed: bool = True, prod: bool = False, recette: bool | None = Non
     if use_recette:
         values[_RECETTE] = f"{OWNER}/{REPO}"
     return values
+
+
+def _canonical(sha: str = SHA_A, ecarts: list[str] | None = None) -> str:
+    payload = {"ecarts": [] if ecarts is None else ecarts, "scenario": "passage", "sha": sha}
+    return json.dumps(payload, ensure_ascii=True, sort_keys=True)
+
+
+def _file(work: Path, text: str) -> None:
+    (work / "recette-verdict.json").write_text(text, encoding="utf-8")
 
 
 def _scenario() -> dict[str, object]:
@@ -255,6 +283,57 @@ class _Router:
         return {"status": 500, "body": SECRET}
 
 
+_VALID_BRIEF = "### OBJECTIF\nfaire\n### FINI QUAND\ntermine\n### JAMAIS\nrien"
+
+
+class _BriefTransport:
+    def __init__(self, body: str, labels: tuple[str, ...], *, fail: str = "") -> None:
+        self.body = body
+        self.labels = labels
+        self.fail = fail
+
+    def __call__(self, request: object) -> object:
+        path = str(getattr(request, "path", ""))
+        if self.fail == "list" and path.endswith("/issues"):
+            return {"status": 500, "body": SECRET}
+        if self.fail == "issue" and "/issues/" in path and not path.endswith("/comments"):
+            return {"status": 500, "body": SECRET}
+        if path.endswith("/commits/main"):
+            return {"sha": SHA_A}
+        if path.endswith("/comments"):
+            return []
+        if path.endswith("/statuses"):
+            return [{"context": CONTEXT, "state": "success"}]
+        if path.endswith("/pulls"):
+            return []
+        if path.endswith("/issues"):
+            return [self._row()]
+        if "/issues/" in path:
+            return self._row()
+        return {"status": 500, "body": SECRET}
+
+    def _row(self) -> dict[str, object]:
+        return {
+            "number": 4,
+            "title": "sujet",
+            "state": "open",
+            "user": {"login": "alice"},
+            "labels": [{"name": label} for label in self.labels],
+            "body": self.body,
+        }
+
+
+def _label_scenario() -> dict[str, object]:
+    return {
+        "nom": "passage",
+        "cas": [
+            {"id": "refus", "attendu": "absent"},
+            {"id": "plafonds", "attendu": "plafond"},
+            {"id": "issue-illisible", "attendu": "illisible"},
+        ],
+    }
+
+
 def _raw_issue() -> dict[str, object]:
     return {
         "number": 4,
@@ -382,6 +461,52 @@ class TestRecette(unittest.TestCase):
         self.assertNotIn(SECRET, text)
         self.assertNotIn("illisible", text)
 
+    def test_an_invalid_brief_with_the_exact_label_is_unreadable(self) -> None:
+        transport = _BriefTransport("pas un brief", ("illisible",))
+        forge = GitHubForge(owner=OWNER, repo=REPO, transport=transport, token=SECRET)
+        work = self._work(_label_scenario())
+        code = self._invoke(work, _GitHubView(forge), extra=(), launch=None)
+        self.assertEqual(code, 0)
+        self.assertEqual(self._payload(work)["ecarts"], [])
+        self.assertNotIn("pas un brief", (work / "recette-verdict.json").read_text(encoding="utf-8"))
+
+    def test_a_valid_brief_or_another_label_stays_readable(self) -> None:
+        cases = (
+            _BriefTransport(_VALID_BRIEF, ("illisible",)),
+            _BriefTransport("pas un brief", ("autre",)),
+            _BriefTransport("pas un brief", ("Illisible",)),
+        )
+        for transport in cases:
+            with self.subTest(labels=transport.labels, body=transport.body):
+                forge = GitHubForge(owner=OWNER, repo=REPO, transport=transport, token=SECRET)
+                work = self._work(_label_scenario())
+                code = self._invoke(work, _GitHubView(forge), extra=(), launch=None)
+                self.assertEqual(code, 1)
+                self.assertNotEqual(code, 2)
+                self.assertEqual(self._payload(work)["ecarts"], ["issue-illisible"])
+
+    def test_a_real_forge_error_stays_indeterminate(self) -> None:
+        listed = _label_scenario()
+        listed["depart"] = {"issues": [{"number": 4, "state": "open", "labels": []}], "pulls": []}
+        transport = _BriefTransport("pas un brief", ("illisible",), fail="issue")
+        forge = GitHubForge(owner=OWNER, repo=REPO, transport=transport, token=SECRET)
+        work = self._work(listed)
+        code = self._invoke(work, _GitHubView(forge), extra=(), launch=None)
+        text = (work / "recette-verdict.json").read_text(encoding="utf-8")
+        self.assertEqual(code, 2)
+        self.assertEqual(self._payload(work)["ecarts"], ["indetermine"])
+        self.assertNotIn("pas un brief", text)
+        self.assertNotIn(SECRET, text)
+        broken = _BriefTransport("pas un brief", ("illisible",), fail="list")
+        other = self._work(_label_scenario())
+        opened = GitHubForge(owner=OWNER, repo=REPO, transport=broken, token=SECRET)
+        failed = self._invoke(other, _GitHubView(opened), extra=(), launch=None)
+        failed_text = (other / "recette-verdict.json").read_text(encoding="utf-8")
+        self.assertEqual(failed, 2)
+        self.assertEqual(self._payload(other)["ecarts"], ["indetermine"])
+        self.assertNotIn("illisible", failed_text)
+        self.assertNotIn(SECRET, failed_text)
+
     def test_an_authorized_refusal_is_read_from_the_produced_decision(self) -> None:
         store = _Store()
         view = _GitHubView(store)
@@ -464,6 +589,9 @@ class TestRecette(unittest.TestCase):
         upper["BRAIN_PROJECT_ENV"] = "PROD"
         listed = _env(allowed=True)
         listed[ALLOWED_REPOSITORIES_ENV] = "gamma/delta"
+        equal = _env(allowed=True, recette=False)
+        equal[ALLOWED_REPOSITORIES_ENV] = f"{OWNER}/{_REAL}"
+        equal[_RECETTE] = f"{OWNER}/{_REAL}"
         cases = (
             _env(allowed=True, prod=True, recette=True),
             _env(allowed=True, recette=False),
@@ -471,6 +599,7 @@ class TestRecette(unittest.TestCase):
             spaced,
             upper,
             listed,
+            equal,
         )
         for values in cases:
             with self.subTest(prod=values.get("BRAIN_PROJECT_ENV"), named=values.get(_RECETTE, "")):
@@ -593,80 +722,89 @@ class TestRecette(unittest.TestCase):
         self.assertEqual(self._payload(other)["ecarts"], ["journal"])
         self.assertNotIn("autre", (other / "recette-verdict.json").read_text(encoding="utf-8"))
 
-    def test_success_is_posted_once_on_the_tested_sha(self) -> None:
+    def test_the_run_does_not_post_and_publication_posts_success_once(self) -> None:
         client = _Marker()
         work = self._work()
-        with self.assertLogs("brain_core.recette", level="INFO") as captured:
-            first = self._invoke(work, client, extra=(), launch=None)
+        first = self._invoke(work, client, extra=(), launch=None)
         self.assertEqual(first, 0)
+        self.assertEqual(client.puts, [])
+        with self.assertLogs("brain_core.recette", level="INFO") as captured:
+            posted = publish([], environ=_env(), client=client, cwd=work)
+        self.assertEqual(posted, 0)
         self.assertEqual(client.puts, [(SHA_A, "success")])
         self.assertIn("statut_success", " ".join(captured.output))
+        self.assertNotIn(_RECIPE, " ".join(captured.output))
         with self.assertLogs("brain_core.recette", level="INFO") as again:
-            second = self._invoke(work, client, extra=(), launch=None)
+            second = publish([], environ=_env(), client=client, cwd=work)
         self.assertEqual(second, 0)
         self.assertEqual(client.puts, [(SHA_A, "success")])
         self.assertIn("statut_idempotent", " ".join(again.output))
-        self.assertNotIn("put_recette", again.output[-1])
 
-    def test_gaps_post_failure_and_code_two_posts_error(self) -> None:
+    def test_a_gap_and_an_indeterminate_run_are_not_published(self) -> None:
         readable = _Marker()
         readable.unreadable = False
         work = self._work()
         code = self._invoke(work, readable, extra=(), launch=None)
         self.assertEqual(code, 1)
-        self.assertEqual(readable.puts, [(SHA_A, "failure")])
+        self.assertEqual(readable.puts, [])
+        with self.assertLogs("brain_core.recette", level="WARNING") as captured:
+            refused = publish([], environ=_env(), client=readable, cwd=work)
+        self.assertEqual(refused, 1)
+        self.assertEqual(readable.puts, [])
+        self.assertIn("statut_ecart", " ".join(captured.output))
         broken = _Marker()
         broken.secret_error = True
         other = self._work()
-        with self.assertLogs("brain_core.recette", level="INFO") as captured:
-            indeterminate = self._invoke(other, broken, extra=(), launch=None)
-        text = " ".join(captured.output)
+        indeterminate = self._invoke(other, broken, extra=(), launch=None)
         self.assertEqual(indeterminate, 2)
-        self.assertEqual(broken.puts, [(SHA_A, "error")])
-        self.assertIn("statut_error", text)
-        self.assertNotIn("statut_success", text)
-        self.assertNotIn(SECRET, text)
+        self.assertEqual(self._payload(other)["ecarts"], ["indetermine"])
+        self.assertEqual(broken.puts, [])
+        with self.assertLogs("brain_core.recette", level="WARNING") as captured:
+            blocked = publish([], environ=_env(), client=broken, cwd=other)
+        self.assertEqual(blocked, 1)
+        self.assertEqual(broken.puts, [])
+        self.assertIn("statut_ecart", " ".join(captured.output))
+        self.assertNotIn(SECRET, " ".join(captured.output))
 
-    def test_permission_and_retry_do_not_change_the_exit_or_leak(self) -> None:
+    def test_permission_and_retry_do_not_leak(self) -> None:
         refused = _Marker()
         refused.answers = ["permission"]
-        work = self._work()
+        work = self._work(_document_scenario())
+        _file(work, _canonical())
         with self.assertLogs("brain_core.recette", level="WARNING") as captured:
-            code = self._invoke(work, refused, extra=(), launch=None)
+            code = publish([], environ=_env(), client=refused, cwd=work)
         text = " ".join(captured.output)
-        self.assertEqual(code, 0)
+        self.assertEqual(code, 1)
         self.assertEqual(refused.puts, [(SHA_A, "success")])
         self.assertEqual(refused.states, {})
         self.assertIn("statut_permission", text)
-        self.assertNotIn("statut_success", text)
         self.assertNotIn(SECRET, text)
         exhausted = _Marker()
         exhausted.fail_put = True
-        other = self._work()
+        other = self._work(_document_scenario())
+        _file(other, _canonical())
         with self.assertLogs("brain_core.recette", level="WARNING") as captured:
-            retried = self._invoke(other, exhausted, extra=(), launch=None)
+            retried = publish([], environ=_env(), client=exhausted, cwd=other)
         text = " ".join(captured.output)
-        self.assertEqual(retried, 0)
+        self.assertEqual(retried, 2)
         self.assertEqual(len(exhausted.puts), 3)
-        self.assertEqual(exhausted.states, {})
         self.assertIn("statut_retry", text)
         self.assertNotIn(SECRET, text)
         self.assertNotIn("statut_success", text)
 
     def test_a_changed_sha_is_not_marked_as_the_head(self) -> None:
         moved = _Marker()
-        moved.heads = [SHA_A, SHA_A, SHA_B]
+        moved.heads = [SHA_A, SHA_B]
         work = self._work()
         with self.assertLogs("brain_core.recette", level="WARNING") as captured:
             code = self._invoke(work, moved, extra=(), launch=None)
         text = " ".join(captured.output)
         self.assertEqual(code, 2)
         self.assertEqual(self._payload(work)["sha"], SHA_A)
-        self.assertEqual(self._payload(work)["ecarts"], [])
+        self.assertEqual(self._payload(work)["ecarts"], ["indetermine"])
         self.assertEqual(moved.puts, [])
         self.assertNotIn("recette_status", moved.calls)
         self.assertNotIn("put_recette", moved.calls)
-        self.assertIn("statut_avance", text)
         self.assertNotIn(SHA_B, text)
         self.assertNotIn(SHA_B, (work / "recette-verdict.json").read_text(encoding="utf-8"))
         self.assertNotIn(SECRET, text)
@@ -680,33 +818,39 @@ class TestRecette(unittest.TestCase):
         self.assertEqual(self._payload(other)["sha"], SHA_A)
         self.assertEqual(during.puts, [])
         self.assertNotIn("put_recette", during.calls)
-        self.assertIn("statut_avance", text)
+        self.assertIn("indetermine", text)
+        self.assertNotIn("statut_avance", text)
         self.assertNotIn(SHA_B, text)
 
-    def test_an_unreadable_verdict_is_not_success(self) -> None:
+    def test_an_unreadable_or_falsifiable_verdict_is_not_published(self) -> None:
         client = _Marker()
-        work = self._work()
-        (work / "recette-verdict.json").mkdir()
+        garbage = self._work(_document_scenario())
+        (garbage / "recette-verdict.json").write_text("{", encoding="utf-8")
         with self.assertLogs("brain_core.recette", level="WARNING") as captured:
-            code = self._invoke(work, client, extra=(), launch=None)
+            code = publish([], environ=_env(), client=client, cwd=garbage)
         text = " ".join(captured.output)
-        self.assertEqual(code, 0)
-        self.assertEqual(client.puts, [])
-        self.assertNotIn("put_recette", client.calls)
-        self.assertIn("statut_illisible", text)
-        self.assertNotIn("statut_success", text)
-        self.assertNotIn(SECRET, text)
-        garbage = self._work()
-        verdict = garbage / "recette-verdict.json"
-        verdict.write_text("{", encoding="utf-8")
-        bound = _Bound(client, None, verdict, True, _env())
-        with self.assertLogs("brain_core.recette", level="WARNING") as captured:
-            _pose(bound, 0, False, SHA_A)
-        text = " ".join(captured.output)
+        self.assertEqual(code, 1)
         self.assertEqual(client.puts, [])
         self.assertIn("statut_illisible", text)
-        self.assertNotIn("statut_success", text)
         self.assertNotIn(SECRET, text)
+        forged = self._work(_document_scenario())
+        body = json.loads(_canonical())
+        body["note"] = "ajoute"
+        (forged / "recette-verdict.json").write_text(
+            json.dumps(body, ensure_ascii=True, sort_keys=True),
+            encoding="utf-8",
+        )
+        with self.assertLogs("brain_core.recette", level="WARNING") as captured:
+            falsified = publish([], environ=_env(), client=client, cwd=forged)
+        text = " ".join(captured.output)
+        self.assertEqual(falsified, 1)
+        self.assertEqual(client.puts, [])
+        self.assertIn("statut_illisible", text)
+        pretty = self._work(_document_scenario())
+        (pretty / "recette-verdict.json").write_text(_canonical() + "\n", encoding="utf-8")
+        spaced = publish([], environ=_env(), client=client, cwd=pretty)
+        self.assertEqual(spaced, 1)
+        self.assertEqual(client.puts, [])
 
     def test_prod_refuses_before_any_status(self) -> None:
         client = _Marker()
@@ -721,15 +865,146 @@ class TestRecette(unittest.TestCase):
         self.assertEqual(self._payload(work)["ecarts"], ["verrou"])
         self.assertEqual(client.calls, [])
         self.assertEqual(client.puts, [])
-        bound = _Bound(client, None, work / "absent.json", True, _env(prod=True))
+        _file(work, _canonical())
         with self.assertLogs("brain_core.recette", level="WARNING") as captured:
-            _pose(bound, 0, False, SHA_A)
+            refused = publish([], environ=_env(prod=True, recette=True), client=client, cwd=work)
         text = " ".join(captured.output)
+        self.assertEqual(refused, 1)
         self.assertEqual(client.puts, [])
         self.assertIn("statut_refus", text)
         self.assertNotIn(SECRET, text)
         self.assertNotIn(OWNER, text)
         self.assertNotIn(REPO, text)
+        self.assertNotIn(_REAL, text)
+
+    def test_publication_refuses_when_the_sha_is_not_main(self) -> None:
+        client = _Marker()
+        client.heads = [SHA_B]
+        work = self._work(_document_scenario())
+        _file(work, _canonical())
+        with self.assertLogs("brain_core.recette", level="WARNING") as captured:
+            code = publish([], environ=_env(), client=client, cwd=work)
+        text = " ".join(captured.output)
+        self.assertEqual(code, 1)
+        self.assertEqual(client.puts, [])
+        self.assertIn("statut_avance", text)
+        self.assertNotIn(SHA_B, text)
+        self.assertNotIn(SECRET, text)
+
+    def test_publication_rereads_the_verdict_sha(self) -> None:
+        client = _Marker()
+        client.heads = [SHA_B]
+        work = self._work(_document_scenario())
+        _file(work, _canonical(SHA_A))
+        env = _env()
+        env[_SHA_ENV] = SHA_B
+        with self.assertLogs("brain_core.recette", level="WARNING") as captured:
+            code = publish([], environ=env, client=client, cwd=work)
+        text = " ".join(captured.output)
+        self.assertEqual(code, 1)
+        self.assertEqual(client.puts, [])
+        self.assertIn("statut_avance", text)
+        self.assertNotIn(SHA_B, text)
+        self.assertNotIn(SECRET, text)
+        other = _Marker()
+        other.heads = [SHA_B]
+        again = self._work(_document_scenario())
+        _file(again, _canonical(SHA_B))
+        later = _env()
+        later[_SHA_ENV] = SHA_A
+        posted = publish([], environ=later, client=other, cwd=again)
+        self.assertEqual(posted, 0)
+        self.assertEqual(other.puts, [(SHA_B, "success")])
+
+    def test_the_recipe_repository_must_not_name_the_real_one(self) -> None:
+        client = _Marker()
+        work = self._work(_document_scenario())
+        _file(work, _canonical())
+        env = _env(recette=False)
+        env[ALLOWED_REPOSITORIES_ENV] = f"{OWNER}/{_REAL}"
+        env[_RECETTE] = f"{OWNER}/{_REAL}"
+        with self.assertLogs("brain_core.recette", level="WARNING") as captured:
+            code = publish([], environ=env, client=client, cwd=work)
+        text = " ".join(captured.output)
+        self.assertEqual(code, 1)
+        self.assertEqual(client.calls, [])
+        self.assertEqual(client.puts, [])
+        self.assertIn("statut_depot", text)
+        self.assertNotIn(OWNER, text)
+        self.assertNotIn(_REAL, text)
+        self.assertNotIn(SECRET, text)
+
+    def test_the_verdict_sha_is_not_the_repository_head(self) -> None:
+        client = _Client()
+        client.heads = [SHA_B, SHA_B]
+        client.live_issues = ((4, "closed", ()),)
+        work = self._work()
+        code = self._invoke(work, client, extra=(), launch=None)
+        text = (work / "recette-verdict.json").read_text(encoding="utf-8")
+        self.assertEqual(code, 0)
+        self.assertEqual(self._payload(work)["sha"], SHA_A)
+        self.assertNotIn(SHA_B, text)
+
+    def test_a_missing_code_sha_is_a_gap(self) -> None:
+        work = self._work()
+        env = _env()
+        del env[_SHA_ENV]
+        code = main(
+            ["--scenario", "scenario.json", "--cycles", "1"],
+            environ=env,
+            client=_Client(),
+            cwd=work,
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(self._payload(work)["sha"], "")
+        self.assertIn("sha", self._payload(work)["ecarts"])
+
+    def test_the_two_credentials_stay_apart(self) -> None:
+        seen: list[str] = []
+
+        def transport(request: object) -> dict[str, str]:
+            headers = getattr(request, "headers", {})
+            seen.append(str(headers.get("Authorization", "")))
+            return {"sha": SHA_A}
+
+        env = _env()
+        env[_TOKEN_ENV] = _RECIPE
+        env["GITHUB_TOKEN"] = _STATUS
+        env["GITHUB_APP_ID"] = "12"
+        env["GITHUB_APP_INSTALLATION_ID"] = "34"
+        env["GITHUB_APP_PRIVATE_KEY_PATH"] = "absent"
+        with patch("brain_core.recette.github_http_transport", transport):
+            _open_client(env, None).head()
+        self.assertEqual(seen, ["Bearer " + _RECIPE])
+        self.assertNotIn(_STATUS, seen[0])
+        self.assertNotIn("absent", seen[0])
+        copied = _env()
+        copied[_TOKEN_ENV] = _RECIPE
+        copied["GITHUB_TOKEN"] = _RECIPE
+        calls: list[Mapping[str, str]] = []
+
+        def factory(received: Mapping[str, str]) -> object:
+            calls.append(received)
+            return _Client()
+
+        with self.assertRaises(RecetteUnavailable):
+            _open_client(copied, factory).head()
+        self.assertEqual(calls, [])
+        status_env = _env()
+        status_env[_TOKEN_ENV] = _RECIPE
+        status_env["GITHUB_TOKEN"] = _STATUS
+        opened: list[Mapping[str, str]] = []
+
+        def status_factory(received: Mapping[str, str]) -> object:
+            opened.append(received)
+            return _Marker()
+
+        self.assertIsNotNone(_open_status(status_env, status_factory))
+        self.assertEqual(len(opened), 1)
+        self.assertNotIn(_TOKEN_ENV, opened[0])
+        self.assertEqual(opened[0].get("GITHUB_TOKEN"), _STATUS)
+        self.assertIsNone(_open_status(copied, status_factory))
+        self.assertEqual(len(opened), 1)
 
     def test_github_posts_the_recette_context_on_the_exact_sha(self) -> None:
         hidden = "https://example.invalid/secret-chemin"
@@ -763,22 +1038,60 @@ class TestRecette(unittest.TestCase):
         self.assertEqual(other.put_recette(SHA_B, "pending"), "unavailable")
         self.assertEqual(len(alone.calls), 1)
 
-    def test_the_view_posts_success_once(self) -> None:
+    def test_the_view_does_not_post_until_publication(self) -> None:
         store = _Store()
         view = _GitHubView(store)
         work = self._work()
         code = self._invoke(work, view, extra=(), launch=None)
         self.assertEqual(code, 0)
+        self.assertEqual(store.status_puts, [])
+        posted = publish([], environ=_env(), client=view, cwd=work)
+        self.assertEqual(posted, 0)
         self.assertEqual(store.status_puts, [(SHA_A, "success")])
-        again = self._invoke(work, view, extra=(), launch=None)
+        again = publish([], environ=_env(), client=view, cwd=work)
         self.assertEqual(again, 0)
         self.assertEqual(store.status_puts, [(SHA_A, "success")])
+
+    def test_the_installed_entries_read_argv_and_environ(self) -> None:
+        work = self._work()
+        env = _env()
+        env[_TOKEN_ENV] = _RECIPE
+        recorded: dict[str, str] = {}
+
+        def opened(source: Mapping[str, str], factory: object) -> object:
+            del factory
+            recorded["repo"] = str(source.get(_RECETTE, ""))
+            return _Client()
+
+        previous = Path.cwd()
+        os.chdir(work)
+        self.addCleanup(os.chdir, previous)
+        with patch.dict(os.environ, env, clear=True):
+            with patch("sys.argv", ["autre", "--scenario", "scenario.json", "--cycles", "1"]):
+                with patch("brain_core.recette._open_client", opened):
+                    with self.assertRaises(SystemExit) as caught:
+                        console()
+        self.assertNotEqual(self._payload(work)["ecarts"], ["scenario"])
+        self.assertNotIn("verrou", self._payload(work)["ecarts"])
+        self.assertEqual(recorded.get("repo"), f"{OWNER}/{REPO}")
+        self.assertEqual(caught.exception.code, 0)
+        _file(work, _canonical())
+        prod = dict(env)
+        prod["BRAIN_PROJECT_ENV"] = "prod"
+        with patch.dict(os.environ, prod, clear=True):
+            with patch("sys.argv", ["recette-publier"]):
+                with patch("brain_core.recette._open_status", return_value=_Marker()) as status:
+                    with self.assertRaises(SystemExit) as published:
+                        publier()
+        self.assertEqual(published.exception.code, 1)
+        status.assert_not_called()
 
     def test_the_command_name_is_recette(self) -> None:
         source = (ROOT / "src" / "brain_core" / "recette.py").read_text(encoding="utf-8")
         project = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
         self.assertNotIn("harnais", source)
         self.assertIn('recette = "brain_core.recette:console"', project)
+        self.assertIn('recette-publier = "brain_core.recette:publier"', project)
 
     def _work(self, payload: dict[str, object] | None = None) -> Path:
         folder = Path(tempfile.mkdtemp())
