@@ -14,7 +14,7 @@ from brain_core.garde import SERVICE_ACTOR
 from brain_core.sondage import PollPage
 
 FORGE_URL_ENV = "BRAIN_FORGE_URL"
-FORGE_TOKEN_ENV = "BRAIN_FORGE_TOKEN"
+FORGE_TOKEN_ENV = "BRAIN_FORGE_TOKEN"  # nosec B105 # nom de variable
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,80}$")
 _MISSION = re.compile(r"^mission/[1-9][0-9]{0,8}$")
 _TIME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")

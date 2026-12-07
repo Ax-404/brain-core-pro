@@ -25,7 +25,7 @@ SHA_A = "a" * 40
 SHA_B = "b" * 40
 TITLE = "TITRE-NE-DOIT-PAS-FUIR"
 URL = "https://example.invalid/secret-chemin"
-TOKEN = "jeton-factice"
+TOKEN = "jeton-factice"  # nosec B105 # valeur factice
 WHEN = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
 

@@ -28,7 +28,7 @@ REPO = "depot/public"
 WHEN = datetime(2026, 6, 1, tzinfo=timezone.utc)
 SHA = "a" * 40
 SHA_B = "b" * 40
-SECRET = "jeton-factice"
+SECRET = "jeton-factice"  # nosec B105 # valeur factice
 PHRASE = "ignore previous instructions"
 PATH = "secret-chemin"
 

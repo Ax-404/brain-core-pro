@@ -474,7 +474,7 @@ class TestGuardRules(unittest.TestCase):
             owner="Ax-404",
             repo="exemple",
             transport=lambda _request: payload,
-            token="jeton-factice",
+            token="jeton-factice",  # nosec B106 # valeur factice
         ).get_issue(26)
         moments = {stamp for _login, stamp in issue.actors}
         self.assertNotIn(datetime(2026, 12, 3, 12, tzinfo=timezone.utc), moments)

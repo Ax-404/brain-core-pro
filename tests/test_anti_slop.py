@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import io
-import subprocess
+import subprocess  # nosec B404 # liste fixe
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -57,15 +57,24 @@ def _named(rule: str, found: tuple) -> bool:
 
 def _commit_pair(repo: Path) -> None:
     repo.mkdir()
-    subprocess.run(["git", "init", "-q", "-b", "main", repo.as_posix()], check=True)
-    subprocess.run(["git", "-C", repo, "config", "user.email", "bot@" + HOST], check=True)
-    subprocess.run(["git", "-C", repo, "config", "user.name", "bot"], check=True)
+    subprocess.run(["git", "init", "-q", "-b", "main", repo.as_posix()], check=True)  # nosec B603, B607 # liste fixe
+    subprocess.run(  # nosec B603, B607 # liste fixe
+        ["git", "-C", repo, "config", "user.email", "bot@" + HOST],
+        check=True,
+    )
+    subprocess.run(["git", "-C", repo, "config", "user.name", "bot"], check=True)  # nosec B603, B607 # liste fixe
     note = repo / "note.txt"
     note.write_text("un\n", encoding="utf-8")
-    subprocess.run(["git", "-C", repo, "add", "note.txt"], check=True)
-    subprocess.run(["git", "-C", repo, "commit", "-q", "-m", "Premier enregistrement du clone"], check=True)
+    subprocess.run(["git", "-C", repo, "add", "note.txt"], check=True)  # nosec B603, B607 # liste fixe
+    subprocess.run(  # nosec B603, B607 # liste fixe
+        ["git", "-C", repo, "commit", "-q", "-m", "Premier enregistrement du clone"],
+        check=True,
+    )
     note.write_text("deux\n", encoding="utf-8")
-    subprocess.run(["git", "-C", repo, "commit", "-q", "-am", "Second enregistrement du clone"], check=True)
+    subprocess.run(  # nosec B603, B607 # liste fixe
+        ["git", "-C", repo, "commit", "-q", "-am", "Second enregistrement du clone"],
+        check=True,
+    )
 
 
 def _run_writing(root: Path, base: str) -> tuple[int, str]:
@@ -273,10 +282,10 @@ class TestAntiSlopCode(unittest.TestCase):
         self.assertEqual(RULES.design_applies_to, "interface")
         self.assertEqual(main_writing(["--mode", "design"]), 0)
         self.assertEqual(main_code(["--mode", "design"]), 0)
-        before = subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT)
+        before = subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT)  # nosec B603, B607 # liste fixe
         self.assertEqual(main_writing(["--mode", "a", "--base", "-sortie"]), 2)
         self.assertEqual(main_code(["--mode", "a", "--base", "-sortie"]), 2)
-        after = subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT)
+        after = subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT)  # nosec B603, B607 # liste fixe
         self.assertEqual(before, after)
         self.assertFalse((ROOT / "-sortie").exists())
 
@@ -286,22 +295,31 @@ class TestAntiSlopCode(unittest.TestCase):
             shallow = Path(raw) / "shallow"
             _commit_pair(source)
             local = "file" + ":" + "//" + source.as_posix()
-            subprocess.run(["git", "clone", "--depth", "1", local, shallow.as_posix()], check=True)
+            subprocess.run(  # nosec B603, B607 # liste fixe
+                ["git", "clone", "--depth", "1", local, shallow.as_posix()],
+                check=True,
+            )
             rules = shallow / "docs"
             rules.mkdir()
             text = (ROOT / RULES_FILE).read_text(encoding="utf-8")
             (rules / "regles-anti-slop.yml").write_text(text, encoding="utf-8")
-            missing = subprocess.run(
+            missing = subprocess.run(  # nosec B603, B607 # liste fixe
                 ["git", "-C", shallow, "rev-parse", "HEAD^"],
                 capture_output=True,
                 text=True,
             )
             self.assertNotEqual(missing.returncode, 0)
-            absent = subprocess.check_output(["git", "-C", source, "rev-parse", "HEAD~1"], text=True).strip()
+            absent = subprocess.check_output(  # nosec B603, B607 # liste fixe
+                ["git", "-C", source, "rev-parse", "HEAD~1"],
+                text=True,
+            ).strip()
             code, output = _run_writing(shallow, absent)
             self.assertEqual(code, 2)
             self.assertIn("base absente", output)
-            present = subprocess.check_output(["git", "-C", shallow, "rev-parse", "HEAD"], text=True).strip()
+            present = subprocess.check_output(  # nosec B603, B607 # liste fixe
+                ["git", "-C", shallow, "rev-parse", "HEAD"],
+                text=True,
+            ).strip()
             ready, ready_output = _run_writing(shallow, present)
             self.assertEqual(ready, 0)
             self.assertNotIn("base absente", ready_output)

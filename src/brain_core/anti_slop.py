@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
-import subprocess
+import subprocess  # nosec B404 # liste fixe
 import sys
 import tomllib
 from dataclasses import dataclass
@@ -283,7 +283,7 @@ def _choose_base(root: Path, requested: str | None) -> str:
     parent = _git(root, ["rev-parse", "HEAD^"]).strip()
     return resolve_base(requested, parent)
 def _has_commit(root: Path, rev: str) -> bool:
-    probe = subprocess.run(
+    probe = subprocess.run(  # nosec B603, B607 # liste fixe
         ["git", "rev-parse", "--verify", "--quiet", rev + "^{commit}"],
         cwd=root,
         capture_output=True,
@@ -526,7 +526,7 @@ def _requested_base(args: list[str]) -> str | None:
         return option
     return os.environ.get("ANTI_SLOP_BASE", "") or None
 def _git(root: Path, args: list[str]) -> str:
-    result = subprocess.run(
+    result = subprocess.run(  # nosec B603, B607 # liste fixe
         ["git", *args],
         cwd=root,
         capture_output=True,
@@ -584,7 +584,7 @@ def _run_ruff(
     if not ruff_codes_to_run(selected, rules) or not paths:
         return ()
     command = ruff_command(paths, selected, rules)
-    result = subprocess.run(command, cwd=root, capture_output=True, text=True, check=False)
+    result = subprocess.run(command, cwd=root, capture_output=True, text=True, check=False)  # nosec B603 # liste fixe
     if result.returncode not in {0, 1}:
         raise OSError("ruff a refusé le contrôle")
     return _parse_ruff(result.stdout, numbers)

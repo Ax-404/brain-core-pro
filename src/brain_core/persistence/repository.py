@@ -367,7 +367,7 @@ class PostgresRepository:
             params.append(forge)
 
         query = (
-            "SELECT id, forge, repository, issue_number, sync_issue_number, "
+            "SELECT id, forge, repository, issue_number, sync_issue_number, "  # nosec B608 # identifiants fixes
             "title, body, author, state, labels, is_pull_request, url, "
             "created_at, updated_at "
             "FROM tracked_issues "
@@ -408,7 +408,7 @@ class PostgresRepository:
 
         where_sql = f" WHERE {' AND '.join(clauses)}" if clauses else ""
         query = (
-            "SELECT id, forge, repository, issue_number, sync_issue_number, "
+            "SELECT id, forge, repository, issue_number, sync_issue_number, "  # nosec B608 # identifiants fixes
             "title, body, author, state, labels, is_pull_request, url, "
             "created_at, updated_at "
             f"FROM tracked_issues{where_sql} "

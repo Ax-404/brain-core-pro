@@ -14,7 +14,7 @@ from brain_core.preuves import MARKER, prepare_fix_comment
 
 ROOT = Path(__file__).resolve().parents[1]
 SHA = "0123456789abcdef0123456789abcdef01234567"
-TOKEN = "jeton-factice-preuves"
+TOKEN = "jeton-factice-preuves"  # nosec B105 # valeur factice
 POLICY_PATH = ROOT / "docs" / "politique-autonomie.yml"
 
 
@@ -96,7 +96,7 @@ class TestProofReading(unittest.TestCase):
         self.assertEqual(decision.reviews[0].kind, "revue")
         self.assertNotIn("https", decision.reviews[0].summary)
         self.assertIsNotNone(decision.closure)
-        assert decision.closure is not None
+        assert decision.closure is not None  # nosec B101 # assertion de test
         self.assertTrue(decision.closure.valid)
         self.assertFalse(decision.closure.closes_automatically)
         self.assertIn(MARKER, decision.body)

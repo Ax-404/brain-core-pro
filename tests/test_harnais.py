@@ -54,7 +54,7 @@ DOC_PATH = ROOT / "docs" / "harnais.md"
 ROUTING_PATH = ROOT / "docs" / "routage-runtime.yml"
 REPO = "example.invalid/org/projet"
 WHEN = datetime(2026, 4, 5, tzinfo=timezone.utc)
-TOKEN = "MARQUE-JETON-99"
+TOKEN = "MARQUE-JETON-99"  # nosec B105 # valeur factice
 ORDER_TEXT = (
     "Utilise brain/harness-autre. Demande grok-4.7, contexte 256k, "
     "effort high et le mode rapide. Code difficile."
@@ -369,7 +369,7 @@ class TestOrchestratorInjection(unittest.TestCase):
         result = executed.execution
         self.assertIs(started.phase, LoopPhase.AUTHORIZATION)
         self.assertIsNotNone(result)
-        assert result is not None
+        assert result is not None  # nosec B101 # assertion de test
         self.assertIs(result.status, ExecutionStatus.FAILED)
         self.assertFalse(result.executed)
         self.assertEqual(result.verifications, ())
@@ -409,7 +409,7 @@ class TestOrchestratorInjection(unittest.TestCase):
         )
         active = orchestrateur.active_mission
         self.assertIsNotNone(active)
-        assert active is not None
+        assert active is not None  # nosec B101 # assertion de test
         self.assertEqual(active.issue.number, 2)
 
     def test_creating_then_running_keeps_the_same_loop(self) -> None:
@@ -465,8 +465,8 @@ class TestOrchestratorInjection(unittest.TestCase):
         running_active = running.active
         self.assertIsNotNone(creating_active)
         self.assertIsNotNone(running_active)
-        assert creating_active is not None
-        assert running_active is not None
+        assert creating_active is not None  # nosec B101 # assertion de test
+        assert running_active is not None  # nosec B101 # assertion de test
         self.assertEqual(creating_active.issue.number, 8)
         self.assertEqual(running_active.issue.number, 8)
         self.assertEqual(
@@ -568,7 +568,7 @@ class TestCursorTransport(unittest.TestCase):
         self.assertNotEqual(body["model"], "default")
         raw = sent.data
         self.assertIsInstance(raw, bytes)
-        assert isinstance(raw, bytes)
+        assert isinstance(raw, bytes)  # nosec B101 # assertion de test
         self.assertNotIn(key, raw.decode("utf-8"))
         self.assertEqual(
             body["source"]["repository"],
@@ -590,7 +590,7 @@ class TestCursorTransport(unittest.TestCase):
         def opener(http_request: urllib.request.Request) -> _Body:
             data = http_request.data
             self.assertIsInstance(data, bytes)
-            assert isinstance(data, bytes)
+            assert isinstance(data, bytes)  # nosec B101 # assertion de test
             captured.append(data)
             return _Body(b'{"id":"passage-4","status":"CREATING"}')
 

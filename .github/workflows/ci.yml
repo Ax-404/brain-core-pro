@@ -67,3 +67,12 @@ jobs:
         env:
           ANTI_SLOP_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: python scripts/ci/anti_slop_code.py --mode a
+
+      - name: Auditer les dependances
+        run: python scripts/ci/audit_dependances.py
+
+      - name: Auditer le code
+        run: bandit -r src scripts tests -q
+
+      - name: Analyser l'historique des secrets
+        run: python scripts/ci/scan_secrets.py --historique

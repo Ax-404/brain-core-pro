@@ -79,7 +79,7 @@ class TestExecutionAdapter(unittest.TestCase):
                 labels=(MISSION_GO_LABEL,),
             )
         )
-        assert decision.mission is not None
+        assert decision.mission is not None  # nosec B101 # assertion de test
         return ExecutionRequest(
             mission=decision.mission,
             branch=branch,
@@ -126,7 +126,7 @@ class TestExecutionAdapter(unittest.TestCase):
         self.assertEqual(result.status, ExecutionStatus.SUCCEEDED)
         self.assertTrue(result.executed)
         self.assertIsNotNone(result.pull_request)
-        assert result.pull_request is not None
+        assert result.pull_request is not None  # nosec B101 # assertion de test
         self.assertNotEqual(result.issue.number, result.pull_request.number)
 
         closure_decision = evaluate_closure_proof(
