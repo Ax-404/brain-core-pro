@@ -666,7 +666,8 @@ class TestAdapterAndBoundaries(unittest.TestCase):
         self.assertIn("ne ferme pas d'issue", text)
         self.assertIn("- Brief :", text)
         self.assertIn("`### OBJECTIF`", text)
-        self.assertEqual(text.count("\n- "), 52)
+        self.assertIn("- Sécurité : le verdict traite chaque point", text)
+        self.assertEqual(text.count("\n- "), 53)
         self.assertEqual(
             list(brain_core.__all__),
             [
