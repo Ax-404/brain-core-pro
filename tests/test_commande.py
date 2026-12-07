@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import ast
+import io
+import logging
+import sys
 import tempfile
 import unittest
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from importlib import resources
 from pathlib import Path
@@ -190,6 +194,30 @@ def _sleep(log: list[object]) -> object:
         log.append(("sleep", duration))
 
     return sleeper
+
+
+@contextmanager
+def _stderr_journal():
+    brain = logging.getLogger("brain_core")
+    saved_level = brain.level
+    saved_propagate = brain.propagate
+    saved_handlers = list(brain.handlers)
+    for handler in saved_handlers:
+        brain.removeHandler(handler)
+    buffer = io.StringIO()
+    previous = sys.stderr
+    sys.stderr = buffer
+    try:
+        yield buffer
+    finally:
+        sys.stderr = previous
+        for handler in list(brain.handlers):
+            brain.removeHandler(handler)
+            handler.close()
+        for handler in saved_handlers:
+            brain.addHandler(handler)
+        brain.setLevel(saved_level)
+        brain.propagate = saved_propagate
 
 
 class TestLectureCommand(unittest.TestCase):
@@ -808,6 +836,55 @@ class TestLectureCommand(unittest.TestCase):
         )
         self.assertEqual(log, ["list", "get"])
         self.assertEqual(adapter.calls, 0)
+
+    def test_entry_point_prints_the_cycle_journal_on_stderr(self) -> None:
+        log: list[object] = []
+        with _stderr_journal() as buffer:
+            main(
+                ScriptedForge([[_issue(1, (MISSION_GO_LABEL,))]], log),
+                repository=REPO,
+                environ={},
+                clock=FixedClock(),
+                sleep=_sleep(log),
+                policy_text=_policy(code="A0"),
+            )
+            main(
+                ScriptedForge([[_issue(2, (MISSION_GO_LABEL,))]], log),
+                repository=REPO,
+                environ={},
+                clock=FixedClock(),
+                sleep=_sleep(log),
+                policy_text=_policy(code="A0"),
+            )
+            text = buffer.getvalue()
+            handlers = [
+                item
+                for item in logging.getLogger("brain_core").handlers
+                if item.name == "brain-lecture"
+            ]
+        lines = [line for line in text.splitlines() if line]
+        self.assertEqual(len(handlers), 1)
+        self.assertEqual(len(lines), 8)
+        self.assertTrue(all(line[0:4].isdigit() for line in lines))
+        self.assertEqual(sum(" INFO brain_core.cycle_journal " in line for line in lines), 4)
+        self.assertEqual(sum('"kind":"summary"' in line for line in lines), 2)
+
+    def test_invalid_log_level_falls_back_to_info(self) -> None:
+        hidden = "introuvable"
+        log: list[object] = []
+        with _stderr_journal() as buffer:
+            main(
+                ScriptedForge([[_issue(1, (MISSION_GO_LABEL,))]], log),
+                repository=REPO,
+                environ={"BRAIN_LOG_LEVEL": hidden},
+                clock=FixedClock(),
+                sleep=_sleep(log),
+                policy_text=_policy(code="A0"),
+            )
+            text = buffer.getvalue()
+        self.assertIn(" INFO brain_core.cycle_journal ", text)
+        self.assertIn('"kind":"summary"', text)
+        self.assertNotIn(hidden, text)
 
     def test_merge_a2_refuses_automation_when_the_switch_is_absent(self) -> None:
         log: list[object] = []

@@ -20,6 +20,7 @@ et s'arrête.
 
 from __future__ import annotations
 
+import logging
 import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -99,6 +100,15 @@ _PREPARED_SUMMARY = "Préparé sans exécution : l'action code est A0."
 _CURSOR_KEY = "CURSOR_API_KEY"
 _OWNER_ENV = "BRAIN_GITHUB_OWNER"
 _REPOSITORY_ENV = "BRAIN_GITHUB_REPOSITORY"
+_LOG_LEVEL_ENV = "BRAIN_LOG_LEVEL"
+_LOG_HANDLER = "brain-lecture"
+_LOG_LEVELS = {
+    "CRITICAL": logging.CRITICAL,
+    "ERROR": logging.ERROR,
+    "WARNING": logging.WARNING,
+    "INFO": logging.INFO,
+    "DEBUG": logging.DEBUG,
+}
 _CONNECTION_MESSAGE = "Connexion à la base impossible."
 
 
@@ -426,6 +436,37 @@ def resolve_forge(
     return built, f"{owner.strip()}/{repository.strip()}"
 
 
+def configure_logging(environ: Mapping[str, str] | None = None) -> None:
+    """Journal de cycle sur stderr. Un second appel ne duplique pas le handler."""
+    source = os.environ if environ is None else environ
+    level = _chosen_log_level(source.get(_LOG_LEVEL_ENV))
+    logger = logging.getLogger("brain_core")
+    logger.setLevel(level)
+    logger.propagate = False
+    existing = _lecture_handler(logger)
+    if existing is not None:
+        existing.setLevel(level)
+        return
+    handler = logging.StreamHandler(sys.stderr)
+    handler.setLevel(level)
+    handler.name = _LOG_HANDLER
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
+    logger.addHandler(handler)
+
+
+def _chosen_log_level(raw: object) -> int:
+    if not isinstance(raw, str):
+        return logging.INFO
+    return _LOG_LEVELS.get(raw.strip().upper(), logging.INFO)
+
+
+def _lecture_handler(logger: logging.Logger) -> logging.Handler | None:
+    for handler in logger.handlers:
+        if handler.name == _LOG_HANDLER:
+            return handler
+    return None
+
+
 def main(
     forge: Forge | str | None = None,
     repository_positional: str | None = None,
@@ -447,6 +488,7 @@ def main(
     runtime_opener: Callable[..., Any] | None = None,
 ) -> None:
     """Point d'entrée installable. Sans propriétaire, dépôt ou jeton, aucun appel."""
+    configure_logging(os.environ if environ is None else environ)
     chosen_owner, chosen_repository, chosen_forge = _command_target(
         forge,
         repository_positional,
