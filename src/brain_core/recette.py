@@ -1,7 +1,8 @@
 """Commande ``recette`` : un scénario, un SHA, un verdict.
 
-Sans ``--lancer``, aucun lancement n'est appelé. La remise à l'état initial
-n'est demandée que si le dépôt figure dans ``BRAIN_ALLOWED_REPOSITORIES``.
+Sans ``--lancer``, aucun lancement n'est appelé. La remise exige
+``BRAIN_RECETTE_REPOSITORY``, égal à la cible et présent dans
+``BRAIN_ALLOWED_REPOSITORIES``. En prod, elle est refusée.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from brain_core.depot import ALLOWED_REPOSITORIES_ENV
+from brain_core.environnement import ENV_VAR, PROD
 from brain_core.forge.github import GitHubForge, github_http_transport
 from brain_core.forge.ports import ForgeError
 from brain_core.statut import sha_ok
@@ -22,6 +24,7 @@ from brain_core.statut import sha_ok
 _LOG = logging.getLogger("brain_core.recette")
 _OWNER = "BRAIN_GITHUB_OWNER"
 _REPO = "BRAIN_GITHUB_REPOSITORY"
+_RECETTE = "BRAIN_RECETTE_REPOSITORY"
 _VERDICT = "recette-verdict.json"
 _ATTEMPTS = 3
 _CODE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
@@ -29,7 +32,7 @@ _LABEL = re.compile(r"^[a-z0-9][a-z0-9/_-]{0,40}$")
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}/[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
 _NOM = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
 _CASES = ("refus", "plafonds", "issue-illisible")
-_WARN = frozenset({"indetermine", "refus"})
+_WARN = frozenset({"indetermine", "verrou"})
 IssueSnap = tuple[tuple[int, str, tuple[str, ...]], ...]
 PullSnap = tuple[tuple[int, str, str], ...]
 
@@ -92,13 +95,13 @@ def main(
         _write(path, "", "", ["scenario"])
         return 1
     owner, repo = _target(env)
-    if not _allowed(env, owner, repo):
-        _warn("refus")
-        ecarts = _blocked(scenario)
+    if not _lock(env, owner, repo):
+        _warn("verrou")
+        ecarts = ["verrou"]
         if not accepted:
             ecarts = ["chemin_verdict", *ecarts]
         _write(path, "", scenario.nom, ecarts)
-        return 1 if ecarts else 0
+        return 1
     forge = client if client is not None else _open_client(env, client_factory)
     return _run(request, scenario, forge, executor, path, accepted)
 
@@ -126,11 +129,12 @@ def _run(
         _warn("indetermine")
         _write(path, sha, scenario.nom, _prefix(accepted))
         return 2
-    if not _restore(client, scenario):
+    extra = _restore(client, scenario)
+    if extra is None:
         _warn("indetermine")
         _write(path, sha, scenario.nom, _prefix(accepted))
         return 2
-    ecarts = _ecarts(scenario, seen)
+    ecarts = [*_ecarts(scenario, seen), *extra]
     if not accepted:
         ecarts = ["chemin_verdict", *ecarts]
     _write(path, sha, scenario.nom, ecarts)
@@ -224,25 +228,17 @@ def _confirmed(call: Callable[[], object]) -> bool:
     return False
 
 
-def _restore(client: object, scenario: Scenario) -> bool:
+def _restore(client: object, scenario: Scenario) -> list[str] | None:
+    """Écarts de remise, ou None si la relecture ne confirme pas l'état."""
     try:
-        _call(client, "restore", scenario.issues, scenario.pulls)
+        result = _call(client, "restore", scenario.issues, scenario.pulls)
     except RecetteUnavailable:
-        return False
+        return None
     except ForgeError:
-        return False
-    return True
-
-
-def _blocked(scenario: Scenario) -> list[str]:
-    """Arrêt avant toute lecture. Le cas illisible n'est pas noté."""
-    found: list[str] = []
-    for case_id, expected in scenario.cases:
-        if case_id == "refus" and expected != "refus":
-            found.append(case_id)
-        elif case_id == "plafonds" and expected != "plafond":
-            found.append(case_id)
-    return found
+        return None
+    if result == "tete":
+        return ["tete"]
+    return []
 
 
 def _ecarts(scenario: Scenario, seen: Seen) -> list[str]:
@@ -426,15 +422,50 @@ def _codes(value: object) -> tuple[str, ...] | None:
     return tuple(value)
 
 
+def _kept_labels(
+    current: tuple[str, ...],
+    desired: tuple[str, ...],
+    managed: frozenset[str],
+) -> tuple[str, ...]:
+    foreign = tuple(label for label in current if label not in managed)
+    added = tuple(label for label in desired if label not in foreign)
+    return foreign + added
+
+
+def _same_issue(
+    row: tuple[int, str, tuple[str, ...]] | None,
+    state: str,
+    labels: tuple[str, ...],
+) -> bool:
+    return row is not None and row[1] == state and set(row[2]) == set(labels)
+
+
 def _labels(value: object) -> tuple[str, ...] | None:
     if not isinstance(value, list) or not all(isinstance(item, str) and _LABEL.fullmatch(item) for item in value):
         return None
     return tuple(value)
 
 
-def _allowed(env: Mapping[str, str], owner: str, repo: str) -> bool:
+def _lock(env: Mapping[str, str], owner: str, repo: str) -> bool:
+    """Vrai si la recette peut lire. Prod et verrou manquant restent dehors."""
+    if _prod(env):
+        return False
     target = f"{owner}/{repo}"
-    if _NAME.fullmatch(target) is None or ALLOWED_REPOSITORIES_ENV not in env:
+    if _NAME.fullmatch(target) is None:
+        return False
+    named = env.get(_RECETTE)
+    if not isinstance(named, str) or named.strip() != target:
+        return False
+    return _listed(env, target)
+
+
+def _prod(env: Mapping[str, str]) -> bool:
+    raw = env.get(ENV_VAR, "")
+    return isinstance(raw, str) and raw.strip().casefold() == PROD
+
+
+def _listed(env: Mapping[str, str], target: str) -> bool:
+    if ALLOWED_REPOSITORIES_ENV not in env:
         return False
     raw = env.get(ALLOWED_REPOSITORIES_ENV)
     if not isinstance(raw, str) or raw.strip() == "":
@@ -575,30 +606,55 @@ class _GitHubView:
         except ForgeError:
             raise RecetteUnavailable() from None
 
-    def restore(self, issues: IssueSnap, pulls: PullSnap) -> None:
-        self._write_issues(issues, self._issues())
-        self._write_pulls(pulls, self._pulls())
+    def restore(self, issues: IssueSnap, pulls: PullSnap) -> str:
+        managed = frozenset(label for _number, _state, labels in issues for label in labels)
+        self._write_issues(issues, managed)
+        if self._heads_differ(pulls):
+            return "tete"
+        return "ok"
 
-    def _write_issues(self, desired: IssueSnap, current: IssueSnap) -> None:
-        known = {item[0]: item for item in current}
+    def _write_issues(self, desired: IssueSnap, managed: frozenset[str]) -> None:
         for number, state, labels in desired:
-            if known.get(number) == (number, state, labels):
+            current = self._issue_row(number)
+            target = _kept_labels(() if current is None else current[2], labels, managed)
+            if _same_issue(current, state, target):
                 continue
-            if not _confirmed(lambda: self._forge.write_issue(number, state, labels)):
+            if not _confirmed(lambda: self._forge.write_issue(number, state, target)):
+                raise RecetteUnavailable()
+            fresh = self._issue_row(number)
+            if not _same_issue(fresh, state, target):
                 raise RecetteUnavailable()
 
-    def _write_pulls(self, desired: PullSnap, current: PullSnap) -> None:
-        known = {item[0]: item for item in current}
+    def _heads_differ(self, desired: PullSnap) -> bool:
+        gap = False
         for number, state, head in desired:
-            if known.get(number) == (number, state, head):
-                continue
-            if not _confirmed(lambda: self._forge.write_pull(number, state, head)):
+            current = self._pull_row(number)
+            if current is None or current[1] != state:
+                if not _confirmed(lambda: self._forge.write_pull(number, state)):
+                    raise RecetteUnavailable()
+            fresh = self._pull_row(number)
+            if fresh is None or fresh[1] != state:
                 raise RecetteUnavailable()
+            if fresh[2] != head:
+                gap = True
+        return gap
+
+    def _issue_row(self, number: int) -> tuple[int, str, tuple[str, ...]] | None:
+        for row in self._issues():
+            if row[0] == number:
+                return row
+        return None
+
+    def _pull_row(self, number: int) -> tuple[int, str, str] | None:
+        for row in self._pulls():
+            if row[0] == number:
+                return row
+        return None
 
     def _issues(self) -> IssueSnap:
         rows: list[tuple[int, str, tuple[str, ...]]] = []
         for item in self._forge.list_issues(state="all"):
-            labels = tuple(label for label in item.labels if _LABEL.fullmatch(label))
+            labels = tuple(label for label in item.labels if isinstance(label, str) and label.strip())
             state = item.state if item.state in {"open", "closed"} else "open"
             rows.append((item.number, state, labels))
         return tuple(rows)
@@ -606,7 +662,6 @@ class _GitHubView:
     def _pulls(self) -> PullSnap:
         rows: list[tuple[int, str, str]] = []
         for item in self._forge.agent_pulls():
-            if sha_ok(item.sha):
-                state = "closed" if item.merged else "open"
-                rows.append((item.number, state, item.sha))
+            if sha_ok(item.sha) and item.state in {"open", "closed"}:
+                rows.append((item.number, item.state, item.sha))
         return tuple(rows)
