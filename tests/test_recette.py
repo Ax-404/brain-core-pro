@@ -9,8 +9,10 @@ import unittest
 from pathlib import Path
 
 from brain_core.depot import ALLOWED_REPOSITORIES_ENV
+from brain_core.forge.github import GitHubForge
 from brain_core.forge.ports import ForgeError
 from brain_core.recette import RecetteUnavailable, RecetteUnreadable, _GitHubView, main
+from brain_core.statut import CONTEXT
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,6 +63,18 @@ def _accepted_scenario() -> dict[str, object]:
     return body
 
 
+def _readable_scenario() -> dict[str, object]:
+    body = _scenario()
+    cases = body["cas"]
+    if isinstance(cases, list):
+        body["cas"] = [
+            {"id": "issue-illisible", "attendu": "lisible"} if item.get("id") == "issue-illisible" else item
+            for item in cases
+            if isinstance(item, dict)
+        ]
+    return body
+
+
 def _document_scenario() -> dict[str, object]:
     return {
         "nom": "passage",
@@ -91,7 +105,7 @@ class _Store:
         self.writes: list[tuple[object, ...]] = []
         self.issue_state = "closed"
         self.labels = ("refus",)
-        self.pull_merged = False
+        self.pulls = [_Pull(8, SHA_A, False)]
 
     def main_head(self) -> str:
         return SHA_A
@@ -109,20 +123,25 @@ class _Store:
         raise RecetteUnreadable()
 
     def agent_pulls(self) -> list[_Pull]:
-        return [_Pull(8, SHA_A, self.pull_merged)]
+        return self.pulls
 
     def read_comments(self, number: int) -> list[dict[str, str]]:
         del number
         return [{"body": "cycle"}, {"body": "Note secrete"}]
 
-    def write_issue(self, number: int, state: str, labels: tuple[str, ...]) -> None:
+    def write_issue(self, number: int, state: str, labels: tuple[str, ...]) -> str:
         self.writes.append(("issue", number, state, labels))
         self.issue_state = state
         self.labels = labels
+        return "ok"
 
-    def write_pull(self, number: int, state: str, head: str) -> None:
+    def write_pull(self, number: int, state: str, head: str) -> str:
         self.writes.append(("pull", number, state, head))
-        self.pull_merged = state == "closed"
+        for item in self.pulls:
+            if item.number == number:
+                item.sha = head
+                item.merged = state == "closed"
+        return "ok"
 
 
 class _Client:
@@ -191,6 +210,42 @@ class _Boom:
     def __getattr__(self, name: str) -> object:
         del name
         raise AssertionError(SECRET)
+
+
+class _Router:
+    def __init__(self) -> None:
+        self.patches: list[tuple[str, object]] = []
+
+    def __call__(self, request: object) -> object:
+        method = str(getattr(request, "method", ""))
+        path = str(getattr(request, "path", ""))
+        if method == "PATCH":
+            self.patches.append((path, getattr(request, "json_body", None)))
+            return {"status": 502, "body": SECRET}
+        if path.endswith("/commits/main"):
+            return {"sha": SHA_A}
+        if path.endswith("/comments"):
+            return [{"body": "cycle"}]
+        if path.endswith("/statuses"):
+            return [{"context": CONTEXT, "state": "success"}]
+        if path.endswith("/pulls"):
+            return [
+                {"number": 8, "merged": False, "head": {"ref": "mission/8", "sha": SHA_B}},
+                {"number": 9, "merged": False, "head": {"ref": "mission/9", "sha": SHA_B}},
+            ]
+        if path.endswith("/issues/4") or path.endswith("/issues"):
+            return _raw_issue() if path.endswith("/issues/4") else [_raw_issue()]
+        return {"status": 500, "body": SECRET}
+
+
+def _raw_issue() -> dict[str, object]:
+    return {
+        "number": 4,
+        "title": "sujet",
+        "state": "open",
+        "user": {"login": "alice"},
+        "labels": [{"name": "refus"}],
+    }
 
 
 class _Launch:
@@ -293,6 +348,35 @@ class TestRecette(unittest.TestCase):
         gap = self._invoke(other, accepted, extra=(), launch=None)
         self.assertEqual(gap, 1)
         self.assertEqual(self._payload(other)["ecarts"], ["refus"])
+
+    def test_a_pull_patch_writes_only_the_scenario_head(self) -> None:
+        store = _Store()
+        store.issue_state = "open"
+        store.pulls = [_Pull(8, SHA_B, False), _Pull(9, SHA_A, False)]
+        view = _GitHubView(store)
+        work = self._work()
+        code = self._invoke(work, view, extra=(), launch=None)
+        self.assertEqual(code, 0)
+        self.assertEqual(store.writes, [("pull", 8, "open", SHA_A)])
+        again = self._invoke(work, view, extra=(), launch=None)
+        self.assertEqual(again, 0)
+        self.assertEqual(len(store.writes), 1)
+
+    def test_an_http_error_on_restore_is_not_success(self) -> None:
+        transport = _Router()
+        forge = GitHubForge(owner=OWNER, repo=REPO, transport=transport, token="essai")
+        view = _GitHubView(forge)
+        work = self._work(_readable_scenario())
+        code = self._invoke(work, view, extra=(), launch=None)
+        text = (work / "recette-verdict.json").read_text(encoding="utf-8")
+        self.assertNotEqual(code, 0)
+        self.assertEqual(code, 2)
+        self.assertEqual(len(transport.patches), 3)
+        paths = {path for path, _body in transport.patches}
+        self.assertEqual(paths, {f"/repos/{OWNER}/{REPO}/pulls/8"})
+        expected = {"state": "open", "head": SHA_A}
+        self.assertEqual([body for _path, body in transport.patches], [expected, expected, expected])
+        self.assertNotIn(SECRET, text)
 
     def test_the_document_scenario_is_accepted(self) -> None:
         work = self._work(_document_scenario())

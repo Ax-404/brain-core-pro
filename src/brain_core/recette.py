@@ -210,6 +210,20 @@ def _launch(executor: object | None, enabled: bool) -> bool:
     return True
 
 
+def _confirmed(call: Callable[[], object]) -> bool:
+    """Trois essais. Seul ``ok`` confirme la remise."""
+    for _attempt in range(_ATTEMPTS):
+        try:
+            result = call()
+        except RecetteUnavailable:
+            continue
+        except ForgeError:
+            continue
+        if result == "ok":
+            return True
+    return False
+
+
 def _restore(client: object, scenario: Scenario) -> bool:
     try:
         _call(client, "restore", scenario.issues, scenario.pulls)
@@ -570,14 +584,16 @@ class _GitHubView:
         for number, state, labels in desired:
             if known.get(number) == (number, state, labels):
                 continue
-            self._forge.write_issue(number, state, labels)
+            if not _confirmed(lambda: self._forge.write_issue(number, state, labels)):
+                raise RecetteUnavailable()
 
     def _write_pulls(self, desired: PullSnap, current: PullSnap) -> None:
         known = {item[0]: item for item in current}
         for number, state, head in desired:
             if known.get(number) == (number, state, head):
                 continue
-            self._forge.write_pull(number, state, head)
+            if not _confirmed(lambda: self._forge.write_pull(number, state, head)):
+                raise RecetteUnavailable()
 
     def _issues(self) -> IssueSnap:
         rows: list[tuple[int, str, tuple[str, ...]]] = []
