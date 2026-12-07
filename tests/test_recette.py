@@ -295,7 +295,7 @@ class _BriefTransport:
     def __call__(self, request: object) -> object:
         path = str(getattr(request, "path", ""))
         if self.fail == "list" and path.endswith("/issues"):
-            return [{"status": 500, "body": SECRET}]
+            return {"status": 500, "body": SECRET}
         if self.fail == "issue" and "/issues/" in path and not path.endswith("/comments"):
             return {"status": 500, "body": SECRET}
         if path.endswith("/commits/main"):
@@ -503,6 +503,8 @@ class TestRecette(unittest.TestCase):
         failed = self._invoke(other, _GitHubView(opened), extra=(), launch=None)
         failed_text = (other / "recette-verdict.json").read_text(encoding="utf-8")
         self.assertEqual(failed, 2)
+        self.assertEqual(self._payload(other)["ecarts"], ["indetermine"])
+        self.assertNotIn("illisible", failed_text)
         self.assertNotIn(SECRET, failed_text)
 
     def test_an_authorized_refusal_is_read_from_the_produced_decision(self) -> None:

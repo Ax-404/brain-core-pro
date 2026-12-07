@@ -702,6 +702,8 @@ def _retry[T](call: Callable[[], T]) -> T | None:
             continue
         except ForgeError:
             continue
+        except AttributeError:
+            continue
     return None
 
 
@@ -1089,6 +1091,8 @@ class _GitHubView:
         try:
             rows = self._forge.list_issues(state="all")
         except ForgeError:
+            raise RecetteUnavailable() from None
+        except AttributeError:
             raise RecetteUnavailable() from None
         return any(
             _brief_gap(getattr(item, "labels", ()), getattr(item, "body", None)) for item in rows
