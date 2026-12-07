@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import unittest
 from datetime import datetime, timezone
@@ -121,6 +122,30 @@ class TestEnvironmentDecision(unittest.TestCase):
             ("refused", "promotion_incomplete", "staging", False),
         )
         self.assertEqual((same.decision, same.reason, same.persist), ("unchanged", "unchanged", False))
+
+    def test_recipe_stays_required_without_bypass(self) -> None:
+        self.assertIn("recette_ok", CODES)
+        self.assertEqual(tuple(inspect.signature(decide).parameters), ("current", "requested", "codes"))
+        self.assertEqual(
+            tuple(inspect.signature(apply).parameters),
+            ("store", "repository", "requested", "codes", "now"),
+        )
+        absent = CODES - {"recette_ok"}
+        refused = decide("staging", "prod", absent)
+        self.assertEqual(
+            (refused.decision, refused.reason, refused.persist, refused.deploys),
+            ("refused", "promotion_incomplete", False, False),
+        )
+        disguised = decide("staging", "prod", absent | {"dispense", "success"})
+        self.assertEqual(
+            (disguised.decision, disguised.reason, disguised.persist),
+            ("refused", "promotion_incomplete", False),
+        )
+        with self.assertRaises(TypeError):
+            decide("staging", "prod", absent, **{"dispense": True})
+        accepted = decide("staging", "prod", CODES)
+        self.assertEqual((accepted.decision, accepted.reason, accepted.persist), ("accepted", "promotion", True))
+        self.assertIs(accepted.deploys, False)
 
 
 class TestEnvironmentStore(unittest.TestCase):
