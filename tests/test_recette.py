@@ -10,7 +10,7 @@ from pathlib import Path
 
 from brain_core.depot import ALLOWED_REPOSITORIES_ENV
 from brain_core.forge.ports import ForgeError
-from brain_core.recette import RecetteUnavailable, RecetteUnreadable, main
+from brain_core.recette import RecetteUnavailable, RecetteUnreadable, _GitHubView, main
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,7 +37,7 @@ def _scenario() -> dict[str, object]:
         "version": 1,
         "nom": "passage",
         "depart": {
-            "issues": [{"number": 4, "state": "open", "labels": []}],
+            "issues": [{"number": 4, "state": "open", "labels": ["refus"]}],
             "pulls": [{"number": 8, "state": "open", "head": SHA_A}],
         },
         "attentes": {
@@ -51,6 +51,78 @@ def _scenario() -> dict[str, object]:
             {"id": "issue-illisible", "attendu": "illisible"},
         ],
     }
+
+
+def _accepted_scenario() -> dict[str, object]:
+    body = _scenario()
+    attentes = body["attentes"]
+    if isinstance(attentes, dict):
+        attentes["decisions"] = ["accepte"]
+    return body
+
+
+def _document_scenario() -> dict[str, object]:
+    return {
+        "nom": "passage",
+        "cas": [
+            {"id": "refus", "attendu": "refus"},
+            {"id": "plafonds", "attendu": "plafond"},
+            {"id": "issue-illisible", "attendu": "illisible"},
+        ],
+    }
+
+
+class _Issue:
+    def __init__(self, number: int, state: str, labels: tuple[str, ...]) -> None:
+        self.number = number
+        self.state = state
+        self.labels = labels
+
+
+class _Pull:
+    def __init__(self, number: int, sha: str, merged: bool) -> None:
+        self.number = number
+        self.sha = sha
+        self.merged = merged
+
+
+class _Store:
+    def __init__(self) -> None:
+        self.writes: list[tuple[object, ...]] = []
+        self.issue_state = "closed"
+        self.labels = ("refus",)
+        self.pull_merged = False
+
+    def main_head(self) -> str:
+        return SHA_A
+
+    def current_status(self, sha: str) -> str:
+        del sha
+        return "success"
+
+    def list_issues(self, *, state: str = "open") -> list[_Issue]:
+        del state
+        return [_Issue(4, self.issue_state, self.labels)]
+
+    def get_issue(self, number: int) -> None:
+        del number
+        raise RecetteUnreadable()
+
+    def agent_pulls(self) -> list[_Pull]:
+        return [_Pull(8, SHA_A, self.pull_merged)]
+
+    def read_comments(self, number: int) -> list[dict[str, str]]:
+        del number
+        return [{"body": "cycle"}, {"body": "Note secrete"}]
+
+    def write_issue(self, number: int, state: str, labels: tuple[str, ...]) -> None:
+        self.writes.append(("issue", number, state, labels))
+        self.issue_state = state
+        self.labels = labels
+
+    def write_pull(self, number: int, state: str, head: str) -> None:
+        self.writes.append(("pull", number, state, head))
+        self.pull_merged = state == "closed"
 
 
 class _Client:
@@ -132,7 +204,6 @@ class _Launch:
 class TestRecette(unittest.TestCase):
     def test_a_matching_run_writes_the_verdict_and_restores_once(self) -> None:
         client = _Client()
-        client.secret_error = True
         client.live_issues = ((4, "closed", ()),)
         work = self._work()
         launch = _Launch()
@@ -165,11 +236,14 @@ class TestRecette(unittest.TestCase):
                     client_factory=self._factory,
                 )
                 payload = self._payload(work)
-                self.assertEqual(code, 1)
-                self.assertEqual(payload["ecarts"], ["issue-illisible"])
+                text = json.dumps(payload)
+                self.assertEqual(code, 0)
+                self.assertEqual(payload["ecarts"], [])
                 self.assertEqual(payload["sha"], "")
-                self.assertNotIn(SECRET, json.dumps(payload))
-                self.assertNotIn(OWNER, json.dumps(payload))
+                self.assertNotIn("lisible", text)
+                self.assertNotIn("issue-illisible", text)
+                self.assertNotIn(SECRET, text)
+                self.assertNotIn(OWNER, text)
 
     def test_the_ceiling_holds_until_the_flag(self) -> None:
         held = _Launch()
@@ -183,6 +257,48 @@ class TestRecette(unittest.TestCase):
         self.assertEqual(flagged, 1)
         self.assertEqual(launched.calls, 1)
         self.assertEqual(self._payload(other)["ecarts"], ["plafonds"])
+
+    def test_a_forge_error_on_an_issue_is_not_success(self) -> None:
+        client = _Client()
+        client.secret_error = True
+        work = self._work()
+        code = self._invoke(work, client, extra=(), launch=None)
+        text = (work / "recette-verdict.json").read_text(encoding="utf-8")
+        self.assertEqual(code, 2)
+        self.assertNotEqual(code, 0)
+        self.assertEqual(client.calls.count("issue"), 3)
+        self.assertNotIn("restore", client.calls)
+        self.assertNotIn(SECRET, text)
+        self.assertNotIn("illisible", text)
+
+    def test_an_authorized_refusal_is_read_from_the_produced_decision(self) -> None:
+        store = _Store()
+        view = _GitHubView(store)
+        work = self._work()
+        code = self._invoke(work, view, extra=(), launch=None)
+        text = (work / "recette-verdict.json").read_text(encoding="utf-8")
+        self.assertEqual(code, 0)
+        self.assertEqual(self._payload(work)["ecarts"], [])
+        self.assertEqual(len(store.writes), 1)
+        self.assertEqual(store.writes[0][0], "issue")
+        self.assertNotIn("accepte", text)
+        self.assertNotIn(SECRET, text)
+        self.assertNotIn("Note secrete", text)
+        again = self._invoke(work, view, extra=(), launch=None)
+        self.assertEqual(again, 0)
+        self.assertEqual(len(store.writes), 1)
+        accepted = _Client()
+        accepted.decision_codes = ("accepte",)
+        other = self._work(_accepted_scenario())
+        gap = self._invoke(other, accepted, extra=(), launch=None)
+        self.assertEqual(gap, 1)
+        self.assertEqual(self._payload(other)["ecarts"], ["refus"])
+
+    def test_the_document_scenario_is_accepted(self) -> None:
+        work = self._work(_document_scenario())
+        code = self._invoke(work, _Client(), extra=(), launch=None)
+        self.assertNotEqual(code, 2)
+        self.assertNotIn("scenario", self._payload(work)["ecarts"])
 
     def test_a_readable_issue_is_a_gap(self) -> None:
         client = _Client()
@@ -278,7 +394,7 @@ class TestRecette(unittest.TestCase):
     def _invoke(
         self,
         work: Path,
-        client: _Client,
+        client: object,
         *,
         extra: tuple[str, ...],
         launch: _Launch | None,

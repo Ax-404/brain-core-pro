@@ -475,6 +475,26 @@ class GitHubForge:
                 return state
         return None
 
+    def write_issue(self, number: int, state: str, labels: tuple[str, ...]) -> None:
+        """Remet l'état et les étiquettes. Second appel identique, même effet."""
+        if number < 1 or state not in {"open", "closed"}:
+            raise ForgeError("La remise de l'issue est impossible.")
+        self._request(
+            method="PATCH",
+            path=f"/repos/{self._owner}/{self._repo}/issues/{number}",
+            json_body={"state": state, "labels": list(labels)},
+        )
+
+    def write_pull(self, number: int, state: str, head: str) -> None:
+        """Remet l'état de la demande quand la tête est un SHA connu."""
+        if number < 1 or state not in {"open", "closed"} or not sha_ok(head):
+            raise ForgeError("La remise de la demande est impossible.")
+        self._request(
+            method="PATCH",
+            path=f"/repos/{self._owner}/{self._repo}/pulls/{number}",
+            json_body={"state": state},
+        )
+
     def put_status(self, sha: str, state: str) -> str:
         """Pose le contexte. Rend ok, permission ou unavailable."""
         if not sha_ok(sha) or state not in {"success", "failure"}:

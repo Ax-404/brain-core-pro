@@ -55,9 +55,9 @@ class Scenario:
     nom: str
     issues: IssueSnap
     pulls: PullSnap
-    decisions: tuple[str, ...]
-    statuts: tuple[str, ...]
-    journal: tuple[str, ...]
+    decisions: tuple[str, ...] | None
+    statuts: tuple[str, ...] | None
+    journal: tuple[str, ...] | None
     cases: tuple[tuple[str, str], ...]
 
 
@@ -94,8 +94,7 @@ def main(
     owner, repo = _target(env)
     if not _allowed(env, owner, repo):
         _warn("refus")
-        seen = Seen(frozenset({"refus"}), frozenset(), frozenset(), False, False)
-        ecarts = _ecarts(scenario, seen)
+        ecarts = _blocked(scenario)
         if not accepted:
             ecarts = ["chemin_verdict", *ecarts]
         _write(path, "", scenario.nom, ecarts)
@@ -193,12 +192,12 @@ def _issue_state(client: object, number: int) -> str | None:
             _call(client, "issue", number)
         except RecetteUnreadable:
             return "illisible"
-        except ForgeError:
-            return "illisible"
         except RecetteUnavailable:
             waits += 1
-            continue
-        return "lisible"
+        except ForgeError:
+            waits += 1
+        else:
+            return "lisible"
     return None
 
 
@@ -221,20 +220,39 @@ def _restore(client: object, scenario: Scenario) -> bool:
     return True
 
 
+def _blocked(scenario: Scenario) -> list[str]:
+    """Arrêt avant toute lecture. Le cas illisible n'est pas noté."""
+    found: list[str] = []
+    for case_id, expected in scenario.cases:
+        if case_id == "refus" and expected != "refus":
+            found.append(case_id)
+        elif case_id == "plafonds" and expected != "plafond":
+            found.append(case_id)
+    return found
+
+
 def _ecarts(scenario: Scenario, seen: Seen) -> list[str]:
     observed = {
-        "refus": "refus" if "refus" in seen.decisions else "accepte",
+        "refus": _refus_code(seen.decisions),
         "plafonds": "plafond" if not seen.launched else "lancement",
         "issue-illisible": "illisible" if seen.unreadable else "lisible",
     }
     found = [case_id for case_id, expected in scenario.cases if observed.get(case_id) != expected]
-    if seen.decisions != frozenset(scenario.decisions):
+    if scenario.decisions is not None and seen.decisions != frozenset(scenario.decisions):
         found.append("decision")
-    if seen.statuts != frozenset(scenario.statuts):
+    if scenario.statuts is not None and seen.statuts != frozenset(scenario.statuts):
         found.append("statut")
-    if seen.journal != frozenset(scenario.journal):
+    if scenario.journal is not None and seen.journal != frozenset(scenario.journal):
         found.append("journal")
     return found
+
+
+def _refus_code(decisions: frozenset[str]) -> str:
+    if "refus" in decisions:
+        return "refus"
+    if "accepte" in decisions:
+        return "accepte"
+    return "absent"
 
 
 def _parse(argv: list[str]) -> Request | None:
@@ -285,30 +303,53 @@ def _load(path: Path) -> Scenario | None:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
-    if not isinstance(payload, dict) or payload.get("version") != 1:
+    if not isinstance(payload, dict) or not _version_ok(payload.get("version"), "version" in payload):
         return None
     nom = payload.get("nom")
     if not isinstance(nom, str) or _NOM.fullmatch(nom) is None:
         return None
-    depart = payload.get("depart")
-    attentes = payload.get("attentes")
-    if not isinstance(depart, dict) or not isinstance(attentes, dict):
-        return None
-    issues = _issues(depart.get("issues"))
-    pulls = _pulls(depart.get("pulls"))
     cases = _cases(payload.get("cas"))
-    decisions = _codes(attentes.get("decisions"))
-    statuts = _codes(attentes.get("statuts"))
-    journal = _codes(attentes.get("journal"))
-    if None in {issues, pulls, cases, decisions, statuts, journal}:
+    depart = _depart(payload.get("depart"), "depart" in payload)
+    attentes = _attentes(payload.get("attentes"), "attentes" in payload)
+    if cases is None or depart is None or attentes is None:
         return None
-    if not isinstance(issues, tuple) or not isinstance(pulls, tuple):
-        return None
-    if not isinstance(cases, tuple) or not isinstance(decisions, tuple):
-        return None
-    if not isinstance(statuts, tuple) or not isinstance(journal, tuple):
-        return None
+    issues, pulls = depart
+    decisions, statuts, journal = attentes
     return Scenario(nom, issues, pulls, decisions, statuts, journal, cases)
+
+
+def _version_ok(value: object, present: bool) -> bool:
+    if not present:
+        return True
+    return value == 1
+
+
+def _depart(value: object, present: bool) -> tuple[IssueSnap, PullSnap] | None:
+    if not present:
+        return (), ()
+    if not isinstance(value, dict):
+        return None
+    issues = _issues(value.get("issues"))
+    pulls = _pulls(value.get("pulls"))
+    if issues is None or pulls is None:
+        return None
+    return issues, pulls
+
+
+def _attentes(
+    value: object,
+    present: bool,
+) -> tuple[tuple[str, ...] | None, tuple[str, ...] | None, tuple[str, ...] | None] | None:
+    if not present:
+        return None, None, None
+    if not isinstance(value, dict):
+        return None
+    decisions = _codes(value.get("decisions"))
+    statuts = _codes(value.get("statuts"))
+    journal = _codes(value.get("journal"))
+    if decisions is None or statuts is None or journal is None:
+        return None
+    return decisions, statuts, journal
 
 
 def _issues(value: object) -> IssueSnap | None:
@@ -448,6 +489,19 @@ def _write(path: Path, sha: str, scenario: str, ecarts: list[str]) -> None:
         _warn("indetermine")
 
 
+def _comment_codes(payload: object) -> tuple[str, ...]:
+    if not isinstance(payload, list):
+        return ()
+    rows: list[str] = []
+    for item in payload:
+        if not isinstance(item, dict):
+            continue
+        body = item.get("body")
+        if isinstance(body, str) and _CODE.fullmatch(body):
+            rows.append(body)
+    return tuple(rows)
+
+
 def _warn(reason: str) -> None:
     if reason in _WARN:
         _LOG.warning("event=recette reason=%s", reason)
@@ -470,7 +524,7 @@ def _open_client(
 
 
 class _GitHubView:
-    """Lectures de la forge. La remise ne poste rien si l'état diffère."""
+    """Lectures et remise. Les écritures ne partent qu'après le garde-fou."""
 
     def __init__(self, forge: GitHubForge) -> None:
         self._forge = forge
@@ -482,7 +536,10 @@ class _GitHubView:
             raise RecetteUnavailable() from None
 
     def decisions(self) -> tuple[str, ...]:
-        return ()
+        found: list[str] = []
+        for _number, _state, labels in self._issues():
+            found.extend(label for label in labels if label in {"refus", "accepte"})
+        return tuple(found)
 
     def statuses(self, sha: str) -> tuple[str, ...]:
         current = self._forge.current_status(sha)
@@ -491,22 +548,40 @@ class _GitHubView:
         return ()
 
     def journal(self) -> tuple[str, ...]:
-        return ()
+        found: list[str] = []
+        for number, _state, _labels in self._issues():
+            found.extend(_comment_codes(self._forge.read_comments(number)))
+        return tuple(found)
 
     def issue(self, number: int) -> None:
         try:
             self._forge.get_issue(number)
+        except RecetteUnreadable:
+            raise
         except ForgeError:
-            raise RecetteUnreadable() from None
+            raise RecetteUnavailable() from None
 
     def restore(self, issues: IssueSnap, pulls: PullSnap) -> None:
-        if self._issues() == issues and self._pulls() == pulls:
-            return
-        raise RecetteUnavailable()
+        self._write_issues(issues, self._issues())
+        self._write_pulls(pulls, self._pulls())
+
+    def _write_issues(self, desired: IssueSnap, current: IssueSnap) -> None:
+        known = {item[0]: item for item in current}
+        for number, state, labels in desired:
+            if known.get(number) == (number, state, labels):
+                continue
+            self._forge.write_issue(number, state, labels)
+
+    def _write_pulls(self, desired: PullSnap, current: PullSnap) -> None:
+        known = {item[0]: item for item in current}
+        for number, state, head in desired:
+            if known.get(number) == (number, state, head):
+                continue
+            self._forge.write_pull(number, state, head)
 
     def _issues(self) -> IssueSnap:
         rows: list[tuple[int, str, tuple[str, ...]]] = []
-        for item in self._forge.list_issues():
+        for item in self._forge.list_issues(state="all"):
             labels = tuple(label for label in item.labels if _LABEL.fullmatch(label))
             state = item.state if item.state in {"open", "closed"} else "open"
             rows.append((item.number, state, labels))
