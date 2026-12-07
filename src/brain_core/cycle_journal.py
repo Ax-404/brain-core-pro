@@ -17,7 +17,7 @@ from brain_core.contracts.mission import MissionStatus
 from brain_core.garde import GuardNote
 from brain_core.lecture.reader import CycleReading, QualifiedIssue
 from brain_core.orchestrateur.tick import TickResult
-from brain_core.statut import CONTEXT, StatusDecision
+from brain_core.statut import CONTEXT, StatusDecision, sha_ok
 
 _LOG = logging.getLogger("brain_core.cycle_journal")
 _REASON = {
@@ -112,12 +112,14 @@ def _status_line(
         "ts": stamp,
         "cycle": cycle_id,
         "repository": repo,
-        "pull": item.pull,
-        "sha": item.sha,
         "decision": item.decision,
         "reason": item.reason,
         "context": CONTEXT,
     }
+    if item.pull > 0:
+        payload["pull"] = item.pull
+    if sha_ok(item.sha):
+        payload["sha"] = item.sha
     if item.issue is not None:
         payload["issue"] = item.issue
     return payload

@@ -16,6 +16,7 @@ from brain_core.statut import (
     ForeignCheck,
     closure_of,
     publish,
+    publish_main,
 )
 
 
@@ -91,6 +92,24 @@ class _Store:
         return None
 
 
+class _Main(_Port):
+    def __init__(self) -> None:
+        super().__init__()
+        self.heads: list[str] = []
+        self.checked: list[str] = []
+
+    def main_head(self) -> str:
+        if not self.heads:
+            raise ForgeError(TOKEN)
+        if len(self.heads) == 1:
+            return self.heads[0]
+        return self.heads.pop(0)
+
+    def foreign_checks(self, sha: str) -> tuple[ForeignCheck, ...]:
+        self.checked.append(sha)
+        return super().foreign_checks(sha)
+
+
 class _Forge(_Port):
     def __init__(self, rounds: list[list[ForgeIssue]]) -> None:
         super().__init__()
@@ -109,6 +128,15 @@ class _Forge(_Port):
             if issue.number == number:
                 return issue
         raise ForgeError("absente")
+
+
+class _MainForge(_Forge):
+    def __init__(self, rounds: list[list[ForgeIssue]], sha: str) -> None:
+        super().__init__(rounds)
+        self._sha = sha
+
+    def main_head(self) -> str:
+        return self._sha
 
 
 def _issue(number: int, labels: tuple[str, ...]) -> ForgeIssue:
@@ -206,6 +234,106 @@ class _Transport:
         if not self.answers:
             return {"status": 500, "body": TOKEN}
         return self.answers.pop(0)
+
+
+class TestMainHead(unittest.TestCase):
+    def test_posts_success_on_main_and_stays_idempotent(self) -> None:
+        port = _Main()
+        port.heads = [SHA_A]
+        port.checks = {SHA_A: (ForeignCheck("test", "success"),)}
+        with self.assertNoLogs("brain_core.statut", level="WARNING"):
+            first = publish_main(port)
+            second = publish_main(port)
+        self.assertEqual(
+            [(item.decision, item.reason, item.sha, item.pull) for item in first],
+            [("pose", "success", SHA_A, 0)],
+        )
+        self.assertEqual(second[0].reason, "idempotent")
+        self.assertEqual(port.puts, [(SHA_A, "success")])
+        self.assertEqual(port.checked, [SHA_A, SHA_A])
+
+    def test_a_moving_main_keeps_the_checked_sha(self) -> None:
+        port = _Main()
+        port.heads = [SHA_A, SHA_B]
+        port.checks = {SHA_A: (ForeignCheck("test", "success"),), SHA_B: (ForeignCheck("test", "failure"),)}
+        with self.assertLogs("brain_core.statut", level="WARNING") as captured:
+            decision = publish_main(port)
+        self.assertEqual(decision[0].sha, SHA_A)
+        self.assertEqual(decision[0].reason, "success")
+        self.assertEqual(port.puts, [(SHA_A, "success")])
+        self.assertEqual(port.checked, [SHA_A])
+        self.assertIn("advanced", captured.output[0])
+        self.assertNotIn(SHA_B, " ".join(captured.output))
+        self.assertNotIn(TOKEN, " ".join(captured.output))
+
+    def test_failed_checks_post_failure(self) -> None:
+        port = _Main()
+        port.heads = [SHA_A]
+        port.checks = {SHA_A: (ForeignCheck("test", "failure"),)}
+        decision = publish_main(port)
+        self.assertEqual((decision[0].decision, decision[0].reason), ("echec", "failure"))
+        self.assertEqual(port.puts, [(SHA_A, "failure")])
+
+    def test_permission_and_server_errors_do_not_crash(self) -> None:
+        refused = _Main()
+        refused.heads = [SHA_A]
+        refused.checks = {SHA_A: (ForeignCheck("test", "success"),)}
+        refused.answers = ["permission"]
+        with self.assertLogs("brain_core.statut", level="WARNING") as captured:
+            decision = publish_main(refused)
+        self.assertEqual((decision[0].decision, decision[0].reason), ("refus", "permission"))
+        self.assertEqual(refused.puts, [(SHA_A, "success")])
+        self.assertIn("permission", captured.output[0])
+        self.assertNotIn(TOKEN, " ".join(captured.output))
+        server = _Main()
+        server.heads = [SHA_A]
+        server.checks = {SHA_A: (ForeignCheck("test", "success"),)}
+        server.answers = ["unavailable", "unavailable", "unavailable"]
+        with self.assertLogs("brain_core.statut", level="WARNING") as captured:
+            exhausted = publish_main(server)
+        self.assertEqual((exhausted[0].decision, exhausted[0].reason), ("echec", "retry"))
+        self.assertEqual(len(server.puts), 3)
+        self.assertIn("retry", captured.output[0])
+        self.assertNotIn(TOKEN, " ".join(captured.output))
+
+    def test_unreadable_head_is_logged_without_the_error_text(self) -> None:
+        port = _Main()
+        with self.assertLogs("brain_core.statut", level="WARNING") as captured:
+            decision = publish_main(port)
+        self.assertEqual(decision[0].reason, "unavailable")
+        self.assertEqual(port.puts, [])
+        self.assertNotIn(TOKEN, " ".join(captured.output))
+
+    def test_pull_posting_does_not_follow_main(self) -> None:
+        port = _Main()
+        port.heads = [SHA_B]
+        port.pulls = (_pull(7, SHA_A, head="mission/2"),)
+        port.checks = {SHA_A: (ForeignCheck("test", "success"),)}
+        decisions = publish(port)
+        self.assertEqual([(item.sha, item.reason) for item in decisions], [(SHA_A, "success")])
+        self.assertEqual(port.puts, [(SHA_A, "success")])
+
+    def test_github_client_posts_the_checked_main_sha(self) -> None:
+        transport = _Transport(
+            [
+                {"sha": SHA_A, "html_url": URL},
+                {"check_runs": [{"name": "test", "status": "completed", "conclusion": "success"}]},
+                {"sha": SHA_B},
+                [],
+                {"state": "success", "context": CONTEXT, "description": "controles_passes"},
+            ]
+        )
+        forge = GitHubForge(owner="example.invalid", repo="projet", transport=transport, token=TOKEN)
+        with self.assertLogs("brain_core.statut", level="WARNING") as captured:
+            decision = publish_main(forge)
+        self.assertEqual((decision[0].sha, decision[0].reason), (SHA_A, "success"))
+        posts = [call for call in transport.calls if call[0] == "POST"]
+        self.assertEqual(len(posts), 1)
+        self.assertEqual(posts[0][1], f"/repos/example.invalid/projet/statuses/{SHA_A}")
+        self.assertEqual(posts[0][2], {"state": "success", "context": CONTEXT, "description": "controles_passes"})
+        self.assertNotIn(SHA_B, posts[0][1])
+        self.assertNotIn(URL, " ".join(captured.output))
+        self.assertNotIn(TOKEN, " ".join(captured.output))
 
 
 class TestGitHubClient(unittest.TestCase):
@@ -310,6 +438,22 @@ class TestLoopClosure(unittest.TestCase):
         self.assertIsNone(result.ticks[0].phase)
         self.assertEqual(forge.puts, [])
         self.assertEqual(closure_of(forge), {2: "verified"})
+
+    def test_the_cycle_records_the_checked_main_sha(self) -> None:
+        forge = _MainForge(
+            [[_issue(2, (MISSION_GO_LABEL,))], [_issue(1, (STOP_LABEL,))]],
+            SHA_A,
+        )
+        forge.checks = {SHA_A: (ForeignCheck("test", "success"),)}
+        with self.assertLogs("brain_core.cycle_journal", level="INFO") as captured:
+            self._run(forge)
+        status = next(row for row in _lines(captured) if row.get("kind") == "status" and row.get("sha") == SHA_A)
+        self.assertEqual((status["decision"], status["reason"], status["context"]), ("pose", "success", CONTEXT))
+        self.assertNotIn("pull", status)
+        self.assertEqual(forge.puts, [(SHA_A, "success")])
+        text = "\n".join(captured.output)
+        self.assertNotIn(TOKEN, text)
+        self.assertNotIn(URL, text)
 
     def _run(self, forge: _Forge) -> object:
         return run(

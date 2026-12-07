@@ -165,18 +165,18 @@ class TestInstallationToken(unittest.TestCase):
 
         def worker() -> None:
             ready.wait()
-            with patch("brain_core.forge.app_token.utc_now", return_value=WHEN):
-                result = forge.put_status(SHA, "success")
+            result = forge.put_status(SHA, "success")
             with guard:
                 found.append(result)
 
         first = threading.Thread(target=worker)
         second = threading.Thread(target=worker)
-        first.start()
-        second.start()
-        gate.set()
-        first.join()
-        second.join()
+        with patch("brain_core.forge.app_token.utc_now", return_value=WHEN):
+            first.start()
+            second.start()
+            gate.set()
+            first.join()
+            second.join()
         exchanges = [call for call in script.calls if call.path.endswith("/access_tokens")]
         self.assertEqual(len(exchanges), 1)
         self.assertEqual(sorted(found), ["ok", "ok"])

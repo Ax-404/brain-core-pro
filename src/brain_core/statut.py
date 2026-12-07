@@ -1,11 +1,13 @@
-"""Statut brain-pro-ci/verification sur la tête d'une demande de l'agent.
+"""Statut brain-pro-ci/verification sur une demande d'agent et sur main.
 
 Le contexte est fixe. Rien n'est posé tant que les autres contrôles ne sont
 pas terminés. Une demande fusionnée, ou déjà réussie, ne relance pas l'issue.
+La tête de main marquée est celle qui a été contrôlée.
 """
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -13,6 +15,8 @@ from dataclasses import dataclass
 from brain_core.forge.ports import ForgeError
 
 CONTEXT = "brain-pro-ci/verification"
+_LOG = logging.getLogger("brain_core.statut")
+_ERROR_REASONS = frozenset({"permission", "retry", "unavailable"})
 _ATTEMPTS = 3
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 _MISSION = re.compile(r"^mission/([1-9][0-9]*)$")
@@ -67,6 +71,29 @@ def publish(forge: object) -> tuple[StatusDecision, ...]:
     if not _is_port(forge):
         return ()
     return tuple(_one(forge, pull) for pull in _pulls(forge))
+
+
+def publish_main(forge: object) -> tuple[StatusDecision, ...]:
+    """Pose le même statut sur le SHA de main qui vient d'être contrôlé."""
+    if not _is_port(forge) or not callable(getattr(forge, "main_head", None)):
+        return ()
+    try:
+        sha = _read_main(forge)
+    except ForgeError:
+        _warn("unavailable")
+        return (_tip("", "echec", "unavailable"),)
+    try:
+        verdict = _verdict(_checks(forge, sha))
+    except ForgeError:
+        _warn("unavailable")
+        return (_tip(sha, "echec", "unavailable"),)
+    if verdict == "pending":
+        return (_tip(sha, "attente", "pending"),)
+    _notice(forge, sha)
+    posted = _post(forge, AgentPull(0, sha, "main", False), None, verdict)
+    if posted.reason in _ERROR_REASONS:
+        _warn(posted.reason)
+    return (posted,)
 
 
 def _pulls(forge: object) -> tuple[AgentPull, ...]:
@@ -177,6 +204,32 @@ def _decision(pull: AgentPull, issue: int | None, decision: str, reason: str) ->
         decision=decision,
         reason=reason,
     )
+
+
+def _read_main(forge: object) -> str:
+    found = _call(forge, "main_head")
+    if isinstance(found, str) and sha_ok(found):
+        return found
+    raise ForgeError("La tête de main est illisible.")
+
+
+def _notice(forge: object, sha: str) -> None:
+    """Relit la tête sans jamais remplacer le SHA déjà contrôlé."""
+    try:
+        latest = _read_main(forge)
+    except ForgeError:
+        _warn("unavailable")
+        return
+    if latest != sha:
+        _warn("advanced")
+
+
+def _tip(sha: str, decision: str, reason: str) -> StatusDecision:
+    return StatusDecision(pull=0, issue=None, sha=sha, decision=decision, reason=reason)
+
+
+def _warn(reason: str) -> None:
+    _LOG.warning("event=statut reason=%s", reason)
 
 
 def _is_port(forge: object) -> bool:

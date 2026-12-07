@@ -418,6 +418,19 @@ class GitHubForge:
             state=str(payload.get("state") or "open"),
         )
 
+    def main_head(self) -> str:
+        """SHA de la branche main au moment de cet appel."""
+        payload = self._request(
+            method="GET",
+            path=f"/repos/{self._owner}/{self._repo}/commits/main",
+        )
+        if not isinstance(payload, dict) or type(payload.get("status")) is int:
+            raise ForgeError("La tête de main est illisible.")
+        sha = payload.get("sha")
+        if not isinstance(sha, str) or not sha_ok(sha):
+            raise ForgeError("La tête de main est illisible.")
+        return sha
+
     def agent_pulls(self) -> tuple[AgentPull, ...]:
         """Demandes d'agent, sans titre ni corps."""
         payload = self._request(
