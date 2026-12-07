@@ -1,0 +1,303 @@
+"""Recette : faux client, verdict, et refus avant toute modification."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from brain_core.depot import ALLOWED_REPOSITORIES_ENV
+from brain_core.forge.ports import ForgeError
+from brain_core.recette import RecetteUnavailable, RecetteUnreadable, main
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SHA_A = "a" * 40
+SHA_B = "b" * 40
+SECRET = "jeton-factice"
+OWNER = "alpha"
+REPO = "beta"
+
+
+def _env(*, allowed: bool = True, prod: bool = False) -> dict[str, str]:
+    values = {
+        "BRAIN_GITHUB_OWNER": OWNER,
+        "BRAIN_GITHUB_REPOSITORY": REPO,
+        "BRAIN_PROJECT_ENV": "prod" if prod else "staging",
+    }
+    if allowed:
+        values[ALLOWED_REPOSITORIES_ENV] = f"{OWNER}/{REPO}"
+    return values
+
+
+def _scenario() -> dict[str, object]:
+    return {
+        "version": 1,
+        "nom": "passage",
+        "depart": {
+            "issues": [{"number": 4, "state": "open", "labels": []}],
+            "pulls": [{"number": 8, "state": "open", "head": SHA_A}],
+        },
+        "attentes": {
+            "decisions": ["refus"],
+            "statuts": ["success"],
+            "journal": ["cycle"],
+        },
+        "cas": [
+            {"id": "refus", "attendu": "refus"},
+            {"id": "plafonds", "attendu": "plafond"},
+            {"id": "issue-illisible", "attendu": "illisible"},
+        ],
+    }
+
+
+class _Client:
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+        self.writes = 0
+        self.fail_head = 0
+        self.secret_error = False
+        self.heads = [SHA_A, SHA_A]
+        self._index = 0
+        self.decision_codes = ("refus",)
+        self.status_codes = ("success",)
+        self.journal_codes = ("cycle",)
+        self.unreadable = True
+        self.live_issues: tuple[tuple[int, str, tuple[str, ...]], ...] = ((4, "open", ()),)
+        self.live_pulls: tuple[tuple[int, str, str], ...] = ((8, "open", SHA_A),)
+
+    def head(self) -> str:
+        self.calls.append("head")
+        if self.fail_head:
+            self.fail_head -= 1
+            if self.secret_error:
+                raise ForgeError(SECRET)
+            raise RecetteUnavailable()
+        if self._index >= len(self.heads):
+            return self.heads[-1]
+        value = self.heads[self._index]
+        self._index += 1
+        return value
+
+    def decisions(self) -> tuple[str, ...]:
+        self.calls.append("decisions")
+        return self.decision_codes
+
+    def statuses(self, sha: str) -> tuple[str, ...]:
+        del sha
+        self.calls.append("statuses")
+        return self.status_codes
+
+    def journal(self) -> tuple[str, ...]:
+        self.calls.append("journal")
+        return self.journal_codes
+
+    def issue(self, number: int) -> None:
+        del number
+        self.calls.append("issue")
+        if self.secret_error:
+            raise ForgeError(SECRET)
+        if self.unreadable:
+            raise RecetteUnreadable()
+
+    def restore(
+        self,
+        issues: tuple[tuple[int, str, tuple[str, ...]], ...],
+        pulls: tuple[tuple[int, str, str], ...],
+    ) -> None:
+        self.calls.append("restore")
+        if self.live_issues == issues and self.live_pulls == pulls:
+            return
+        self.writes += 1
+        self.live_issues = issues
+        self.live_pulls = pulls
+
+
+class _Boom:
+    def __getattr__(self, name: str) -> object:
+        del name
+        raise AssertionError(SECRET)
+
+
+class _Launch:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def launch(self) -> None:
+        self.calls += 1
+
+
+class TestRecette(unittest.TestCase):
+    def test_a_matching_run_writes_the_verdict_and_restores_once(self) -> None:
+        client = _Client()
+        client.secret_error = True
+        client.live_issues = ((4, "closed", ()),)
+        work = self._work()
+        launch = _Launch()
+        code = self._invoke(work, client, extra=(), launch=launch)
+        payload = self._payload(work)
+        self.assertEqual(code, 0)
+        self.assertEqual(payload, {"ecarts": [], "scenario": "passage", "sha": SHA_A})
+        self.assertEqual(client.writes, 1)
+        self.assertEqual(launch.calls, 0)
+        self.assertNotIn(SECRET, (work / "recette-verdict.json").read_text(encoding="utf-8"))
+        again = self._invoke(work, client, extra=(), launch=launch)
+        self.assertEqual(again, 0)
+        self.assertEqual(client.writes, 1)
+
+    def test_refusal_and_a_prod_without_the_list_do_not_touch_the_client(self) -> None:
+        refused = _scenario()
+        refused["attentes"] = {"decisions": ["refus"], "statuts": [], "journal": []}
+        for values in (
+            _env(allowed=False),
+            _env(allowed=False, prod=True),
+            _env(allowed=True) | {ALLOWED_REPOSITORIES_ENV: "mauvais"},
+        ):
+            with self.subTest(env=values.get("BRAIN_PROJECT_ENV")):
+                work = self._work(refused)
+                code = main(
+                    ["--scenario", "scenario.json", "--cycles", "1"],
+                    environ=values,
+                    client=_Boom(),
+                    cwd=work,
+                    client_factory=self._factory,
+                )
+                payload = self._payload(work)
+                self.assertEqual(code, 1)
+                self.assertEqual(payload["ecarts"], ["issue-illisible"])
+                self.assertEqual(payload["sha"], "")
+                self.assertNotIn(SECRET, json.dumps(payload))
+                self.assertNotIn(OWNER, json.dumps(payload))
+
+    def test_the_ceiling_holds_until_the_flag(self) -> None:
+        held = _Launch()
+        work = self._work()
+        code = self._invoke(work, _Client(), extra=(), launch=held)
+        self.assertEqual(code, 0)
+        self.assertEqual(held.calls, 0)
+        launched = _Launch()
+        other = self._work()
+        flagged = self._invoke(other, _Client(), extra=("--lancer",), launch=launched)
+        self.assertEqual(flagged, 1)
+        self.assertEqual(launched.calls, 1)
+        self.assertEqual(self._payload(other)["ecarts"], ["plafonds"])
+
+    def test_a_readable_issue_is_a_gap(self) -> None:
+        client = _Client()
+        client.unreadable = False
+        work = self._work()
+        code = self._invoke(work, client, extra=(), launch=None)
+        text = (work / "recette-verdict.json").read_text(encoding="utf-8")
+        self.assertEqual(code, 1)
+        self.assertEqual(self._payload(work)["ecarts"], ["issue-illisible"])
+        self.assertNotIn(SECRET, text)
+
+    def test_a_moving_head_and_three_failures_stay_indeterminate(self) -> None:
+        moving = _Client()
+        moving.heads = [SHA_A, SHA_B]
+        moving.secret_error = True
+        work = self._work()
+        code = self._invoke(work, moving, extra=(), launch=None)
+        text = (work / "recette-verdict.json").read_text(encoding="utf-8")
+        self.assertEqual(code, 2)
+        self.assertEqual(self._payload(work)["sha"], SHA_A)
+        self.assertNotIn(SHA_B, text)
+        self.assertNotIn("restore", moving.calls)
+        self.assertNotIn(SECRET, text)
+        failed = _Client()
+        failed.fail_head = 5
+        failed.secret_error = True
+        other = self._work()
+        exhausted = self._invoke(other, failed, extra=(), launch=None)
+        failed_text = (other / "recette-verdict.json").read_text(encoding="utf-8")
+        self.assertEqual(exhausted, 2)
+        self.assertEqual(failed.calls.count("head"), 3)
+        self.assertNotIn(SECRET, failed_text)
+        self.assertNotIn("restore", failed.calls)
+
+    def test_an_absolute_or_escaping_verdict_is_not_opened(self) -> None:
+        work = self._work()
+        absolute = work / "absolu.json"
+        code = self._invoke(work, _Client(), extra=("--verdict", str(absolute)), launch=None)
+        self.assertEqual(code, 1)
+        self.assertFalse(absolute.exists())
+        self.assertEqual(self._payload(work)["ecarts"], ["chemin_verdict"])
+        nested = work / "travail"
+        nested.mkdir()
+        (nested / "scenario.json").write_text((work / "scenario.json").read_text(encoding="utf-8"), encoding="utf-8")
+        outside = work / "recette-dehors.json"
+        escaped = self._invoke(
+            nested,
+            _Client(),
+            extra=("--verdict", "../recette-dehors.json"),
+            launch=None,
+        )
+        self.assertEqual(escaped, 1)
+        self.assertFalse(outside.exists())
+        self.assertEqual(self._payload(nested)["ecarts"], ["chemin_verdict"])
+
+    def test_a_bad_scenario_and_a_missed_journal_code_are_gaps(self) -> None:
+        work = self._work()
+        (work / "scenario.json").write_text(
+            json.dumps({"version": 1, "nom": "passage", "cas": [{"id": "refus", "attendu": SECRET}]}),
+            encoding="utf-8",
+        )
+        code = main(
+            ["--scenario", "scenario.json", "--cycles", "1"],
+            environ=_env(),
+            client=_Boom(),
+            cwd=work,
+        )
+        text = (work / "recette-verdict.json").read_text(encoding="utf-8")
+        self.assertEqual(code, 1)
+        self.assertEqual(json.loads(text)["ecarts"], ["scenario"])
+        self.assertNotIn(SECRET, text)
+        client = _Client()
+        client.journal_codes = ("autre",)
+        other = self._work()
+        missed = self._invoke(other, client, extra=(), launch=None)
+        self.assertEqual(missed, 1)
+        self.assertEqual(self._payload(other)["ecarts"], ["journal"])
+        self.assertNotIn("autre", (other / "recette-verdict.json").read_text(encoding="utf-8"))
+
+    def test_the_command_name_is_recette(self) -> None:
+        source = (ROOT / "src" / "brain_core" / "recette.py").read_text(encoding="utf-8")
+        project = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertNotIn("harnais", source)
+        self.assertIn('recette = "brain_core.recette:console"', project)
+
+    def _work(self, payload: dict[str, object] | None = None) -> Path:
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, True)
+        body = _scenario() if payload is None else payload
+        (folder / "scenario.json").write_text(json.dumps(body), encoding="utf-8")
+        return folder
+
+    def _invoke(
+        self,
+        work: Path,
+        client: _Client,
+        *,
+        extra: tuple[str, ...],
+        launch: _Launch | None,
+    ) -> int:
+        return main(
+            ["--scenario", "scenario.json", "--cycles", "1", *extra],
+            environ=_env(),
+            client=client,
+            executor=launch,
+            cwd=work,
+        )
+
+    def _payload(self, work: Path) -> dict[str, object]:
+        loaded = json.loads((work / "recette-verdict.json").read_text(encoding="utf-8"))
+        self.assertIsInstance(loaded, dict)
+        if not isinstance(loaded, dict):
+            return {}
+        return loaded
+
+    @staticmethod
+    def _factory(_env: dict[str, str]) -> object:
+        raise AssertionError(SECRET)

@@ -1,0 +1,521 @@
+"""Commande ``recette`` : un scénario, un SHA, un verdict.
+
+Sans ``--lancer``, aucun lancement n'est appelé. La remise à l'état initial
+n'est demandée que si le dépôt figure dans ``BRAIN_ALLOWED_REPOSITORIES``.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+
+from brain_core.depot import ALLOWED_REPOSITORIES_ENV
+from brain_core.forge.github import GitHubForge, github_http_transport
+from brain_core.forge.ports import ForgeError
+from brain_core.statut import sha_ok
+
+
+_LOG = logging.getLogger("brain_core.recette")
+_OWNER = "BRAIN_GITHUB_OWNER"
+_REPO = "BRAIN_GITHUB_REPOSITORY"
+_VERDICT = "recette-verdict.json"
+_ATTEMPTS = 3
+_CODE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+_LABEL = re.compile(r"^[a-z0-9][a-z0-9/_-]{0,40}$")
+_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}/[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
+_NOM = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
+_CASES = ("refus", "plafonds", "issue-illisible")
+_WARN = frozenset({"indetermine", "refus"})
+IssueSnap = tuple[tuple[int, str, tuple[str, ...]], ...]
+PullSnap = tuple[tuple[int, str, str], ...]
+
+
+class RecetteUnavailable(Exception):
+    """Lecture instable ou délai dépassé. Le message ne porte pas de secret."""
+
+
+class RecetteUnreadable(Exception):
+    """Issue illisible. Le message de la forge n'est pas repris."""
+
+
+@dataclass(frozen=True)
+class Request:
+    scenario: str
+    cycles: int
+    verdict: str | None
+    launch: bool
+
+
+@dataclass(frozen=True)
+class Scenario:
+    nom: str
+    issues: IssueSnap
+    pulls: PullSnap
+    decisions: tuple[str, ...]
+    statuts: tuple[str, ...]
+    journal: tuple[str, ...]
+    cases: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True)
+class Seen:
+    decisions: frozenset[str]
+    statuts: frozenset[str]
+    journal: frozenset[str]
+    unreadable: bool
+    launched: bool
+
+
+def main(
+    argv: list[str] | None = None,
+    *,
+    environ: Mapping[str, str] | None = None,
+    client: object | None = None,
+    executor: object | None = None,
+    cwd: Path | None = None,
+    client_factory: Callable[[Mapping[str, str]], object] | None = None,
+) -> int:
+    """Exécute la recette et rend 0, 1 ou 2."""
+    env = {} if environ is None else environ
+    root = Path.cwd() if cwd is None else cwd
+    request = _parse([] if argv is None else argv)
+    if request is None:
+        _write(root / _VERDICT, "", "", ["scenario"])
+        return 1
+    path, accepted = _verdict_path(request.verdict, root)
+    scenario = _load(root / request.scenario)
+    if scenario is None:
+        _write(path, "", "", ["scenario"])
+        return 1
+    owner, repo = _target(env)
+    if not _allowed(env, owner, repo):
+        _warn("refus")
+        seen = Seen(frozenset({"refus"}), frozenset(), frozenset(), False, False)
+        ecarts = _ecarts(scenario, seen)
+        if not accepted:
+            ecarts = ["chemin_verdict", *ecarts]
+        _write(path, "", scenario.nom, ecarts)
+        return 1 if ecarts else 0
+    forge = client if client is not None else _open_client(env, client_factory)
+    return _run(request, scenario, forge, executor, path, accepted)
+
+
+def console(argv: list[str] | None = None) -> None:
+    """Point d'entrée installable."""
+    raise SystemExit(main(argv))
+
+
+def _run(
+    request: Request,
+    scenario: Scenario,
+    client: object,
+    executor: object | None,
+    path: Path,
+    accepted: bool,
+) -> int:
+    sha = _retry(lambda: _text(client, "head"))
+    if sha is None or not sha_ok(sha):
+        _warn("indetermine")
+        _write(path, "", scenario.nom, _prefix(accepted))
+        return 2
+    seen = _cycles(request, scenario, client, executor, sha)
+    if seen is None:
+        _warn("indetermine")
+        _write(path, sha, scenario.nom, _prefix(accepted))
+        return 2
+    if not _restore(client, scenario):
+        _warn("indetermine")
+        _write(path, sha, scenario.nom, _prefix(accepted))
+        return 2
+    ecarts = _ecarts(scenario, seen)
+    if not accepted:
+        ecarts = ["chemin_verdict", *ecarts]
+    _write(path, sha, scenario.nom, ecarts)
+    return 1 if ecarts else 0
+
+
+def _cycles(
+    request: Request,
+    scenario: Scenario,
+    client: object,
+    executor: object | None,
+    sha: str,
+) -> Seen | None:
+    decisions: set[str] = set()
+    statuts: set[str] = set()
+    journal: set[str] = set()
+    unreadable = False
+    for _ in range(request.cycles):
+        current = _retry(lambda: _text(client, "head"))
+        if current != sha:
+            return None
+        step = _step(client, scenario, sha, decisions, statuts, journal)
+        if step is None:
+            return None
+        unreadable = unreadable or step
+    launched = _launch(executor, request.launch)
+    return Seen(frozenset(decisions), frozenset(statuts), frozenset(journal), unreadable, launched)
+
+
+def _step(
+    client: object,
+    scenario: Scenario,
+    sha: str,
+    decisions: set[str],
+    statuts: set[str],
+    journal: set[str],
+) -> bool | None:
+    found_decisions = _retry(lambda: _texts(client, "decisions"))
+    found_statuts = _retry(lambda: _texts(client, "statuses", sha))
+    found_journal = _retry(lambda: _texts(client, "journal"))
+    if found_decisions is None or found_statuts is None or found_journal is None:
+        return None
+    decisions.update(found_decisions)
+    statuts.update(found_statuts)
+    journal.update(found_journal)
+    unreadable = False
+    for number, _state, _labels in scenario.issues:
+        state = _issue_state(client, number)
+        if state is None:
+            return None
+        unreadable = unreadable or state == "illisible"
+    return unreadable
+
+
+def _issue_state(client: object, number: int) -> str | None:
+    waits = 0
+    while waits < _ATTEMPTS:
+        try:
+            _call(client, "issue", number)
+        except RecetteUnreadable:
+            return "illisible"
+        except ForgeError:
+            return "illisible"
+        except RecetteUnavailable:
+            waits += 1
+            continue
+        return "lisible"
+    return None
+
+
+def _launch(executor: object | None, enabled: bool) -> bool:
+    if not enabled:
+        return False
+    method = getattr(executor, "launch", None)
+    if callable(method):
+        method()
+    return True
+
+
+def _restore(client: object, scenario: Scenario) -> bool:
+    try:
+        _call(client, "restore", scenario.issues, scenario.pulls)
+    except RecetteUnavailable:
+        return False
+    except ForgeError:
+        return False
+    return True
+
+
+def _ecarts(scenario: Scenario, seen: Seen) -> list[str]:
+    observed = {
+        "refus": "refus" if "refus" in seen.decisions else "accepte",
+        "plafonds": "plafond" if not seen.launched else "lancement",
+        "issue-illisible": "illisible" if seen.unreadable else "lisible",
+    }
+    found = [case_id for case_id, expected in scenario.cases if observed.get(case_id) != expected]
+    if seen.decisions != frozenset(scenario.decisions):
+        found.append("decision")
+    if seen.statuts != frozenset(scenario.statuts):
+        found.append("statut")
+    if seen.journal != frozenset(scenario.journal):
+        found.append("journal")
+    return found
+
+
+def _parse(argv: list[str]) -> Request | None:
+    scenario = ""
+    cycles = ""
+    verdict: str | None = None
+    launch = False
+    index = 0
+    while index < len(argv):
+        item = argv[index]
+        if item == "--lancer":
+            launch = True
+            index += 1
+            continue
+        if item not in {"--scenario", "--cycles", "--verdict"} or index + 1 >= len(argv):
+            return None
+        value = argv[index + 1]
+        if value.startswith("-"):
+            return None
+        if item == "--scenario":
+            scenario = value
+        elif item == "--cycles":
+            cycles = value
+        else:
+            verdict = value
+        index += 2
+    if scenario == "" or not cycles.isdecimal() or int(cycles) < 1:
+        return None
+    return Request(scenario, int(cycles), verdict, launch)
+
+
+def _verdict_path(raw: str | None, root: Path) -> tuple[Path, bool]:
+    default = root / _VERDICT
+    if raw is None:
+        return default, True
+    candidate = Path(raw)
+    if candidate.is_absolute():
+        return default, False
+    resolved = (root / candidate).resolve()
+    base = root.resolve()
+    if resolved != base and base not in resolved.parents:
+        return default, False
+    return resolved, True
+
+
+def _load(path: Path) -> Scenario | None:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, dict) or payload.get("version") != 1:
+        return None
+    nom = payload.get("nom")
+    if not isinstance(nom, str) or _NOM.fullmatch(nom) is None:
+        return None
+    depart = payload.get("depart")
+    attentes = payload.get("attentes")
+    if not isinstance(depart, dict) or not isinstance(attentes, dict):
+        return None
+    issues = _issues(depart.get("issues"))
+    pulls = _pulls(depart.get("pulls"))
+    cases = _cases(payload.get("cas"))
+    decisions = _codes(attentes.get("decisions"))
+    statuts = _codes(attentes.get("statuts"))
+    journal = _codes(attentes.get("journal"))
+    if None in {issues, pulls, cases, decisions, statuts, journal}:
+        return None
+    if not isinstance(issues, tuple) or not isinstance(pulls, tuple):
+        return None
+    if not isinstance(cases, tuple) or not isinstance(decisions, tuple):
+        return None
+    if not isinstance(statuts, tuple) or not isinstance(journal, tuple):
+        return None
+    return Scenario(nom, issues, pulls, decisions, statuts, journal, cases)
+
+
+def _issues(value: object) -> IssueSnap | None:
+    if not isinstance(value, list):
+        return None
+    rows: list[tuple[int, str, tuple[str, ...]]] = []
+    for item in value:
+        if not isinstance(item, dict):
+            return None
+        number = item.get("number")
+        state = item.get("state")
+        labels = _labels(item.get("labels"))
+        if type(number) is not int or number < 1 or state not in {"open", "closed"} or labels is None:
+            return None
+        rows.append((number, state, labels))
+    return tuple(rows)
+
+
+def _pulls(value: object) -> PullSnap | None:
+    if not isinstance(value, list):
+        return None
+    rows: list[tuple[int, str, str]] = []
+    for item in value:
+        if not isinstance(item, dict):
+            return None
+        number = item.get("number")
+        state = item.get("state")
+        head = item.get("head")
+        if type(number) is not int or number < 1 or state not in {"open", "closed"}:
+            return None
+        if not isinstance(head, str) or not sha_ok(head):
+            return None
+        rows.append((number, state, head))
+    return tuple(rows)
+
+
+def _cases(value: object) -> tuple[tuple[str, str], ...] | None:
+    if not isinstance(value, list):
+        return None
+    rows: list[tuple[str, str]] = []
+    for item in value:
+        if not isinstance(item, dict):
+            return None
+        case_id = item.get("id")
+        expected = item.get("attendu")
+        if not isinstance(case_id, str) or not isinstance(expected, str):
+            return None
+        if case_id not in _CASES or _CODE.fullmatch(expected) is None:
+            return None
+        rows.append((case_id, expected))
+    found = {case_id for case_id, _expected in rows}
+    if found != set(_CASES) or len(rows) != len(_CASES):
+        return None
+    return tuple(rows)
+
+
+def _codes(value: object) -> tuple[str, ...] | None:
+    if not isinstance(value, list) or not all(isinstance(item, str) and _CODE.fullmatch(item) for item in value):
+        return None
+    return tuple(value)
+
+
+def _labels(value: object) -> tuple[str, ...] | None:
+    if not isinstance(value, list) or not all(isinstance(item, str) and _LABEL.fullmatch(item) for item in value):
+        return None
+    return tuple(value)
+
+
+def _allowed(env: Mapping[str, str], owner: str, repo: str) -> bool:
+    target = f"{owner}/{repo}"
+    if _NAME.fullmatch(target) is None or ALLOWED_REPOSITORIES_ENV not in env:
+        return False
+    raw = env.get(ALLOWED_REPOSITORIES_ENV)
+    if not isinstance(raw, str) or raw.strip() == "":
+        return False
+    parts = tuple(part.strip() for part in raw.split(","))
+    if any(part == "" or _NAME.fullmatch(part) is None for part in parts):
+        return False
+    return target in parts
+
+
+def _target(env: Mapping[str, str]) -> tuple[str, str]:
+    owner = env.get(_OWNER, "")
+    repo = env.get(_REPO, "")
+    if not isinstance(owner, str) or not isinstance(repo, str):
+        return "", ""
+    return owner.strip(), repo.strip()
+
+
+def _retry[T](call: Callable[[], T]) -> T | None:
+    for _ in range(_ATTEMPTS):
+        try:
+            return call()
+        except RecetteUnavailable:
+            continue
+        except ForgeError:
+            continue
+    return None
+
+
+def _text(client: object, name: str) -> str:
+    value = _call(client, name)
+    if not isinstance(value, str):
+        raise RecetteUnavailable()
+    return value
+
+
+def _texts(client: object, name: str, *args: object) -> tuple[str, ...]:
+    value = _call(client, name, *args)
+    if not isinstance(value, tuple) or not all(isinstance(item, str) and _CODE.fullmatch(item) for item in value):
+        raise RecetteUnavailable()
+    return value
+
+
+def _call(client: object, name: str, *args: object) -> object:
+    method = getattr(client, name, None)
+    if not callable(method):
+        raise RecetteUnavailable()
+    return method(*args)
+
+
+def _prefix(accepted: bool) -> list[str]:
+    if accepted:
+        return []
+    return ["chemin_verdict"]
+
+
+def _write(path: Path, sha: str, scenario: str, ecarts: list[str]) -> None:
+    payload = {
+        "sha": sha if sha_ok(sha) else "",
+        "scenario": scenario if _NOM.fullmatch(scenario) else "",
+        "ecarts": [item for item in ecarts if _CODE.fullmatch(item)],
+    }
+    try:
+        path.write_text(json.dumps(payload, ensure_ascii=True, sort_keys=True), encoding="utf-8")
+    except OSError:
+        _warn("indetermine")
+
+
+def _warn(reason: str) -> None:
+    if reason in _WARN:
+        _LOG.warning("event=recette reason=%s", reason)
+
+
+def _open_client(
+    env: Mapping[str, str],
+    factory: Callable[[Mapping[str, str]], object] | None,
+) -> object:
+    if factory is not None:
+        return factory(env)
+    owner, repo = _target(env)
+    forge = GitHubForge(
+        owner=owner,
+        repo=repo,
+        transport=github_http_transport,
+        environ=env,
+    )
+    return _GitHubView(forge)
+
+
+class _GitHubView:
+    """Lectures de la forge. La remise ne poste rien si l'état diffère."""
+
+    def __init__(self, forge: GitHubForge) -> None:
+        self._forge = forge
+
+    def head(self) -> str:
+        try:
+            return self._forge.main_head()
+        except ForgeError:
+            raise RecetteUnavailable() from None
+
+    def decisions(self) -> tuple[str, ...]:
+        return ()
+
+    def statuses(self, sha: str) -> tuple[str, ...]:
+        current = self._forge.current_status(sha)
+        if isinstance(current, str) and _CODE.fullmatch(current):
+            return (current,)
+        return ()
+
+    def journal(self) -> tuple[str, ...]:
+        return ()
+
+    def issue(self, number: int) -> None:
+        try:
+            self._forge.get_issue(number)
+        except ForgeError:
+            raise RecetteUnreadable() from None
+
+    def restore(self, issues: IssueSnap, pulls: PullSnap) -> None:
+        if self._issues() == issues and self._pulls() == pulls:
+            return
+        raise RecetteUnavailable()
+
+    def _issues(self) -> IssueSnap:
+        rows: list[tuple[int, str, tuple[str, ...]]] = []
+        for item in self._forge.list_issues():
+            labels = tuple(label for label in item.labels if _LABEL.fullmatch(label))
+            state = item.state if item.state in {"open", "closed"} else "open"
+            rows.append((item.number, state, labels))
+        return tuple(rows)
+
+    def _pulls(self) -> PullSnap:
+        rows: list[tuple[int, str, str]] = []
+        for item in self._forge.agent_pulls():
+            if sha_ok(item.sha):
+                state = "closed" if item.merged else "open"
+                rows.append((item.number, state, item.sha))
+        return tuple(rows)
