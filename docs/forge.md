@@ -32,8 +32,9 @@ La fonction `get_active_forge` lit la variable d'environnement `FORGE_ACTIVE`.
 `GitHubForge` implémente le protocole `Forge` en déléguant chaque requête à un transport callable injecté.
 
 - Aucun appel réseau n'est effectué par défaut.
-- Le jeton est lu depuis l'argument passé à l'adaptateur ou depuis la variable d'environnement `GITHUB_TOKEN` au moment de l'appel, jamais depuis une constante.
-- Le jeton n'est jamais journalisé ni affiché dans la représentation des objets ou des requêtes.
+- Le jeton d'installation est utilisé lorsque `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID` et `GITHUB_APP_PRIVATE_KEY_PATH` sont tous présents. Les lectures et le statut passent par ce jeton. Le fichier de clé doit être un fichier régulier dont les permissions ne dépassent pas `0600`. Une clé illisible ou trop exposée arrête l'appel, sans repli.
+- Si l'une de ces variables manque, l'appel reprend le jeton actuel : l'argument de l'adaptateur, sinon `GITHUB_TOKEN`, lu au moment de l'appel. Un avertissement est journalisé, sans valeur.
+- Aucune de ces variables n'a de valeur dans le dépôt. Le jeton, le JWT et la clé ne sont ni journalisés ni affichés dans la représentation des objets ou des requêtes.
 
 ### Gitea (`brain_core.forge.gitea`)
 
