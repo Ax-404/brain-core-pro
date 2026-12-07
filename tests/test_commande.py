@@ -189,6 +189,12 @@ class _FakeConnection:
         return None
 
 
+def _prod(values: dict[str, str] | None = None) -> dict[str, str]:
+    copied = {} if values is None else dict(values)
+    copied["BRAIN_PROJECT_ENV"] = "prod"
+    return copied
+
+
 def _sleep(log: list[object]) -> object:
     def sleeper(duration: timedelta) -> None:
         log.append(("sleep", duration))
@@ -412,7 +418,7 @@ class TestLectureCommand(unittest.TestCase):
             repository=REPO,
             owner="Ax-404",
             token="jeton-factice-exemple",
-            environ={},
+            environ=_prod(),
             transport=transport,
             sleep=_sleep(log),
             clock=FixedClock(),
@@ -449,7 +455,7 @@ class TestLectureCommand(unittest.TestCase):
             owner="Ax-404",
             repository="brain-core-pro",
             token=token,
-            environ={},
+            environ=_prod(),
             transport=transport,
             sleep=lambda _delay: None,
             clock=FixedClock(),
@@ -608,7 +614,7 @@ class TestLectureCommand(unittest.TestCase):
     def test_positional_owner_and_repository_reach_resolve_forge(self) -> None:
         with patch("brain_core.commande.resolve_forge", side_effect=SystemExit(2)) as spy:
             with self.assertRaises(SystemExit):
-                main("Ax-404", "brain-core-pro", environ={})
+                main("Ax-404", "brain-core-pro", environ=_prod())
         self.assertEqual(spy.call_args.kwargs["owner"], "Ax-404")
         self.assertEqual(spy.call_args.kwargs["repository"], "brain-core-pro")
 
@@ -616,7 +622,7 @@ class TestLectureCommand(unittest.TestCase):
         with patch("brain_core.commande.resolve_forge", side_effect=SystemExit(2)) as spy:
             with patch.object(commande.sys, "argv", ["brain-lecture", "Ax-404", "brain-core-pro"]):
                 with self.assertRaises(SystemExit):
-                    main(environ={})
+                    main(environ=_prod())
         self.assertEqual(spy.call_args.kwargs["owner"], "Ax-404")
         self.assertEqual(spy.call_args.kwargs["repository"], "brain-core-pro")
 
@@ -624,10 +630,10 @@ class TestLectureCommand(unittest.TestCase):
         with patch("brain_core.commande.resolve_forge", side_effect=SystemExit(2)) as spy:
             with self.assertRaises(SystemExit):
                 main(
-                    environ={
+                    environ=_prod({
                         "BRAIN_GITHUB_OWNER": "Ax-404",
                         "BRAIN_GITHUB_REPOSITORY": "brain-core-pro",
-                    }
+                    })
                 )
         self.assertEqual(spy.call_args.kwargs["owner"], "Ax-404")
         self.assertEqual(spy.call_args.kwargs["repository"], "brain-core-pro")
@@ -637,7 +643,7 @@ class TestLectureCommand(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 main(
                     "Ax-404",
-                    environ={"BRAIN_GITHUB_REPOSITORY": "brain-core-pro"},
+                    environ=_prod({"BRAIN_GITHUB_REPOSITORY": "brain-core-pro"}),
                 )
         self.assertEqual(spy.call_args.kwargs["owner"], "Ax-404")
         self.assertEqual(spy.call_args.kwargs["repository"], "brain-core-pro")
@@ -647,7 +653,7 @@ class TestLectureCommand(unittest.TestCase):
             raise AssertionError("transport")
 
         with self.assertRaises(SystemExit) as caught:
-            main("Ax-404", "brain-core-pro", environ={}, transport=transport)
+            main("Ax-404", "brain-core-pro", environ=_prod(), transport=transport)
         self.assertEqual(caught.exception.code, 2)
 
     def test_defined_database_url_passes_the_opened_connection_then_closes_it(self) -> None:
@@ -671,7 +677,7 @@ class TestLectureCommand(unittest.TestCase):
                 main(
                     forge,
                     repository=REPO,
-                    environ={DATABASE_URL_ENV: dsn},
+                    environ=_prod({DATABASE_URL_ENV: dsn}),
                     clock=FixedClock(),
                     sleep=_sleep(log),
                 )
@@ -691,7 +697,7 @@ class TestLectureCommand(unittest.TestCase):
                     main(
                         forge,
                         repository=REPO,
-                        environ={DATABASE_URL_ENV: dsn},
+                        environ=_prod({DATABASE_URL_ENV: dsn}),
                         clock=FixedClock(),
                     )
         self.assertEqual(failed.closed, 1)
@@ -707,7 +713,7 @@ class TestLectureCommand(unittest.TestCase):
             main(
                 forge,
                 repository=REPO,
-                environ={},
+                environ=_prod(),
                 clock=FixedClock(),
                 sleep=_sleep(log),
             )
@@ -726,7 +732,7 @@ class TestLectureCommand(unittest.TestCase):
                 main(
                     forge,
                     repository=REPO,
-                    environ={DATABASE_URL_ENV: dsn},
+                    environ=_prod({DATABASE_URL_ENV: dsn}),
                     clock=FixedClock(),
                 )
         message = str(caught.exception)
@@ -761,7 +767,7 @@ class TestLectureCommand(unittest.TestCase):
         main(
             ScriptedForge(rounds(), absent),
             repository=REPO,
-            environ={},
+            environ=_prod(),
             clock=FixedClock(),
             sleep=lambda _delay: None,
             runtime_opener=blocked,
@@ -772,7 +778,7 @@ class TestLectureCommand(unittest.TestCase):
         main(
             ScriptedForge(rounds(), blank),
             repository=REPO,
-            environ={"CURSOR_API_KEY": "   "},
+            environ=_prod({"CURSOR_API_KEY": "   "}),
             clock=FixedClock(),
             sleep=lambda _delay: None,
             runtime_opener=blocked,
@@ -783,7 +789,7 @@ class TestLectureCommand(unittest.TestCase):
         main(
             ScriptedForge(rounds(), held),
             repository=REPO,
-            environ={"CURSOR_API_KEY": "jeton-factice-runtime"},
+            environ=_prod({"CURSOR_API_KEY": "jeton-factice-runtime"}),
             clock=FixedClock(),
             sleep=lambda _delay: None,
             runtime_opener=blocked,
@@ -806,7 +812,7 @@ class TestLectureCommand(unittest.TestCase):
         main(
             ScriptedForge(rounds(), present),
             repository=REPO,
-            environ={"CURSOR_API_KEY": "jeton-factice-runtime"},
+            environ=_prod({"CURSOR_API_KEY": "jeton-factice-runtime"}),
             clock=FixedClock(),
             sleep=lambda _delay: None,
             runtime_opener=opener,
@@ -828,7 +834,7 @@ class TestLectureCommand(unittest.TestCase):
         main(
             forge,
             repository=REPO,
-            environ={},
+            environ=_prod(),
             clock=FixedClock(),
             sleep=_sleep(log),
             adapter=adapter,
@@ -843,7 +849,7 @@ class TestLectureCommand(unittest.TestCase):
             main(
                 ScriptedForge([[_issue(1, (MISSION_GO_LABEL,))]], log),
                 repository=REPO,
-                environ={},
+                environ=_prod(),
                 clock=FixedClock(),
                 sleep=_sleep(log),
                 policy_text=_policy(code="A0"),
@@ -851,7 +857,7 @@ class TestLectureCommand(unittest.TestCase):
             main(
                 ScriptedForge([[_issue(2, (MISSION_GO_LABEL,))]], log),
                 repository=REPO,
-                environ={},
+                environ=_prod(),
                 clock=FixedClock(),
                 sleep=_sleep(log),
                 policy_text=_policy(code="A0"),
@@ -876,7 +882,7 @@ class TestLectureCommand(unittest.TestCase):
             main(
                 ScriptedForge([[_issue(1, (MISSION_GO_LABEL,))]], log),
                 repository=REPO,
-                environ={"BRAIN_LOG_LEVEL": hidden},
+                environ=_prod({"BRAIN_LOG_LEVEL": hidden}),
                 clock=FixedClock(),
                 sleep=_sleep(log),
                 policy_text=_policy(code="A0"),

@@ -93,7 +93,17 @@ Les numéros d'issues ne sont jamais recopiés d'une forge à l'autre, car les s
 
 La correspondance retourne uniquement le numéro GitHub lu dans la clé de synchronisation fiable, ou `None` si aucune clé fiable n'est présente.
 
-## 7. Retour depuis le secours (`brain_core.forge.return_copy`)
+## 7. Dépôt autorisé au démarrage
+
+`BRAIN_PROJECT_ENV` vaut `staging` si elle est absente ou vide, et `prod` si elle vaut `prod`.
+
+En `staging`, la commande lit `BRAIN_ALLOWED_REPOSITORIES` avant tout appel de forge. La valeur est une liste de dépôts `owner/name`, séparés par des virgules. Le dépôt visé est celui de la commande : arguments, puis `BRAIN_GITHUB_OWNER` et `BRAIN_GITHUB_REPOSITORY`. Il doit figurer dans la liste. Une liste absente, vide ou mal formée arrête le démarrage, code de sortie 2. Le journal porte un seul code : `absent`, `empty`, `malformed` ou `refused`. Il ne recopie ni la liste, ni le propriétaire, ni le dépôt.
+
+En `prod`, cette liste n'est pas lue. Le démarrage n'en a pas besoin.
+
+`GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID` et `GITHUB_APP_PRIVATE_KEY_PATH` restent les trois noms du jeton d'installation. Aucune valeur de ces variables n'est écrite dans le dépôt.
+
+## 8. Retour depuis le secours (`brain_core.forge.return_copy`)
 
 À partir d'issues du secours déjà interprétées (et d'éventuelles propositions de commits réalisés pendant l'usage du secours), `build_return_plan` produit un plan purement descriptif (`ReturnPlan`) contenant :
 

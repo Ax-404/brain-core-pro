@@ -3,7 +3,9 @@
 La commande installée reçoit le propriétaire puis le dépôt. Si l'un des
 deux manque, elle lit ``BRAIN_GITHUB_OWNER`` et ``BRAIN_GITHUB_REPOSITORY``.
 Le jeton vient de l'argument ou de ``GITHUB_TOKEN``. S'il manque encore un
-propriétaire, un dépôt ou un jeton, elle sort sans appel réseau. Si une
+propriétaire, un dépôt ou un jeton, elle sort sans appel réseau. En
+``staging``, le dépôt doit figurer dans ``BRAIN_ALLOWED_REPOSITORIES``
+avant tout appel. En ``prod``, cette liste n'est pas exigée. Si une
 forge est injectée, elle est utilisée telle quelle. Sinon, la commande
 construit un GitHubForge avec le transport HTTP. La politique est lue dans
 la copie du dépôt si le fichier est là, sinon dans le fichier empaqueté.
@@ -57,6 +59,7 @@ from brain_core.forge.ports import Forge
 from brain_core.harnais import Authorization, HarnessExecutionAdapter
 from brain_core.harnais.transport import CursorTransport
 from brain_core.cycle_journal import write_cycle, write_environment, write_events
+from brain_core.depot import note_repository_refusal, repository_refusal
 from brain_core.environnement import ProjectEnvError, environment_from_env
 from brain_core.garde import (
     ClosedGuard,
@@ -489,13 +492,16 @@ def main(
 ) -> None:
     """Point d'entrée installable. Sans propriétaire, dépôt ou jeton, aucun appel."""
     configure_logging(os.environ if environ is None else environ)
+    env = os.environ if environ is None else environ
     chosen_owner, chosen_repository, chosen_forge = _command_target(
         forge,
         repository_positional,
         owner=owner,
         repository=repository,
-        environ=os.environ if environ is None else environ,
+        environ=env,
     )
+    if _repository_blocked(env, chosen_owner, chosen_repository):
+        raise SystemExit(2)
     chosen, repository_name = resolve_forge(
         chosen_forge,
         owner=chosen_owner,
@@ -504,7 +510,6 @@ def main(
         environ=environ,
         transport=transport,
     )
-    env = os.environ if environ is None else environ
     if not _project_environment_known(env, repository_name):
         raise SystemExit(2)
     owned = False
@@ -730,6 +735,19 @@ def _merge_closed(live: dict[int, str], extra: dict[int, str]) -> dict[int, str]
         if reason == "merged" or number not in merged:
             merged[number] = reason
     return merged
+
+
+def _repository_blocked(
+    environ: Mapping[str, str],
+    owner: str | None,
+    repository: str | None,
+) -> bool:
+    """Arrête le staging avant la forge. Prod et cible absente passent."""
+    code = repository_refusal(environ, owner, repository)
+    if code is None:
+        return False
+    note_repository_refusal(code)
+    return True
 
 
 def _project_environment_known(environ: Mapping[str, str], repository: str) -> bool:
