@@ -1,0 +1,21 @@
+name: Brief
+description: Mission en trois sections obligatoires.
+body:
+- type: textarea
+  id: objectif
+  attributes:
+    label: OBJECTIF
+  validations:
+    required: true
+- type: textarea
+  id: fini-quand
+  attributes:
+    label: FINI QUAND
+  validations:
+    required: true
+- type: textarea
+  id: jamais
+  attributes:
+    label: JAMAIS
+  validations:
+    required: true
