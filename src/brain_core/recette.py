@@ -12,13 +12,24 @@ import json
 import logging
 import re
 from collections.abc import Callable, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
+from brain_core.corrections import CorrectionRequest
 from brain_core.depot import ALLOWED_REPOSITORIES_ENV
 from brain_core.environnement import ENV_VAR, PROD
 from brain_core.forge.github import GitHubForge, github_http_transport
 from brain_core.forge.ports import ForgeError
+from brain_core.persistence import (
+    DATABASE_URL_ENV,
+    ConfigurationError,
+    ConnectionProtocol,
+    DatabaseConfig,
+    open_connection,
+)
+from brain_core.persistence.correction_store import PostgresCorrectionStore
 from brain_core.statut import sha_ok
 
 
@@ -33,7 +44,8 @@ _LABEL = re.compile(r"^[a-z0-9][a-z0-9/_-]{0,40}$")
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}/[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
 _NOM = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
 _CASES = ("refus", "plafonds", "issue-illisible")
-_WARN = frozenset({"indetermine", "verrou"})
+_WARN = frozenset({"indetermine", "verrou", "sans_base"})
+_LEDGER: ContextVar[object | None] = ContextVar("recette_ledger", default=None)
 _STATUS_LOG = frozenset(
     {
         "statut_success",
@@ -144,7 +156,15 @@ def main(
         _write(path, "", scenario.nom, ecarts)
         return 1
     forge = client if client is not None else _open_client(env, client_factory)
-    return _run(request, scenario, _Bound(forge, executor, path, accepted, env))
+    active, opened = _ledger(env, f"{owner}/{repo}")
+    token = _LEDGER.set(active) if active is not None else None
+    try:
+        return _run(request, scenario, _Bound(forge, executor, path, accepted, env))
+    finally:
+        if token is not None:
+            _LEDGER.reset(token)
+        if opened is not None:
+            opened.close()
 
 
 def console(argv: list[str] | None = None) -> None:
@@ -172,6 +192,8 @@ def _run(request: Request, scenario: Scenario, bound: _Bound) -> int:
     code = 1 if ecarts else 0
     _write(bound.path, sha, scenario.nom, ecarts)
     if _pose(bound, code, False, sha):
+        if code == 1:
+            _count_recette(scenario, sha)
         return code
     _warn("indetermine")
     _write(bound.path, sha, scenario.nom, _prefix(bound.accepted))
@@ -720,6 +742,34 @@ def _journal(reason: str) -> None:
         _LOG.warning("event=recette reason=%s", reason)
         return
     _LOG.info("event=recette reason=%s", reason)
+
+
+def _count_recette(scenario: Scenario, sha: str) -> None:
+    """Un écart de recette compte une tentative par issue et par demande."""
+    ledger = _LEDGER.get()
+    note = getattr(ledger, "note", None)
+    if not callable(note) or not sha_ok(sha):
+        return
+    moment = datetime.now(timezone.utc)
+    for number, _state, _labels in scenario.issues:
+        note(CorrectionRequest("issue", number, "recette", f"recette:{sha}:issue:{number}", moment))
+    for number, _state, _head in scenario.pulls:
+        note(CorrectionRequest("pull", number, "recette", f"recette:{sha}:pull:{number}", moment))
+
+
+def _ledger(
+    env: Mapping[str, str],
+    repository: str,
+) -> tuple[PostgresCorrectionStore | None, ConnectionProtocol | None]:
+    raw = env.get(DATABASE_URL_ENV)
+    if not isinstance(raw, str) or not raw.strip():
+        return None, None
+    try:
+        connection = open_connection(DatabaseConfig.from_env(env))
+    except ConfigurationError:
+        _warn("sans_base")
+        return None, None
+    return PostgresCorrectionStore(connection, repository), connection
 
 
 def _warn(reason: str) -> None:

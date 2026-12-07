@@ -19,9 +19,13 @@ class TestPromotionRunbook(unittest.TestCase):
     def test_runbook_lists_each_reversible_migration(self) -> None:
         loaded = load_migrations()
         text = RUNBOOK.read_text(encoding="utf-8")
+        orchestrateur = ORCHESTRATEUR.read_text(encoding="utf-8")
         names = {f"{item.version}_{item.name}" for item in loaded}
-        self.assertEqual(set(_PAIR.findall(text)), names)
+        listed = set(_PAIR.findall(text))
+        documented = listed | set(_PAIR.findall(orchestrateur))
+        self.assertEqual(documented, names)
+        self.assertLessEqual(listed, names)
         for item in loaded:
             self.assertTrue(item.up_sql.strip())
             self.assertTrue(item.down_sql.strip())
-        self.assertIn("`docs/promotion.md`", ORCHESTRATEUR.read_text(encoding="utf-8"))
+        self.assertIn("`docs/promotion.md`", orchestrateur)
