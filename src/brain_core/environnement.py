@@ -19,7 +19,9 @@ ENV_VAR = "BRAIN_PROJECT_ENV"
 STAGING = "staging"
 PROD = "prod"
 KNOWN = frozenset({STAGING, PROD})
-CODES = frozenset({"ci_green", "verification_ok", "cycle_summary", "migrations_listed"})
+CODES = frozenset(
+    {"ci_green", "verification_ok", "cycle_summary", "migrations_listed", "recette_ok"}
+)
 _REASONS = frozenset(
     {"promotion", "promotion_incomplete", "rollback", "unchanged", "forbidden", "unknown"}
 )

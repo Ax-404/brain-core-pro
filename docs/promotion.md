@@ -24,7 +24,9 @@ Les migrations appliquées sont exactement les paires de `src/brain_core/persist
 - `0008_poll_cursor`
 - `0009_project_environment`
 
-Ces quatre constats sont aussi des codes déjà observés : `ci_green`, `verification_ok`, `cycle_summary`, `migrations_listed`. Le passage ne les redécouvre pas.
+Ces constats sont aussi des codes déjà observés : `ci_green`, `verification_ok`, `cycle_summary`, `migrations_listed` et `recette_ok`. Le passage ne les redécouvre pas.
+
+`recette_ok` est le statut `brain-pro-ci/recette` à `success` sur le même SHA que les autres constats. Un statut manquant, en attente, en échec, ou posé sur un autre SHA, arrête le passage. Publier ce statut ne déploie pas. La première production attend L4. Ce code reste exigé.
 
 `schema_migrations` porte ces versions et l'empreinte du script de montée. Une version absente, un trou, une paire incomplète ou une empreinte différente arrête le passage. Le nom de la variable de connexion est `BRAIN_CORE_DATABASE_URL`. Sa valeur n'est pas écrite ici.
 
@@ -40,7 +42,7 @@ Infra déploie à partir de ce oui et de ce commit. Le programme ne déploie pas
 
 Après le geste d'Infra, les mêmes constats sont relus sur le commit promu.
 
-Le job `test` de ce commit reste vert. Le statut `brain-pro-ci/verification` reste réussi. Le cycle suivant écrit sa ligne `kind` `summary` et n'est pas arrêté. `schema_migrations` contient encore les versions listées, avec les mêmes empreintes. Le passage ne ferme aucune issue. `deploys` reste faux : le déploiement observé est celui d'Infra.
+Le job `test` de ce commit reste vert. Le statut `brain-pro-ci/verification` reste réussi. Le statut `brain-pro-ci/recette` reste `success` sur le même SHA. Le cycle suivant écrit sa ligne `kind` `summary` et n'est pas arrêté. `schema_migrations` contient encore les versions listées, avec les mêmes empreintes. Le passage ne ferme aucune issue. `deploys` reste faux : le déploiement observé est celui d'Infra.
 
 ## 4. Arrêt et retour arrière
 
@@ -60,6 +62,6 @@ Un projet est le dépôt `owner/name`. Un seul environnement courant : `staging`
 
 La migration `0009_project_environment` garde une ligne par dépôt : `repository`, `environment`, `recorded_at`, `reason`.
 
-`staging` vers `prod` exige les quatre codes. Il en manque un : refus `promotion_incomplete`, la ligne ne change pas. La raison enregistrée d'un passage accepté est `promotion`. `prod` vers `staging` est autorisé et tracé, raison `rollback`. Le même environnement est idempotent : aucune nouvelle ligne, raison `unchanged`. Toute autre transition est refusée, code `forbidden`.
+`staging` vers `prod` exige `ci_green`, `verification_ok`, `cycle_summary`, `migrations_listed` et `recette_ok`. Il en manque un : refus `promotion_incomplete`, la ligne ne change pas. La raison enregistrée d'un passage accepté est `promotion`. `prod` vers `staging` est autorisé et tracé, raison `rollback`. Le même environnement est idempotent : aucune nouvelle ligne, raison `unchanged`. Toute autre transition est refusée, code `forbidden`.
 
 Aucune décision ne déploie. Aucun appel de forge ne déploie. `deploys` reste faux. Chaque décision est une ligne `kind` `environment` du journal `brain_core.cycle_journal` : identifiants et codes seulement. Cette ligne ne remplace pas le message du chat d'Infra.
