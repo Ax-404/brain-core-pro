@@ -33,8 +33,6 @@ HIDDEN = "valeur-qui-ne-doit-pas-sortir"
 SHA = "a" * 40
 WHEN = datetime(2026, 12, 7, 10, 0, tzinfo=timezone.utc)
 _EXCHANGE = "L'échange du jeton d'installation a échoué."
-_UNREADABLE = "La clé privée de l'application est illisible."
-_EXPOSED = "La clé privée de l'application est trop exposée."
 
 
 def _pair() -> tuple[bytes, object]:
@@ -232,25 +230,28 @@ class TestInstallationToken(unittest.TestCase):
                 self.assertNotIn(secret, str(caught.exception))
                 self.assertNotIn(str(path), str(caught.exception))
 
-    def test_unreadable_or_wide_key_is_refused(self) -> None:
+    def test_unreadable_or_wide_key_uses_the_current_token(self) -> None:
         missing = self.root / "absente.pem"
-        self._assert_refused(missing, _UNREADABLE)
+        self._assert_current_token(missing)
         wide = _write_key(self.root, 0o600, self.private)
         for mode in (0o644, 0o640, 0o604, 0o666, 0o700):
             with self.subTest(mode=oct(mode)):
                 os.chmod(wide, mode)
-                self._assert_refused(wide, _EXPOSED)
+                self._assert_current_token(wide)
 
-    def _assert_refused(self, path: Path, message: str) -> None:
-        script = _Script([])
+    def _assert_current_token(self, path: Path) -> None:
+        script = _Script([[]])
         forge = self._forge(script, self._env(path))
-        with self.assertRaises(AppTokenError) as caught:
-            forge.list_issues()
-        self.assertEqual(str(caught.exception), message)
-        self.assertNotIn(str(path), str(caught.exception))
-        self.assertNotIn(self.private.decode("utf-8"), str(caught.exception))
-        self.assertEqual(forge.put_status(SHA, "success"), "unavailable")
-        self.assertEqual(script.calls, [])
+        with self.assertLogs("brain_core.forge.app_token", level="WARNING") as captured:
+            self.assertEqual(forge.list_issues(), [])
+        self.assertEqual(len(script.calls), 1)
+        self.assertFalse(script.calls[0].path.endswith("/access_tokens"))
+        self.assertEqual(script.calls[0].headers["Authorization"], f"Bearer {PERSONAL}")
+        text = " ".join(captured.output)
+        self.assertNotIn(str(path), text)
+        self.assertNotIn(PERSONAL, text)
+        self.assertNotIn(self.private.decode("utf-8"), text)
+        self.assertNotIn("PRIVATE", text)
 
     def _assert_jwt(self, signed: str) -> None:
         header = jwt.get_unverified_header(signed)

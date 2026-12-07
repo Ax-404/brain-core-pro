@@ -72,7 +72,10 @@ class InstallationTokens:
             cached = self._fresh(now)
             if cached is not None:
                 return cached
-        kind, settings = _classify(env)
+        try:
+            kind, settings = _classify(env)
+        except AppTokenError:
+            kind, settings = ("incomplete", None)
         if settings is None:
             self._warn(kind)
             return ""
@@ -98,6 +101,19 @@ class InstallationTokens:
                 return
             self._warned.add(kind)
         _LOG.warning("%s", _WARN[kind])
+
+
+def installation_configured(env: Mapping[str, str]) -> bool:
+    """Vrai si l'application est complète, sans ouvrir le réseau.
+
+    Même classement que l'appel : trois variables non vides, identifiants
+    acceptés, fichier de clé régulier et lisible, permissions au plus 0600.
+    Une clé absente, illisible ou trop ouverte rend faux.
+    """
+    try:
+        return _classify(env)[1] is not None
+    except AppTokenError:
+        return False
 
 
 def _classify(env: Mapping[str, str]) -> tuple[str, _Settings | None]:

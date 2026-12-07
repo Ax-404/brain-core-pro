@@ -2,8 +2,11 @@
 
 La commande installée reçoit le propriétaire puis le dépôt. Si l'un des
 deux manque, elle lit ``BRAIN_GITHUB_OWNER`` et ``BRAIN_GITHUB_REPOSITORY``.
-Le jeton vient de l'argument ou de ``GITHUB_TOKEN``. S'il manque encore un
-propriétaire, un dépôt ou un jeton, elle sort sans appel réseau. En
+Le jeton vient de l'argument ou de ``GITHUB_TOKEN``. Une configuration
+d'application complète suffit aussi : trois variables non vides et une clé
+lisible, permissions au plus 0600. S'il manque encore un propriétaire, un
+dépôt, ou à la fois le jeton et cette configuration, elle sort sans appel
+réseau. En
 ``staging``, le dépôt doit figurer dans ``BRAIN_ALLOWED_REPOSITORIES``
 avant tout appel. En ``prod``, cette liste n'est pas exigée. Si une
 forge est injectée, elle est utilisée telle quelle. Sinon, la commande
@@ -49,6 +52,7 @@ from brain_core.fusion_ci import (
     MergeTarget,
     attempt_ci_merge,
 )
+from brain_core.forge.app_token import installation_configured
 from brain_core.forge.github import (
     GITHUB_TOKEN_ENV_VAR,
     GitHubForge,
@@ -460,9 +464,10 @@ def resolve_forge(
     """Choisit la forge de la commande sans ouvrir le réseau ici.
 
     Une forge injectée est rendue telle quelle. Sans forge, le propriétaire,
-    le dépôt et le jeton (argument ou ``GITHUB_TOKEN``) permettent de
-    construire un GitHubForge. Le transport par défaut est celui de
-    l'API publique ; un essai peut en fournir un autre.
+    le dépôt, et un jeton (argument ou ``GITHUB_TOKEN``) ou une configuration
+    d'application complète, permettent de construire un GitHubForge. Le
+    contrôle lit la clé, il n'ouvre pas le réseau. Le transport par défaut
+    est celui de l'API publique ; un essai peut en fournir un autre.
     """
     if forge is not None:
         if not isinstance(repository, str) or not repository.strip():
@@ -668,11 +673,14 @@ def _chosen_adapter(
 
 
 def _token_provided(token: str | None, environ: Mapping[str, str] | None) -> bool:
+    """Jeton fourni, ou application complète. Ce contrôle n'ouvre pas le réseau."""
     if isinstance(token, str) and bool(token.strip()):
         return True
     env = os.environ if environ is None else environ
     value = env.get(GITHUB_TOKEN_ENV_VAR, "")
-    return isinstance(value, str) and bool(value.strip())
+    if isinstance(value, str) and bool(value.strip()):
+        return True
+    return installation_configured(env)
 
 
 def _default_policy_text() -> str:
