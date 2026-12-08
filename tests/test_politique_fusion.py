@@ -136,6 +136,32 @@ class TestFusionPolicy(unittest.TestCase):
                 self.assertIs(decision.merges, False)
                 self.assertIs(decision.conditions_met, False)
 
+    def test_trust_paths_are_expected_and_a_nearby_file_stays_standard(self) -> None:
+        paths = (
+            "src/brain_core/contracts/mission.py",
+            "src/brain_core/garde.py",
+            "src/brain_core/forge/author.py",
+            "docs/promotion.md",
+            "docs/grille-relecteur.md",
+        )
+        for path in paths:
+            with self.subTest(path=path):
+                self.assertTrue((ROOT / path).is_file(), msg=path)
+                decision = evaluate_fusion_policy(_request(paths=(path,)))
+                self.assertIn("governance_touched", decision.reasons)
+                self.assertIs(decision.conditions_met, False)
+                self.assertIs(decision.merges, False)
+        together = evaluate_fusion_policy(_request(paths=paths))
+        self.assertIn("governance_touched", together.reasons)
+        self.assertIs(together.conditions_met, False)
+        self.assertIs(together.merges, False)
+        outside_path = "src/brain_core/autonomy/mission.py"
+        self.assertTrue((ROOT / outside_path).is_file())
+        outside = evaluate_fusion_policy(_request(paths=(outside_path,)))
+        self.assertNotIn("governance_touched", outside.reasons)
+        self.assertIs(outside.conditions_met, True)
+        self.assertIs(outside.merges, False)
+
     def test_disguised_governance_path_blocks_a_ready_request(self) -> None:
         disguised = (
             "docs/foo/../politique-autonomie.yml ",
