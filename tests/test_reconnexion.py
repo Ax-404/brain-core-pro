@@ -228,7 +228,7 @@ def _sleep(log: list[object]) -> object:
 
 
 def _env() -> dict[str, str]:
-    return {"BRAIN_PROJECT_ENV": "prod", DATABASE_URL_ENV: DSN}
+    return {"BRAIN_PROJECT_ENV": "staging", DATABASE_URL_ENV: DSN}
 
 
 class TestConnectionErrorDetection(unittest.TestCase):
@@ -302,7 +302,8 @@ class TestLectureReconnect(unittest.TestCase):
             ],
             log,
         )
-        broken = _Conn(fail_at=1)
+        # fail_at=2 : le premier execute est le load d'apply au démarrage.
+        broken = _Conn(fail_at=2)
         holder = SwappableConnection(broken)
         healthy = _Conn()
         opens = {"count": 0}
@@ -344,7 +345,7 @@ class TestLectureReconnect(unittest.TestCase):
     def test_persistent_failure_exits_for_supervisor(self) -> None:
         log: list[object] = []
         forge = ScriptedForge([[_issue(1, (MISSION_GO_LABEL,))]], log)
-        holder = SwappableConnection(_Conn(fail_at=1))
+        holder = SwappableConnection(_Conn(fail_at=2))
         host = "db.example.invalid"
 
         def opener(_config: object, **_kwargs: object) -> _Conn:
