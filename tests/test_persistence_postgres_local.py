@@ -763,12 +763,8 @@ class TestPostgresLocalInstance(unittest.TestCase):
 
         with self.assertLogs("brain_core.cycle_journal", level="INFO") as written:
             promote_main(
-                "exemple",
-                "depot",
-                environ={ENV_VAR: "prod"},
-                connection=conn,
-                clock=lambda: when,
-                codes=CODES,
+                "exemple", "depot", environ={ENV_VAR: "prod"},
+                connection=conn, clock=lambda: when, codes=CODES,
             )
         self.assertEqual(self._env_count(conn), 1)
         self.assertEqual(_journal_row(written.output)["reason"], "promotion")
@@ -776,12 +772,8 @@ class TestPostgresLocalInstance(unittest.TestCase):
 
         with self.assertLogs("brain_core.cycle_journal", level="INFO") as again:
             promote_main(
-                "exemple",
-                "depot",
-                environ={ENV_VAR: "prod"},
-                connection=conn,
-                clock=lambda: when,
-                codes=CODES,
+                "exemple", "depot", environ={ENV_VAR: "prod"},
+                connection=conn, clock=lambda: when, codes=CODES,
             )
         self.assertEqual(self._env_count(conn), 1)
         self.assertEqual(_journal_row(again.output)["reason"], "unchanged")

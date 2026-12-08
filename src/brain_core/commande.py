@@ -83,7 +83,7 @@ from brain_core.environnement import (
     environment_from_env,
 )
 from brain_core.installe import installed_sha, resolve_reference_sha
-from brain_core.promotion_gates import first_missing, verify
+from brain_core.promotion_gates import ORDER, first_missing, verify
 from brain_core.garde import (
     ClosedGuard,
     GuardConfigError,
@@ -697,14 +697,13 @@ def promote_main(
             _LOG.warning(_CONNECTION_MESSAGE)
             raise SystemExit(2) from None
         if gate == "refus":
-            _LOG.warning(
-                "Lecture forge refusée : droits statuses ou checks insuffisants."
-            )
+            _LOG.warning("Lecture forge refusée : droits statuses ou checks insuffisants.")
             raise SystemExit(2)
-        if gate in {"jeton", "illisible", "sha"}:
+        if gate:
             _LOG.warning("La promotion refuse : %s.", gate)
             raise SystemExit(2)
-        _log_condition_states(states, dry_run=dry_run)
+        parts = " ".join(f"{name}={1 if states.get(name) else 0}" for name in ORDER)
+        _LOG.info("event=promouvoir%s %s", " dry_run=1" if dry_run else "", parts)
         if dry_run:
             return
         missing = first_missing(states)
@@ -1130,20 +1129,6 @@ def _promote_argv(
     owner = positional[0] if positional else None
     repository = positional[1] if len(positional) > 1 else None
     return dry_run, sha, owner, repository
-
-
-def _log_condition_states(states: Mapping[str, bool], *, dry_run: bool) -> None:
-    parts = " ".join(f"{name}={1 if states.get(name) else 0}" for name in (
-        "ci_green",
-        "verification_ok",
-        "cycle_summary",
-        "migrations_listed",
-        "recette_ok",
-    ))
-    if dry_run:
-        _LOG.info("event=promouvoir dry_run=1 %s", parts)
-        return
-    _LOG.info("event=promouvoir %s", parts)
 
 
 def _observed_summary(summary: object) -> Mapping[str, object] | None:

@@ -34,30 +34,41 @@ class _Row:
     def __init__(self, conn: _Conn) -> None:
         self._conn = conn
         self._found: tuple[object, ...] | None = None
+        self._many: list[tuple[object, ...]] = []
 
     def execute(self, query: str, params: object = None) -> None:
+        if "schema_migrations" in query and query.strip().upper().startswith("SELECT"):
+            self._many = list(self._conn.migrations)
+            self._found = None
+            return
         if query.startswith("SELECT"):
             self._found = self._conn.row
+            self._many = []
             return
         if query.startswith("INSERT") and isinstance(params, tuple):
             self._conn.row = (params[1], params[2], params[3])
             self._conn.writes += 1
             self._found = None
+            self._many = []
 
     def fetchone(self) -> tuple[object, ...] | None:
         return self._found
 
     def fetchall(self) -> list[tuple[object, ...]]:
-        return []
+        return list(self._many)
 
     def close(self) -> None:
         return None
 
 
 class _Conn:
-    def __init__(self) -> None:
+    def __init__(self, *, applied: bool = True) -> None:
+        from brain_core.persistence import load_migrations
+
         self.row: tuple[object, ...] | None = None
         self.writes = 0
+        loaded = load_migrations()
+        self.migrations = [(m.version, m.checksum) for m in loaded] if applied else []
 
     def cursor(self) -> _Row:
         return _Row(self)
@@ -370,14 +381,7 @@ class TestPromotionCommand(unittest.TestCase):
         conn = _Conn()
         environ = {ENV_VAR: "prod"}
         with self.assertLogs("brain_core.cycle_journal", level="INFO") as first:
-            promote_main(
-                "exemple",
-                "depot",
-                environ=environ,
-                connection=conn,
-                clock=lambda: WHEN,
-                codes=CODES,
-            )
+            promote_main("exemple", "depot", environ=environ, connection=conn, clock=lambda: WHEN, codes=CODES)
         self.assertEqual(conn.writes, 1)
         line = PostgresProjectStore(conn).load(REPO)
         assert line is not None  # nosec B101 # assertion de test
@@ -388,14 +392,7 @@ class TestPromotionCommand(unittest.TestCase):
             ("environment", "accepted", "promotion", "prod"),
         )
         with self.assertLogs("brain_core.cycle_journal", level="INFO") as second:
-            promote_main(
-                "exemple",
-                "depot",
-                environ=environ,
-                connection=conn,
-                clock=lambda: LATER,
-                codes=CODES,
-            )
+            promote_main("exemple", "depot", environ=environ, connection=conn, clock=lambda: LATER, codes=CODES)
         self.assertEqual(conn.writes, 1)
         kept = PostgresProjectStore(conn).load(REPO)
         assert kept is not None  # nosec B101 # assertion de test
@@ -424,14 +421,7 @@ class TestPromotionCommand(unittest.TestCase):
     def test_startup_after_promotion_does_not_refuse(self) -> None:
         conn = _Conn()
         environ = {ENV_VAR: "prod"}
-        promote_main(
-            "exemple",
-            "depot",
-            environ=environ,
-            connection=conn,
-            clock=lambda: WHEN,
-            codes=CODES,
-        )
+        promote_main("exemple", "depot", environ=environ, connection=conn, clock=lambda: WHEN, codes=CODES)
         with self.assertLogs("brain_core.cycle_journal", level="INFO") as captured:
             _boot(conn, environ, (), LATER)
         self.assertEqual(conn.writes, 1)
@@ -458,14 +448,7 @@ class TestPromotionCommand(unittest.TestCase):
         conn = _Conn()
         environ = {ENV_VAR: "prod", "BRAIN_CORE_DATABASE_URL": "jeton-interdit"}
         with self.assertLogs("brain_core.cycle_journal", level="INFO") as captured:
-            promote_main(
-                "exemple",
-                "depot",
-                environ=environ,
-                connection=conn,
-                clock=lambda: WHEN,
-                codes=CODES,
-            )
+            promote_main("exemple", "depot", environ=environ, connection=conn, clock=lambda: WHEN, codes=CODES)
         self.assertEqual(conn.writes, 1)
         line = PostgresProjectStore(conn).load(REPO)
         assert line is not None  # nosec B101 # assertion de test
@@ -475,14 +458,7 @@ class TestPromotionCommand(unittest.TestCase):
     def test_console_reverts_to_staging(self) -> None:
         conn = _Conn()
         environ = {ENV_VAR: "prod", "BRAIN_CORE_DATABASE_URL": "jeton-interdit"}
-        promote_main(
-            "exemple",
-            "depot",
-            environ=environ,
-            connection=conn,
-            clock=lambda: WHEN,
-            codes=CODES,
-        )
+        promote_main("exemple", "depot", environ=environ, connection=conn, clock=lambda: WHEN, codes=CODES)
         with self.assertLogs("brain_core.cycle_journal", level="INFO") as captured:
             console(["revenir", "exemple", "depot"], environ=environ, connection=conn, clock=lambda: LATER)
         self.assertEqual(conn.writes, 2)
@@ -514,14 +490,7 @@ class TestPromotionCommand(unittest.TestCase):
     def test_revert_rolls_back_through_the_transition(self) -> None:
         conn = _Conn()
         environ = {ENV_VAR: "prod"}
-        promote_main(
-            "exemple",
-            "depot",
-            environ=environ,
-            connection=conn,
-            clock=lambda: WHEN,
-            codes=CODES,
-        )
+        promote_main("exemple", "depot", environ=environ, connection=conn, clock=lambda: WHEN, codes=CODES)
         with self.assertLogs("brain_core.cycle_journal", level="INFO") as captured:
             revert_main("exemple", "depot", environ=environ, connection=conn, clock=lambda: LATER)
         self.assertEqual(conn.writes, 2)
@@ -530,3 +499,169 @@ class TestPromotionCommand(unittest.TestCase):
         self.assertEqual((line.environment, line.reason, line.recorded_at), ("staging", "rollback", LATER))
         row = next(item for item in _rows(captured.output) if item.get("kind") == "environment")
         self.assertEqual((row["decision"], row["reason"], row["environment"]), ("accepted", "rollback", "staging"))
+
+
+SHA = "a" * 40
+OTHER = "b" * 40
+
+
+class OperationalError(Exception):
+    __module__ = "psycopg"
+
+
+class _Cut(_Conn):
+    def cursor(self) -> _Row:
+        raise OperationalError("SSL connection has been closed unexpectedly")
+
+
+class _Reads:
+    def __init__(self) -> None:
+        self.job_state = self.verification_state = self.recette_state = "success"
+        self.error = ""
+
+    def job(self, sha: str) -> str:
+        return self._one("job", self.job_state)
+
+    def verification(self, sha: str) -> str:
+        return self._one("verification", self.verification_state)
+
+    def recette(self, sha: str) -> str:
+        return self._one("recette", self.recette_state)
+
+    def _one(self, name: str, state: str) -> str:
+        from brain_core.controle import ControleErreur
+
+        if self.error == "refus":
+            raise ControleErreur("refus")
+        if self.error == name:
+            raise ControleErreur("illisible")
+        return state
+
+
+def _summary() -> dict[str, object]:
+    from brain_core import cycle_journal as journal
+    from brain_core.cycle_journal import last_summary, reset_last_summary
+
+    reset_last_summary()
+    journal._remember_summary(
+        {
+            "kind": "summary", "ts": "2026-12-08T00:00:00Z", "cycle": "abc",
+            "repository": REPO, "seen": 0, "launched": 0, "refused": 0, "waiting": 0,
+        }
+    )
+    found = last_summary()
+    assert found is not None  # nosec B101 # assertion de test
+    return dict(found)
+
+
+def _go(conn: _Conn, **extra: object) -> None:
+    promote_main(
+        "exemple", "depot", environ={ENV_VAR: "prod"}, connection=conn, clock=lambda: WHEN, **extra
+    )  # type: ignore[arg-type]
+
+
+class TestPromotionGates(unittest.TestCase):
+    def tearDown(self) -> None:
+        from brain_core.cycle_journal import reset_last_summary
+
+        reset_last_summary()
+
+    def test_verify_then_promote_dry_run_and_gaps(self) -> None:
+        from brain_core.installe import resolve_reference_sha
+        from brain_core.promotion_gates import ORDER, first_missing, verify
+
+        self.assertEqual(resolve_reference_sha(requested=SHA, installed=SHA), SHA)
+        self.assertEqual(resolve_reference_sha(requested=OTHER, installed=SHA), "")
+        conn, lecture, summary = _Conn(), _Reads(), _summary()
+        with self.assertLogs("brain_core.cycle_journal", level="INFO"):
+            _go(conn, installed=SHA, lecture=lecture, summary=summary)
+        self.assertEqual(conn.writes, 1)
+        with self.assertLogs("brain_core.cycle_journal", level="INFO") as second:
+            _go(conn, installed=SHA, lecture=lecture, summary=summary)
+        self.assertEqual(conn.writes, 1)
+        self.assertIn('"reason":"unchanged"', "\n".join(second.output))
+        with self.assertLogs("brain_core.commande", level="INFO") as dry:
+            _go(conn, installed=SHA, lecture=_Reads(), summary=_summary(), dry_run=True)
+        self.assertIn("dry_run=1", "\n".join(dry.output))
+        for name in ORDER:
+            self.assertIn(f"{name}=1", "\n".join(dry.output))
+        for attr, state, expected in (
+            ("job_state", "failure", "ci_green"),
+            ("verification_state", "absent", "verification_ok"),
+            ("recette_state", "pending", "recette_ok"),
+        ):
+            with self.subTest(expected=expected):
+                bad = _Reads()
+                setattr(bad, attr, state)
+                gap = _Conn()
+                with self.assertLogs("brain_core.commande", level="WARNING") as captured:
+                    with self.assertRaises(SystemExit) as caught:
+                        _go(gap, installed=SHA, lecture=bad, summary=_summary())
+                self.assertEqual((caught.exception.code, gap.writes), (2, 0))
+                self.assertIn(expected, "\n".join(captured.output))
+        for summary in (None, {"kind": "summary", "halt_cause": "stop_issue"}):
+            gap = _Conn()
+            with self.assertLogs("brain_core.commande", level="WARNING") as captured:
+                with self.assertRaises(SystemExit) as caught:
+                    _go(gap, installed=SHA, lecture=_Reads(), summary=summary)
+            self.assertEqual((caught.exception.code, gap.writes), (2, 0))
+            self.assertIn("cycle_summary", "\n".join(captured.output))
+        gap = _Conn(applied=False)
+        with self.assertLogs("brain_core.commande", level="WARNING") as captured:
+            with self.assertRaises(SystemExit) as caught:
+                _go(gap, installed=SHA, lecture=_Reads(), summary=_summary())
+        self.assertEqual((caught.exception.code, gap.writes), (2, 0))
+        self.assertIn("migrations_listed", "\n".join(captured.output))
+        with self.assertLogs("brain_core.commande", level="WARNING") as captured:
+            with self.assertRaises(SystemExit) as caught:
+                _go(_Conn(), installed=SHA, sha=OTHER, lecture=_Reads(), summary=_summary())
+        self.assertEqual(caught.exception.code, 2)
+        self.assertIn("sha", "\n".join(captured.output))
+        lecture = _Reads()
+        lecture.error = "refus"
+        with self.assertLogs("brain_core.commande", level="WARNING") as captured:
+            with self.assertRaises(SystemExit) as caught:
+                _go(_Conn(), installed=SHA, lecture=lecture, summary=_summary())
+        self.assertEqual(caught.exception.code, 2)
+        self.assertIn("statuses", "\n".join(captured.output))
+        found, states, gate = verify(
+            SHA, connection=_Conn(), environ={}, lecture=_Reads(), summary=_summary()
+        )
+        self.assertEqual((gate, found, first_missing(states)), ("", CODES, ""))
+
+    def test_connection_cut_on_promote_and_revert(self) -> None:
+        for call in (
+            lambda: _go(_Cut(), codes=CODES),
+            lambda: _go(_Cut(), installed=SHA, lecture=_Reads(), summary=_summary()),
+            lambda: revert_main(
+                "exemple", "depot", environ={ENV_VAR: "prod"}, connection=_Cut(), clock=lambda: WHEN
+            ),
+        ):
+            with self.subTest():
+                with self.assertLogs("brain_core.commande", level="WARNING") as captured:
+                    with self.assertRaises(SystemExit) as caught:
+                        call()
+                self.assertEqual(caught.exception.code, 2)
+                self.assertIsNone(caught.exception.__cause__)
+                self.assertIn("Connexion à la base impossible.", "\n".join(captured.output))
+
+    def test_console_dry_run_parses_flags(self) -> None:
+        from unittest.mock import patch
+
+        from brain_core.promotion_gates import ORDER
+
+        conn = _Conn()
+        with patch("brain_core.commande.installed_sha", return_value=SHA):
+            with patch(
+                "brain_core.commande.verify",
+                return_value=(CODES, {name: True for name in ORDER}, ""),
+            ):
+                with self.assertLogs("brain_core.commande", level="INFO") as captured:
+                    console(
+                        ["promouvoir", "--dry-run", "--sha", SHA, "exemple", "depot"],
+                        environ={ENV_VAR: "prod"},
+                        connection=conn,
+                        clock=lambda: WHEN,
+                    )
+        self.assertEqual(conn.writes, 0)
+        self.assertIn("dry_run=1", "\n".join(captured.output))

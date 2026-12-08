@@ -7,16 +7,14 @@ que ``controle``. Aucune écriture. Aucun secret.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from typing import Literal
 
 from brain_core.controle import ControleErreur, open_lecture
-from brain_core.environnement import CODES
 from brain_core.forge.github import GitHubTransport
 from brain_core.persistence import (
     ConnectionProtocol,
     MigrationRunner,
-    assert_migration_names,
     is_connection_error,
     load_migrations,
 )
@@ -44,9 +42,10 @@ def verify(
     transport: GitHubTransport | None = None,
 ) -> GateResult:
     """Codes réunis, état de chaque condition, et motif d'arrêt lecture."""
+    empty = {name: False for name in ORDER}
     if not sha_ok(sha):
-        return frozenset(), _empty_states(), "sha"
-    states: ConditionState = {name: False for name in ORDER}
+        return frozenset(), empty, "sha"
+    states: ConditionState = dict(empty)
     reader = lecture if lecture is not None else open_lecture(environ, transport)
     if reader is None:
         return frozenset(), states, "illisible"
@@ -55,11 +54,15 @@ def verify(
         states["verification_ok"] = _success(reader, "verification", sha)
         states["recette_ok"] = _success(reader, "recette", sha)
     except ControleErreur as exc:
-        return frozenset(), states, _gate_reason(exc.reason)
-    states["cycle_summary"] = _summary_ok(summary)
+        reason = exc.reason if exc.reason in {"refus", "jeton"} else "illisible"
+        return frozenset(), states, reason  # type: ignore[return-value]
+    states["cycle_summary"] = (
+        isinstance(summary, Mapping)
+        and summary.get("kind") == "summary"
+        and "halt_cause" not in summary
+    )
     states["migrations_listed"] = _migrations_ok(connection)
-    found = frozenset(name for name, ok in states.items() if ok)
-    return found, states, ""
+    return frozenset(name for name, ok in states.items() if ok), states, ""
 
 
 def first_missing(states: ConditionState) -> str:
@@ -70,31 +73,16 @@ def first_missing(states: ConditionState) -> str:
     return ""
 
 
-def all_present(codes: frozenset[str]) -> bool:
-    return CODES <= codes
-
-
 def _success(lecture: object, name: str, sha: str) -> bool:
     method = getattr(lecture, name, None)
     if not callable(method):
         raise ControleErreur("illisible")
     try:
-        state = method(sha)
+        return method(sha) == "success"
     except ControleErreur:
         raise
     except Exception:
         raise ControleErreur("illisible") from None
-    return state == "success"
-
-
-def _summary_ok(summary: Mapping[str, object] | None) -> bool:
-    if summary is None or not isinstance(summary, Mapping):
-        return False
-    if summary.get("kind") != "summary":
-        return False
-    if "halt_cause" in summary:
-        return False
-    return True
 
 
 def _migrations_ok(connection: ConnectionProtocol) -> bool:
@@ -105,8 +93,7 @@ def _migrations_ok(connection: ConnectionProtocol) -> bool:
     if not loaded:
         return False
     expected = tuple(f"{index:04d}" for index in range(1, len(loaded) + 1))
-    versions = tuple(item.version for item in loaded)
-    if versions != expected:
+    if tuple(item.version for item in loaded) != expected:
         return False
     try:
         applied = MigrationRunner(connection, migrations=loaded).applied_versions()
@@ -114,28 +101,4 @@ def _migrations_ok(connection: ConnectionProtocol) -> bool:
         if is_connection_error(exc):
             raise
         return False
-    for item in loaded:
-        if applied.get(item.version) != item.checksum:
-            return False
-    return True
-
-
-def _empty_states() -> ConditionState:
-    return {name: False for name in ORDER}
-
-
-def _gate_reason(reason: str) -> Literal["sha", "refus", "jeton", "illisible"]:
-    if reason == "refus":
-        return "refus"
-    if reason == "jeton":
-        return "jeton"
-    return "illisible"
-
-
-def migration_names_complete(names: Sequence[object]) -> bool:
-    """Exposé pour les essais : paires complètes depuis 0001."""
-    try:
-        assert_migration_names(names)
-    except MigrationError:
-        return False
-    return True
+    return all(applied.get(item.version) == item.checksum for item in loaded)
