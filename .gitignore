@@ -2,6 +2,9 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.hypothesis/
+.import_linter_cache/
+mutants/
 .env
 *.pem
 *.key

@@ -14,14 +14,29 @@ Les tests d'acceptation d'une mission viennent du brief. Ils sont écrits avant 
 
 Une étape d'intégration classe les fichiers et les hunks changés en six zones : argent, données perso, sécu/auth, migrations, publication externe, gouvernance. Le mapping zone vers motif est `docs/zones-diff.yml`, à côté de `docs/gouvernance.yml`. La zone gouvernance reprend cette liste unique et ne la duplique pas. Si une zone est touchée, le résultat du contrôle est `revue d'Axel requise`, avec le résumé des zones et des fichiers. Sinon, rien n'est demandé.
 
-## L3 à L4 — PRs à venir
+## L2+ — outils (avant L3)
 
-L0, L1 et L2 sont en vigueur. Les couches suivantes sont planifiées comme pull requests de gouvernance distinctes, non livrées ici.
+L0, L1 et L2 restent en vigueur. L2+ ajoute des outils de machine dans le job `test` existant, sans nouveau check required et sans toucher au ruleset :
 
-### L3 — revue par un modèle distinct
+1. **import-linter** — contrats de frontières d'import alignés sur les six zones de `docs/zones-diff.yml` (paquets `paiement` et `donnees_perso`, migrations, publication externe, plus contrats `forbidden` / `protected` pour sécu/auth et gouvernance). Étape bloquante `scripts/ci/import_linter_check.py`.
+2. **vulture** — détection de code mort à confiance ≥ 80, avec liste d'exceptions versionnée `docs/exceptions-vulture.md` (chaque entrée justifiée). Étape bloquante `scripts/ci/vulture_check.py`.
+3. **hypothesis** — tests de propriétés sur les fonctions de décision (promotion `decide`, politique de fusion `evaluate_fusion_policy`, qualification `qualify_demand`), placés en acceptation sous `tests/acceptance/l2-plus-tools/`.
+4. **mutmut** — mutation testing uniquement sur les modules de décision listés dans `docs/seuil-mutmut.yml`. Sur une pull request : intersection avec les fichiers du diff, score ≥ seuil versionné. Run complet la nuit via `.github/workflows/mutmut-nuit.yml` (schedule, sans secret).
 
-Une revue est faite par un modèle différent de l'auteur, et cette séparation est vérifiée en intégration continue.
+Pas de TLA+, Lean ni Z3 à ce palier.
 
-### L4 — mesures et paliers
+### Seuil mutmut et runtime
+
+Le seuil et les modules sont dans `docs/seuil-mutmut.yml`. Le score vaut `tués / (tués + survivants)` ; un timeout ou un mutant suspect compte comme non tué. Seuil retenu : `0.75`. Mesure locale sur la branche : environ `28` s pour `894` mutants (`701` tués, `193` survivants, score `0.784`). Le runtime et le seuil sont versionnés dans `docs/seuil-mutmut.yml`.
+
+## L3 — revue par un modèle distinct (à venir)
+
+Une revue est faite par un modèle différent de l'auteur, et cette séparation est vérifiée en intégration continue. L3 ne commence qu'après L2+.
+
+## L4 — mesures et paliers (à venir)
 
 Le temps Axel par mission et les retours arrière sont mesurés dans `cycle_journal` pour décider des paliers `A0` à `A3`.
+
+## Plus tard — harnais et Brainiac
+
+Après L4, un harnais de rejeu déterministe des cycles `cycle_journal` et un petit jeu d'évals pour les règles et prompts encore liés au jugement agent. Toujours sans TLA+, Lean ni Z3.

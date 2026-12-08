@@ -1,0 +1,11 @@
+# Seuil de score mutmut pour les modules de décision.
+# score = tués / (tués + survivants). Les mutants hors délai ou suspects comptent comme non tués.
+# Mesure locale documentée dans docs/plan-securite-machine.md (L2+).
+modules:
+  - src/brain_core/environnement.py
+  - src/brain_core/promotion_gates.py
+  - src/brain_core/autonomy/fusion_policy.py
+  - src/brain_core/qualification.py
+seuil: 0.75
+runtime_mesure_secondes: 28
+runtime_note: "mesure locale 2026-12-09 : 701 tués / 193 survivants (score 0.784) en ~28 s sur 894 mutants"
