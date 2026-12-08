@@ -121,7 +121,7 @@ def _lecture(forge: _Rounds, adapter: _Adapter):
         adapter=adapter,
         policy_text=_POLICY,
         connection=_Connection(),  # type: ignore[arg-type]
-        environ={"BRAIN_PROJECT_ENV": "prod"},
+        environ={"BRAIN_PROJECT_ENV": "staging"},
     )
 
 
