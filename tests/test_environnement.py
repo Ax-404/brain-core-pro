@@ -7,7 +7,7 @@ import json
 import unittest
 from datetime import datetime, timezone
 
-from brain_core.commande import main, run
+from brain_core.commande import console, main, promote_main, revert_main, run
 from brain_core.contracts import STOP_LABEL
 from brain_core.environnement import (
     CODES,
@@ -296,6 +296,7 @@ class TestEnvironmentStartup(unittest.TestCase):
         with self.assertRaises(InvalidLectureError) as caught:
             _boot(conn, {ENV_VAR: "prod"}, MISSING, WHEN)
         self.assertIn("promotion_incomplete", str(caught.exception))
+        self.assertIn("brain-lecture promouvoir", str(caught.exception))
         self.assertEqual(conn.writes, 0)
         self.assertIsNone(PostgresProjectStore(conn).load(REPO))
 
@@ -342,3 +343,113 @@ class TestEnvironmentStartup(unittest.TestCase):
         self.assertNotIn(HOSTILE, text)
         self.assertNotIn("example.invalid", text)
         self.assertEqual(_rows(captured.output)[0]["reason"], "forbidden")
+
+
+class TestPromotionCommand(unittest.TestCase):
+    def test_promotion_writes_prod_and_rerun_is_unchanged(self) -> None:
+        conn = _Conn()
+        environ = {ENV_VAR: "prod"}
+        with self.assertLogs("brain_core.cycle_journal", level="INFO") as first:
+            promote_main("exemple", "depot", environ=environ, connection=conn, clock=lambda: WHEN)
+        self.assertEqual(conn.writes, 1)
+        line = PostgresProjectStore(conn).load(REPO)
+        assert line is not None  # nosec B101 # assertion de test
+        self.assertEqual((line.environment, line.reason, line.recorded_at), ("prod", "promotion", WHEN))
+        opened = _rows(first.output)[0]
+        self.assertEqual(
+            (opened["kind"], opened["decision"], opened["reason"], opened["environment"]),
+            ("environment", "accepted", "promotion", "prod"),
+        )
+        with self.assertLogs("brain_core.cycle_journal", level="INFO") as second:
+            promote_main("exemple", "depot", environ=environ, connection=conn, clock=lambda: LATER)
+        self.assertEqual(conn.writes, 1)
+        kept = PostgresProjectStore(conn).load(REPO)
+        assert kept is not None  # nosec B101 # assertion de test
+        self.assertEqual(kept.recorded_at, WHEN)
+        again = next(row for row in _rows(second.output) if row.get("kind") == "environment")
+        self.assertEqual((again["decision"], again["reason"], again["environment"]), ("unchanged", "unchanged", "prod"))
+
+    def test_missing_code_refuses_without_a_line(self) -> None:
+        conn = _Conn()
+        with self.assertLogs("brain_core.cycle_journal", level="INFO") as captured:
+            with self.assertRaises(SystemExit) as caught:
+                promote_main(
+                    "exemple",
+                    "depot",
+                    environ={ENV_VAR: "prod"},
+                    connection=conn,
+                    clock=lambda: WHEN,
+                    codes=MISSING,
+                )
+        self.assertEqual(caught.exception.code, 2)
+        self.assertEqual(conn.writes, 0)
+        self.assertIsNone(PostgresProjectStore(conn).load(REPO))
+        self.assertEqual(_rows(captured.output)[0]["reason"], "promotion_incomplete")
+        self.assertNotIn("jeton-interdit", "\n".join(captured.output))
+
+    def test_startup_after_promotion_does_not_refuse(self) -> None:
+        conn = _Conn()
+        environ = {ENV_VAR: "prod"}
+        promote_main("exemple", "depot", environ=environ, connection=conn, clock=lambda: WHEN)
+        with self.assertLogs("brain_core.cycle_journal", level="INFO") as captured:
+            _boot(conn, environ, (), LATER)
+        self.assertEqual(conn.writes, 1)
+        kept = PostgresProjectStore(conn).load(REPO)
+        assert kept is not None  # nosec B101 # assertion de test
+        self.assertEqual((kept.environment, kept.reason, kept.recorded_at), ("prod", "promotion", WHEN))
+        again = next(row for row in _rows(captured.output) if row.get("kind") == "environment")
+        self.assertEqual((again["decision"], again["reason"]), ("unchanged", "unchanged"))
+
+    def test_startup_names_the_promotion_command_without_a_secret(self) -> None:
+        conn = _Conn()
+        hidden = {ENV_VAR: "prod", "BRAIN_CORE_DATABASE_URL": "jeton-interdit"}
+        with self.assertLogs("brain_core.commande", level="WARNING") as captured:
+            with self.assertRaises(InvalidLectureError) as caught:
+                _boot(conn, hidden, (), WHEN)
+        self.assertIn("brain-lecture promouvoir", str(caught.exception))
+        text = "\n".join(captured.output)
+        self.assertIn("brain-lecture promouvoir", text)
+        self.assertNotIn("jeton-interdit", text)
+        self.assertNotIn("example.invalid", text)
+        self.assertEqual(conn.writes, 0)
+
+    def test_console_promotes_with_the_five_codes(self) -> None:
+        conn = _Conn()
+        environ = {ENV_VAR: "prod", "BRAIN_CORE_DATABASE_URL": "jeton-interdit"}
+        with self.assertLogs("brain_core.cycle_journal", level="INFO") as captured:
+            console(["promouvoir", "exemple", "depot"], environ=environ, connection=conn, clock=lambda: WHEN)
+        self.assertEqual(conn.writes, 1)
+        line = PostgresProjectStore(conn).load(REPO)
+        assert line is not None  # nosec B101 # assertion de test
+        self.assertEqual((line.environment, line.reason), ("prod", "promotion"))
+        self.assertNotIn("jeton-interdit", "\n".join(captured.output))
+
+    def test_promotion_refuses_when_the_variable_is_not_prod(self) -> None:
+        conn = _Conn()
+        with self.assertLogs("brain_core.commande", level="WARNING") as captured:
+            with self.assertRaises(SystemExit) as caught:
+                promote_main(
+                    "exemple",
+                    "depot",
+                    environ={ENV_VAR: HOSTILE},
+                    connection=conn,
+                    clock=lambda: WHEN,
+                )
+        self.assertEqual(caught.exception.code, 2)
+        self.assertEqual(conn.writes, 0)
+        text = "\n".join(captured.output)
+        self.assertNotIn(HOSTILE, text)
+        self.assertNotIn("example.invalid", text)
+
+    def test_revert_rolls_back_through_the_transition(self) -> None:
+        conn = _Conn()
+        environ = {ENV_VAR: "prod"}
+        promote_main("exemple", "depot", environ=environ, connection=conn, clock=lambda: WHEN)
+        with self.assertLogs("brain_core.cycle_journal", level="INFO") as captured:
+            revert_main("exemple", "depot", environ=environ, connection=conn, clock=lambda: LATER)
+        self.assertEqual(conn.writes, 2)
+        line = PostgresProjectStore(conn).load(REPO)
+        assert line is not None  # nosec B101 # assertion de test
+        self.assertEqual((line.environment, line.reason, line.recorded_at), ("staging", "rollback", LATER))
+        row = next(item for item in _rows(captured.output) if item.get("kind") == "environment")
+        self.assertEqual((row["decision"], row["reason"], row["environment"]), ("accepted", "rollback", "staging"))

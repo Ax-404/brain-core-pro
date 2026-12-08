@@ -16,10 +16,12 @@ Si ``BRAIN_CORE_DATABASE_URL`` est définie, la commande ouvre cette
 connexion, la passe au passage, puis la ferme. Si elle est absente, la
 lecture a lieu et la base n'est pas ouverte. Chaque cycle écrit le journal.
 Lorsque la connexion est ouverte, le démarrage appelle ``apply`` avant la
-boucle. Le tick ne le fait pas : la variable vaut pour tout le processus,
-et un redémarrage relit la ligne sans en écrire une seconde. Les codes sont
-ceux déjà fournis à l'appel. La commande installée n'en fournit aucun. Une
-transition refusée s'arrête sans recopier la valeur. La commande ne ferme pas d'issue.
+boucle, sans code. Le tick ne le fait pas. Après une ligne ``prod``, ce
+démarrage relit ``unchanged``. Sans cette ligne, ``prod`` refuse
+``promotion_incomplete`` et indique ``brain-lecture promouvoir``. Cette
+sous-commande écrit la ligne avec les cinq codes déjà nommés. ``revenir``
+demande ``staging``. Une transition refusée s'arrête sans recopier la valeur.
+La commande ne ferme pas d'issue.
 Sans adaptateur, la commande installée demande le runtime lorsque
 ``CURSOR_API_KEY`` est présente et non vide. Sans clé, l'adaptateur nul
 reste, sans erreur et sans appel. Un appel qui fixe ``use_runtime``
@@ -69,7 +71,16 @@ from brain_core.harnais.transport import CursorTransport
 from brain_core.cycle_journal import write_cycle, write_events
 from brain_core.corrections import CorrectionRequest, CorrectionSignal
 from brain_core.depot import note_repository_refusal, repository_refusal
-from brain_core.environnement import ENV_VAR, ProjectEnvError, apply, environment_from_env
+from brain_core.environnement import (
+    CODES,
+    ENV_VAR,
+    PROD,
+    STAGING,
+    ProjectDecision,
+    ProjectEnvError,
+    apply,
+    environment_from_env,
+)
 from brain_core.garde import (
     ClosedGuard,
     GuardConfigError,
@@ -129,6 +140,11 @@ _LOG_LEVELS = {
     "DEBUG": logging.DEBUG,
 }
 _CONNECTION_MESSAGE = "Connexion à la base impossible."
+_PROMOTE_WORD = "promouvoir"
+_REVERT_WORD = "revenir"
+_PROMOTE_COMMAND = "brain-lecture promouvoir"
+_REVERT_COMMAND = "brain-lecture revenir"
+_LOG = logging.getLogger("brain_core.commande")
 
 
 @dataclass(frozen=True)
@@ -587,14 +603,74 @@ def _lecture_handler(logger: logging.Logger) -> logging.Handler | None:
     return None
 
 
-def console(argv: list[str] | None = None, *, environ: Mapping[str, str] | None = None) -> None:
+def console(
+    argv: list[str] | None = None,
+    *,
+    environ: Mapping[str, str] | None = None,
+    connection: ConnectionProtocol | None = None,
+    clock: Callable[[], datetime] | None = None,
+) -> None:
     """Point d'entrée installable. Sans argument, lit la ligne et l'environnement."""
     args = list(sys.argv[1:]) if argv is None else list(argv)
     source = os.environ if environ is None else environ
     positional = [item for item in args if isinstance(item, str) and not item.startswith("-")]
+    if positional and positional[0] == _PROMOTE_WORD:
+        promote_main(
+            positional[1] if len(positional) > 1 else None,
+            positional[2] if len(positional) > 2 else None,
+            environ=source,
+            connection=connection,
+            clock=clock,
+        )
+        return
+    if positional and positional[0] == _REVERT_WORD:
+        revert_main(
+            positional[1] if len(positional) > 1 else None,
+            positional[2] if len(positional) > 2 else None,
+            environ=source,
+            connection=connection,
+            clock=clock,
+        )
+        return
     owner = positional[0] if positional else None
     repository = positional[1] if len(positional) > 1 else None
     main(owner, repository, environ=source)
+
+
+def promote_main(
+    owner: str | None = None,
+    repository: str | None = None,
+    *,
+    environ: Mapping[str, str] | None = None,
+    connection: ConnectionProtocol | None = None,
+    clock: Callable[[], datetime] | None = None,
+    codes: Collection[str] | None = None,
+) -> None:
+    """Écrit la ligne prod par la transition, avec les cinq codes."""
+    source = os.environ if environ is None else environ
+    configure_logging(source)
+    if not _prod_requested(source):
+        _LOG.warning("La promotion exige %s=prod.", ENV_VAR)
+        raise SystemExit(2)
+    name = _repository_name(owner, repository, source)
+    _LOG.info("event=environnement commande=%s", _PROMOTE_COMMAND)
+    _write_transition(source, connection, clock, PROD, CODES if codes is None else codes, name)
+
+
+def revert_main(
+    owner: str | None = None,
+    repository: str | None = None,
+    *,
+    environ: Mapping[str, str] | None = None,
+    connection: ConnectionProtocol | None = None,
+    clock: Callable[[], datetime] | None = None,
+) -> None:
+    """Demande staging. De prod, la transition enregistrée est rollback."""
+    source = os.environ if environ is None else environ
+    configure_logging(source)
+    name = _repository_name(owner, repository, source)
+    _LOG.info("event=environnement commande=%s", _REVERT_COMMAND)
+    _write_transition(source, connection, clock, STAGING, (), name)
 
 
 def main(
@@ -919,6 +995,74 @@ def _project_environment_known(environ: Mapping[str, str], repository: str) -> b
     return True
 
 
+def _prod_requested(environ: Mapping[str, str]) -> bool:
+    try:
+        return environment_from_env(environ) == PROD
+    except ProjectEnvError:
+        return False
+
+
+def _repository_name(owner: str | None, repository: str | None, environ: Mapping[str, str]) -> str:
+    chosen_owner = _nonempty(owner) or _from_environ(environ, _OWNER_ENV)
+    chosen_repository = _nonempty(repository) or _from_environ(environ, _REPOSITORY_ENV)
+    if chosen_owner is None or chosen_repository is None:
+        _LOG.warning("event=environnement reason=depot")
+        raise SystemExit(2)
+    return chosen_owner + "/" + chosen_repository
+
+
+def _write_transition(
+    environ: Mapping[str, str],
+    connection: ConnectionProtocol | None,
+    clock: Callable[[], datetime] | None,
+    requested: str,
+    codes: Collection[str],
+    repository: str,
+) -> None:
+    owned = connection is None
+    opened = _opened_connection(environ, connection)
+    try:
+        try:
+            decision = apply(
+                PostgresProjectStore(opened), repository, requested, codes, _moment(clock),
+            )
+        except ProjectEnvError:
+            _LOG.warning("event=environnement reason=illisible")
+            raise SystemExit(2) from None
+        _announce(decision)
+    finally:
+        if owned:
+            opened.close()
+
+
+def _opened_connection(
+    environ: Mapping[str, str], connection: ConnectionProtocol | None,
+) -> ConnectionProtocol:
+    if connection is not None:
+        return connection
+    try:
+        opened = _connection_from_env(environ)
+    except SystemExit:
+        _LOG.warning(_CONNECTION_MESSAGE)
+        raise SystemExit(2) from None
+    if opened is None:
+        _LOG.warning(_CONNECTION_MESSAGE)
+        raise SystemExit(2)
+    return opened
+
+
+def _announce(decision: ProjectDecision) -> None:
+    if decision.decision == "refused":
+        _LOG.warning("La transition d'environnement est refusée : %s.", decision.reason)
+        raise SystemExit(2)
+    _LOG.info(
+        "event=environnement decision=%s reason=%s environment=%s",
+        decision.decision,
+        decision.reason,
+        decision.environment,
+    )
+
+
 def _record_project_environment(
     environ: Mapping[str, str],
     repository: str,
@@ -931,6 +1075,8 @@ def _record_project_environment(
     Le tick ne le fait pas. La variable dure le temps du processus : au
     redémarrage, le même environnement ne produit pas une seconde ligne.
     Les codes sont ceux déjà fournis. Ce passage ne les redécouvre pas.
+    La commande de lecture n'en fournit aucun. Le refus ``promotion_incomplete``
+    indique ``brain-lecture promouvoir``.
     """
     try:
         requested = environment_from_env(environ)
@@ -944,6 +1090,16 @@ def _record_project_environment(
     except ProjectEnvError as exc:
         raise _EnvironmentStop(str(exc)) from None
     if decision.decision == "refused":
+        if decision.reason == "promotion_incomplete":
+            _LOG.warning(
+                "La transition d'environnement est refusée : promotion_incomplete. Lancez : %s",
+                _PROMOTE_COMMAND,
+            )
+            raise _EnvironmentStop(
+                "La transition d'environnement est refusée : promotion_incomplete. Lancez : "
+                + _PROMOTE_COMMAND
+                + "."
+            )
         raise _EnvironmentStop("La transition d'environnement est refusée : " + decision.reason + ".")
 
 

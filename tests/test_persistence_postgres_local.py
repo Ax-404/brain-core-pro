@@ -23,7 +23,7 @@ import tempfile
 import unittest
 from typing import Any
 
-from brain_core.commande import run
+from brain_core.commande import promote_main, run
 from brain_core.contracts import STOP_LABEL
 from brain_core.environnement import CODES, ENV_VAR
 from brain_core.forge.ports import ForgeIssue
@@ -743,17 +743,41 @@ class TestPostgresLocalInstance(unittest.TestCase):
             with self.assertRaises(InvalidLectureError) as refused:
                 boot({ENV_VAR: "prod"})
         self.assertIn("promotion_incomplete", str(refused.exception))
+        self.assertIn("brain-lecture promouvoir", str(refused.exception))
         self.assertEqual(self._env_count(conn), 0)
         self.assertEqual(_journal_row(missing.output)["reason"], "promotion_incomplete")
 
+        with self.assertLogs("brain_core.cycle_journal", level="INFO") as incomplete:
+            with self.assertRaises(SystemExit) as denied:
+                promote_main(
+                    "exemple",
+                    "depot",
+                    environ={ENV_VAR: "prod"},
+                    connection=conn,
+                    clock=lambda: when,
+                    codes=CODES - {"recette_ok"},
+                )
+        self.assertEqual(denied.exception.code, 2)
+        self.assertEqual(self._env_count(conn), 0)
+        self.assertEqual(_journal_row(incomplete.output)["reason"], "promotion_incomplete")
+
         with self.assertLogs("brain_core.cycle_journal", level="INFO") as written:
-            boot({ENV_VAR: "prod"}, CODES)
+            promote_main(
+                "exemple", "depot", environ={ENV_VAR: "prod"}, connection=conn, clock=lambda: when,
+            )
         self.assertEqual(self._env_count(conn), 1)
         self.assertEqual(_journal_row(written.output)["reason"], "promotion")
         self.assertEqual(self._env_line(conn), ("prod", "promotion"))
 
+        with self.assertLogs("brain_core.cycle_journal", level="INFO") as again:
+            promote_main(
+                "exemple", "depot", environ={ENV_VAR: "prod"}, connection=conn, clock=lambda: when,
+            )
+        self.assertEqual(self._env_count(conn), 1)
+        self.assertEqual(_journal_row(again.output)["reason"], "unchanged")
+
         with self.assertLogs("brain_core.cycle_journal", level="INFO") as restart:
-            boot({ENV_VAR: "prod"}, CODES)
+            boot({ENV_VAR: "prod"})
         self.assertEqual(self._env_count(conn), 1)
         self.assertEqual(_journal_row(restart.output)["reason"], "unchanged")
         self.assertEqual(self._env_line(conn), ("prod", "promotion"))
