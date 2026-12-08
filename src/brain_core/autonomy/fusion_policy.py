@@ -27,6 +27,11 @@ _FILES = frozenset(
         "docs/regles-anti-slop.yml",
         "docs/routage-runtime.yml",
         "docs/frontieres.md",
+        "docs/promotion.md",
+        "docs/grille-relecteur.md",
+        "src/brain_core/contracts/mission.py",
+        "src/brain_core/garde.py",
+        "src/brain_core/forge/author.py",
         "pyproject.toml",
     }
 )

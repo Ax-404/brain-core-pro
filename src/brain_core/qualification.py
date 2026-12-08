@@ -194,6 +194,8 @@ def _governance_list(facts_text: object) -> tuple[str, ...] | None:
     for line in facts_text.splitlines():
         if _GOVERNANCE_LINE not in line:
             continue
+        if "(obsolète" in line:
+            continue
         seen = True
         found.extend(re.findall(r"`([^`]+)`", line))
     if not seen:

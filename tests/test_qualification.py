@@ -77,6 +77,29 @@ class TestQualification(unittest.TestCase):
         self.assertIs(outside.merges_automatically, False)
         self.assertNotIn("fichier_gouvernance", outside.reasons)
 
+    def test_obsolete_governance_bullet_is_not_read(self) -> None:
+        document = (
+            "- Fichiers de gouvernance, fusionnés seulement par le propriétaire : "
+            "`docs/only-obsolete.md`. (obsolète 2026-12-08 : remplacé par le fait suivant.)\n"
+            "- Fichiers de gouvernance, fusionnés seulement par le propriétaire : "
+            "`docs/faits-durables.md`.\n"
+        )
+        policy = _policy()
+        only_obsolete = qualify_demand(
+            ("docs/only-obsolete.md",),
+            facts_text=document,
+            policy=policy,
+        )
+        self.assertEqual(only_obsolete.kind, "standard")
+        self.assertNotIn("fichier_gouvernance", only_obsolete.reasons)
+        active = qualify_demand(
+            ("docs/faits-durables.md",),
+            facts_text=document,
+            policy=policy,
+        )
+        self.assertEqual(active.kind, "gouvernance")
+        self.assertIn("fichier_gouvernance", active.reasons)
+
     def test_standard_demand_and_unreadable_inputs(self) -> None:
         facts = _facts()
         policy = _policy()
