@@ -204,7 +204,8 @@ class TestSeuil(unittest.TestCase):
         finally:
             logger.removeHandler(handler)
         self.assertIsInstance(decision, GuardDecision)
-        assert decision is not None
+        if decision is None:
+            raise AssertionError("decision")
         self.assertEqual(decision.outcome, "stopped")
         self.assertEqual(decision.reason, "disjoncteur")
         self.assertEqual(handler.found, ["event=disjoncteur etat=ouvert"])
