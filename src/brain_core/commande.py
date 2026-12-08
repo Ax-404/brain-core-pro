@@ -1089,6 +1089,11 @@ def _record_project_environment(
         )
     except ProjectEnvError as exc:
         raise _EnvironmentStop(str(exc)) from None
+    except Exception as exc:
+        if not is_connection_error(exc):
+            raise
+        _LOG.warning(_CONNECTION_MESSAGE)
+        raise SystemExit(2) from None
     if decision.decision == "refused":
         if decision.reason == "promotion_incomplete":
             _LOG.warning(

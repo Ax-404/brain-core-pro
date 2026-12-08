@@ -344,6 +344,26 @@ class TestEnvironmentStartup(unittest.TestCase):
         self.assertNotIn("example.invalid", text)
         self.assertEqual(_rows(captured.output)[0]["reason"], "forbidden")
 
+    def test_main_exits_on_incomplete_promotion_with_the_command(self) -> None:
+        conn = _Conn()
+        with self.assertLogs("brain_core.commande", level="WARNING") as captured:
+            with self.assertLogs("brain_core.cycle_journal", level="INFO") as journal:
+                with self.assertRaises(SystemExit) as caught:
+                    main(
+                        _Stop(),
+                        repository=REPO,
+                        environ={ENV_VAR: "prod"},
+                        connection=conn,
+                        clock=lambda: WHEN,
+                        sleep=lambda _duration: None,
+                    )
+        self.assertEqual(caught.exception.code, 2)
+        self.assertEqual(conn.writes, 0)
+        self.assertIsNone(PostgresProjectStore(conn).load(REPO))
+        text = "\n".join(captured.output)
+        self.assertIn("Lancez : brain-lecture promouvoir", text)
+        self.assertEqual(_rows(journal.output)[0]["reason"], "promotion_incomplete")
+
 
 class TestPromotionCommand(unittest.TestCase):
     def test_promotion_writes_prod_and_rerun_is_unchanged(self) -> None:
@@ -423,6 +443,21 @@ class TestPromotionCommand(unittest.TestCase):
         assert line is not None  # nosec B101 # assertion de test
         self.assertEqual((line.environment, line.reason), ("prod", "promotion"))
         self.assertNotIn("jeton-interdit", "\n".join(captured.output))
+
+    def test_console_reverts_to_staging(self) -> None:
+        conn = _Conn()
+        environ = {ENV_VAR: "prod", "BRAIN_CORE_DATABASE_URL": "jeton-interdit"}
+        console(["promouvoir", "exemple", "depot"], environ=environ, connection=conn, clock=lambda: WHEN)
+        with self.assertLogs("brain_core.cycle_journal", level="INFO") as captured:
+            console(["revenir", "exemple", "depot"], environ=environ, connection=conn, clock=lambda: LATER)
+        self.assertEqual(conn.writes, 2)
+        line = PostgresProjectStore(conn).load(REPO)
+        assert line is not None  # nosec B101 # assertion de test
+        self.assertEqual((line.environment, line.reason, line.recorded_at), ("staging", "rollback", LATER))
+        text = "\n".join(captured.output)
+        self.assertNotIn("jeton-interdit", text)
+        row = next(item for item in _rows(captured.output) if item.get("kind") == "environment")
+        self.assertEqual((row["decision"], row["reason"], row["environment"]), ("accepted", "rollback", "staging"))
 
     def test_promotion_refuses_when_the_variable_is_not_prod(self) -> None:
         conn = _Conn()
