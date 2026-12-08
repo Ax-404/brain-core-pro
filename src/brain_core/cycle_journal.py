@@ -76,9 +76,9 @@ def write_cycle(
     if cycle.halt_cause is not None:
         summary["halt_cause"] = str(cycle.halt_cause)
     _emit(summary)
-    kind = type(connection).__module__ if connection is not None else ""
-    if kind.startswith("psycopg") or hasattr(connection, "transaction_status"):
-        store_summary(connection, summary)
+    target = _persistable(connection)
+    if target is not None:
+        store_summary(target, summary)
 
 
 def _entries(
@@ -221,6 +221,21 @@ def store_summary(connection: object, payload: Mapping[str, object]) -> None:
                 cursor.close()
     except Exception:
         _rollback(connection)
+
+
+def _persistable(connection: object | None) -> object | None:
+    """Connexion réelle sous un éventuel ``SwappableConnection``, si persistable."""
+    if connection is None:
+        return None
+    current = connection
+    from brain_core.persistence.reconnexion import SwappableConnection
+
+    if isinstance(current, SwappableConnection):
+        current = current.underlying()
+    module = type(current).__module__
+    if module.startswith("psycopg") or hasattr(current, "transaction_status"):
+        return current
+    return None
 
 
 def _table(connection: object, name: str) -> bool:

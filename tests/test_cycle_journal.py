@@ -25,6 +25,7 @@ from brain_core.garde import (
     observe,
 )
 from brain_core.lecture import read_once
+from brain_core.persistence import SwappableConnection
 
 
 REPO = "exemple/projet"
@@ -116,6 +117,49 @@ class _Store:
                 found.append(_select_row(row))
         found.sort(key=lambda item: item[3] if isinstance(item[3], datetime) else WHEN, reverse=True)
         return found
+
+
+class _JournalRow:
+    def __init__(self, conn: _JournalConn) -> None:
+        self._conn = conn
+        self._found: tuple[object, ...] | None = None
+
+    def execute(self, query: str, params: object = None) -> None:
+        if "to_regclass" in query:
+            self._found = ("cycle_journal",)
+            return
+        if query.startswith("INSERT") and "cycle_journal" in query and isinstance(params, tuple):
+            self._conn.payloads.append(json.loads(str(params[0])))
+            self._found = None
+            return
+        self._found = None
+
+    def fetchone(self) -> tuple[object, ...] | None:
+        return self._found
+
+    def fetchall(self) -> list[tuple[object, ...]]:
+        return []
+
+    def close(self) -> None:
+        return None
+
+
+class _JournalConn:
+    def __init__(self) -> None:
+        self.payloads: list[dict[str, object]] = []
+        self.transaction_status = "I"
+
+    def cursor(self) -> _JournalRow:
+        return _JournalRow(self)
+
+    def commit(self) -> None:
+        return None
+
+    def rollback(self) -> None:
+        return None
+
+    def close(self) -> None:
+        return None
 
 
 def _select_row(row: tuple[object, ...]) -> tuple[object, ...]:
@@ -230,6 +274,18 @@ class TestCycleJournalFormat(unittest.TestCase):
         self.assertEqual(row["decision"], "refuse")
         self.assertEqual(row["next_launch_at"], "2026-01-01T06:00:00Z")
         self.assertEqual(row["launches_today"], 1)
+
+    def test_swappable_persists_via_underlying_connection(self) -> None:
+        cycle = read_once(_Forge([[_issue(4, (MISSION_GO_LABEL,))]]), repository=REPO, clock=_Clock())
+        inner = _JournalConn()
+        wrapped = SwappableConnection(inner)
+        plain = _Store()
+        with self.assertLogs("brain_core.cycle_journal", level="INFO"):
+            write_cycle(repository=REPO, cycle=cycle, tick=None, notes=(), connection=wrapped)
+            write_cycle(repository=REPO, cycle=cycle, tick=None, notes=(), connection=plain)
+        self.assertEqual(len(inner.payloads), 1)
+        self.assertEqual(inner.payloads[0]["kind"], "summary")
+        self.assertIs(wrapped.underlying(), inner)
 
 
 class TestCycleWithFakeClient(unittest.TestCase):

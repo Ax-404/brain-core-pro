@@ -46,6 +46,10 @@ class SwappableConnection:
             )
         self._inner = inner
 
+    def underlying(self) -> ConnectionProtocol:
+        """Connexion réelle sous le support."""
+        return self._inner
+
     def cursor(self) -> CursorProtocol:
         return self._inner.cursor()
 
