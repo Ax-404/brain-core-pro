@@ -93,6 +93,39 @@ class TestMutmutSeuil(unittest.TestCase):
         )
 
 
+class TestImportLinterCheck(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.mod = _load(
+            "import_linter_check", ROOT / "scripts" / "ci" / "import_linter_check.py"
+        )
+
+    def test_script_does_not_call_the_inert_module_entry(self) -> None:
+        source = (ROOT / "scripts" / "ci" / "import_linter_check.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertNotIn("-m\", \"importlinter.cli\"", source)
+        self.assertNotIn("-m', 'importlinter.cli'", source)
+        self.assertIn("lint_imports", source)
+
+    def test_empty_output_is_a_failure(self) -> None:
+        self.assertEqual(self.mod.evaluate("", 0), 1)
+        self.assertEqual(self.mod.evaluate("Contracts: 0 kept, 0 broken.\n", 0), 1)
+        self.assertEqual(self.mod.evaluate("Contracts: 4 kept, 0 broken.\n", 0), 0)
+        self.assertEqual(self.mod.evaluate("Contracts: 3 kept, 1 broken.\n", 0), 1)
+        self.assertEqual(self.mod.evaluate("Contracts: 4 kept, 0 broken.\n", 1), 1)
+
+    def test_real_run_loads_contracts(self) -> None:
+        code, output = self.mod.run_lint_imports()
+        summary = self.mod.parse_summary(output)
+        self.assertIsNotNone(summary)
+        assert summary is not None  # nosec B101 # narrowing pour mypy/unittest
+        kept, broken = summary
+        self.assertGreaterEqual(kept + broken, 1)
+        self.assertEqual(self.mod.evaluate(output, code), 0)
+        self.assertEqual(code, 0)
+
+
 class TestL2PlusWorkflow(unittest.TestCase):
     def test_blocking_steps_stay_in_the_test_job(self) -> None:
         text = WORKFLOW.read_text(encoding="utf-8")
