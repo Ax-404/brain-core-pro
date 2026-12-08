@@ -46,6 +46,37 @@ class TestQualification(unittest.TestCase):
             self.assertIn("fichier_gouvernance", decision.reasons)
             self.assertIn("automatic_merge_forbidden", decision.reasons)
 
+    def test_trust_paths_are_governance_and_an_unlisted_file_stays_standard(self) -> None:
+        facts = _facts()
+        policy = _policy()
+        paths = (
+            "src/brain_core/contracts/mission.py",
+            "src/brain_core/garde.py",
+            "src/brain_core/forge/author.py",
+            "src/brain_core/politique-autonomie.yml",
+            "docs/promotion.md",
+            "docs/politique.md",
+            "docs/grille-relecteur.md",
+        )
+        for path in paths:
+            self.assertTrue((ROOT / path).is_file(), msg=path)
+            decision = qualify_demand((path,), facts_text=facts, policy=policy)
+            self.assertEqual(decision.kind, "gouvernance", msg=path)
+            self.assertIs(decision.auto_mergeable, False)
+            self.assertIs(decision.merges_automatically, False)
+            self.assertIn("fichier_gouvernance", decision.reasons)
+        together = qualify_demand(paths, facts_text=facts, policy=policy)
+        self.assertEqual(together.kind, "gouvernance")
+        self.assertIn("fichier_gouvernance", together.reasons)
+        self.assertIs(together.auto_mergeable, False)
+        outside_path = "src/brain_core/autonomy/mission.py"
+        self.assertTrue((ROOT / outside_path).is_file())
+        outside = qualify_demand((outside_path,), facts_text=facts, policy=policy)
+        self.assertEqual(outside.kind, "standard")
+        self.assertIs(outside.auto_mergeable, False)
+        self.assertIs(outside.merges_automatically, False)
+        self.assertNotIn("fichier_gouvernance", outside.reasons)
+
     def test_standard_demand_and_unreadable_inputs(self) -> None:
         facts = _facts()
         policy = _policy()
