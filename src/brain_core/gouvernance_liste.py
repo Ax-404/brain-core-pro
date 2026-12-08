@@ -6,11 +6,12 @@ est la seule source. ``fusion_policy`` et ``qualification`` le lisent ici.
 
 from __future__ import annotations
 
+from importlib import resources
 from pathlib import Path
 
 _CONFIG_NAME = "gouvernance.yml"
 _REPO_CONFIG = Path(__file__).resolve().parents[2] / "docs" / _CONFIG_NAME
-_PACKAGE_CONFIG = Path(__file__).resolve().parents[1] / _CONFIG_NAME
+_PACKAGE_CONFIG = Path(__file__).resolve().parent / _CONFIG_NAME
 _KEY = "chemins"
 
 
@@ -39,14 +40,22 @@ def path_is_governance(path: str, listed: tuple[str, ...] | None = None) -> bool
 
 
 def _config_text() -> str | None:
-    for path in (_REPO_CONFIG, _PACKAGE_CONFIG):
-        if not path.is_file():
-            continue
+    if _REPO_CONFIG.is_file():
         try:
-            return path.read_text(encoding="utf-8")
+            return _REPO_CONFIG.read_text(encoding="utf-8")
         except OSError:
-            continue
-    return None
+            pass
+    try:
+        return resources.files("brain_core").joinpath(_CONFIG_NAME).read_text(
+            encoding="utf-8"
+        )
+    except (OSError, FileNotFoundError):
+        if not _PACKAGE_CONFIG.is_file():
+            return None
+        try:
+            return _PACKAGE_CONFIG.read_text(encoding="utf-8")
+        except OSError:
+            return None
 
 
 def _parse_paths(text: str) -> tuple[str, ...] | None:

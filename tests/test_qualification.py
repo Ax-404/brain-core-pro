@@ -104,6 +104,26 @@ class TestQualification(unittest.TestCase):
         self.assertIn("docs/gouvernance.yml", active[0])
         self.assertNotIn("`docs/faits-durables.md`, `docs/politique-autonomie.yml`", active[0])
 
+    def test_packaged_copy_is_read_when_repo_docs_are_absent(self) -> None:
+        from brain_core import gouvernance_liste as module
+
+        missing = Path("/nonexistent/docs/gouvernance.yml")
+        self.assertFalse(missing.is_file())
+        original = module._REPO_CONFIG
+        module._REPO_CONFIG = missing
+        try:
+            listed = module.load_governance_paths()
+        finally:
+            module._REPO_CONFIG = original
+        if not isinstance(listed, tuple) or not listed:
+            self.fail("copie empaquetée illisible sans docs/")
+        self.assertIn("src/brain_core/contracts/mission.py", listed)
+        self.assertIn("src/brain_core/garde.py", listed)
+        self.assertIn("src/brain_core/forge/author.py", listed)
+        packaged = ROOT / "src" / "brain_core" / "gouvernance.yml"
+        self.assertTrue(packaged.is_file())
+        self.assertEqual(module._PACKAGE_CONFIG.resolve(), packaged.resolve())
+
     def test_standard_demand_and_unreadable_inputs(self) -> None:
         policy = _policy()
         standard = qualify_demand(
