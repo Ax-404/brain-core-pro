@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 from brain_core.autonomy import (
     AutonomyLevel,
     AutonomyPolicy,
-    CircuitBreaker,
+    Interrupteur,
     InvalidAutonomyError,
     parse_policy,
 )
@@ -150,7 +150,7 @@ class TestLaunchQueue(unittest.TestCase):
             _demand(),
             now=_at(2026, 7, 15, 10),
             policy=AutonomyPolicy(level=AutonomyLevel.A3),
-            circuit=CircuitBreaker(engaged=True, reference="coupe-circuit-1"),
+            interrupteur=Interrupteur(engaged=True, reference="interrupteur-1"),
         )
         self.assertTrue(decision.prepared)
         self.assertFalse(decision.launched)

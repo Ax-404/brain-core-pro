@@ -1,4 +1,4 @@
-"""Coupe-circuit d'autonomie.
+"""Interrupteur d'autonomie.
 
 Enclenché, il impose A0 et exige une référence. Au repos, il n'ajoute pas
 de contrainte en dessous de A3.
@@ -14,8 +14,8 @@ from brain_core.autonomy.validation import require_opaque_reference, require_str
 
 
 @dataclass(frozen=True)
-class CircuitBreaker:
-    """État du coupe-circuit. Le repos est la valeur par défaut."""
+class Interrupteur:
+    """État de l'interrupteur. Le repos est la valeur par défaut."""
 
     engaged: bool = False
     reference: str | None = None
@@ -26,14 +26,14 @@ class CircuitBreaker:
             require_opaque_reference(self.reference, field_name="reference")
 
 
-def circuit_level(circuit: CircuitBreaker | None = None) -> AutonomyLevel:
-    """Plafond imposé par le coupe-circuit."""
-    if circuit is None:
-        circuit = CircuitBreaker()
-    if not isinstance(circuit, CircuitBreaker):
+def interrupteur_level(interrupteur: Interrupteur | None = None) -> AutonomyLevel:
+    """Plafond imposé par l'interrupteur."""
+    if interrupteur is None:
+        interrupteur = Interrupteur()
+    if not isinstance(interrupteur, Interrupteur):
         raise InvalidAutonomyError(
-            "Le coupe-circuit doit être une instance de CircuitBreaker."
+            "L'interrupteur doit être une instance de Interrupteur."
         )
-    if circuit.engaged:
+    if interrupteur.engaged:
         return AutonomyLevel.A0
     return UNCONSTRAINED_LEVEL

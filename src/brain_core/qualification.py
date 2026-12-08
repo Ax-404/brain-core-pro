@@ -1,10 +1,10 @@
 """Classement d'une demande et proposition de faits durables.
 
-Une demande qui touche un fichier de gouvernance déjà listé est classée
-gouvernance. Une politique illisible, une liste vide ou un chemin illisible
-est classée gouvernance. Sinon, la demande est standard. Le garde-fou de
-fusion déjà présent est réutilisé : auto_merge reste faux, et une demande
-de gouvernance n'est jamais auto-fusionnable.
+Une demande qui touche un chemin de la liste unique ``docs/gouvernance.yml``
+est classée gouvernance. Une politique illisible, une liste vide ou un
+chemin illisible est classée gouvernance. Sinon, la demande est standard.
+Le garde-fou de fusion déjà présent est réutilisé : auto_merge reste faux,
+et une demande de gouvernance n'est jamais auto-fusionnable.
 
 La proposition ajoute une ligne ou marque une ligne obsolète, sans en
 effacer. Le texte proposé masque adresse, secret et nom d'hôte. Aucune
@@ -28,9 +28,9 @@ from brain_core.autonomy import (
     evaluate_merge_guard,
     parse_policy,
 )
+from brain_core.gouvernance_liste import load_governance_paths, path_is_governance
 
 
-_GOVERNANCE_LINE = "Fichiers de gouvernance, fusionnés seulement par le propriétaire"
 _KINDS = frozenset({"gouvernance", "standard"})
 _URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://\S+")
 _IPV4 = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
@@ -114,12 +114,12 @@ class FactsProposal:
 def qualify_demand(
     paths: object,
     *,
-    facts_text: object,
     policy: AutonomyPolicy | str,
+    governance: object = None,
 ) -> DemandQualification:
     """Classe la demande. Une politique illisible donne gouvernance."""
     parsed = _read_policy(policy)
-    listed = _governance_list(facts_text)
+    listed = _listed(governance)
     reasons: list[str] = []
     if parsed is None:
         reasons.append("politique_illisible")
@@ -131,7 +131,7 @@ def qualify_demand(
         readable = ()
     elif listed:
         for path in readable:
-            if any(_touches(path, item) for item in listed):
+            if path_is_governance(path, listed):
                 reasons.append("fichier_gouvernance")
                 break
     kind = "gouvernance" if reasons else "standard"
@@ -175,6 +175,18 @@ def prepare_facts_proposal(
     )
 
 
+def _listed(governance: object) -> tuple[str, ...] | None:
+    if governance is None:
+        return load_governance_paths()
+    if isinstance(governance, str):
+        return load_governance_paths(governance)
+    if isinstance(governance, tuple):
+        if not all(isinstance(item, str) and item.strip() for item in governance):
+            return None
+        return governance
+    return None
+
+
 def _read_policy(policy: AutonomyPolicy | str) -> AutonomyPolicy | None:
     if isinstance(policy, AutonomyPolicy):
         return policy
@@ -184,23 +196,6 @@ def _read_policy(policy: AutonomyPolicy | str) -> AutonomyPolicy | None:
         return parse_policy(policy)
     except InvalidAutonomyError:
         return None
-
-
-def _governance_list(facts_text: object) -> tuple[str, ...] | None:
-    if not isinstance(facts_text, str) or not facts_text.strip():
-        return None
-    found: list[str] = []
-    seen = False
-    for line in facts_text.splitlines():
-        if _GOVERNANCE_LINE not in line:
-            continue
-        if "(obsolète" in line:
-            continue
-        seen = True
-        found.extend(re.findall(r"`([^`]+)`", line))
-    if not seen:
-        return ()
-    return tuple(item.strip() for item in found if item.strip())
 
 
 def _readable_paths(paths: object) -> tuple[str, ...] | None:
@@ -228,13 +223,6 @@ def _readable_path(value: object) -> str | None:
     if any(part in ("", ".", "..") for part in parts):
         return None
     return value
-
-
-def _touches(path: str, listed: str) -> bool:
-    if listed.endswith("/"):
-        directory = listed.rstrip("/")
-        return path == directory or path.startswith(listed)
-    return path == listed
 
 
 def _propose(facts_text: object, *, added: str | None, obsolete: str | None) -> str:

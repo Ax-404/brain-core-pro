@@ -145,10 +145,10 @@ class TestSeuil(unittest.TestCase):
                 _note(ExecutionStatus.FAILED, breaker)
             self.assertEqual(breaker.state, "fermé")
             self.assertIsNone(breaker.gate(WHEN, 4))
-            self.assertFalse(breaker.circuit.engaged)
+            self.assertFalse(breaker.interrupteur.engaged)
             _note(ExecutionStatus.FAILED, breaker)
             self.assertEqual(breaker.state, "ouvert")
-            self.assertTrue(breaker.circuit.engaged)
+            self.assertTrue(breaker.interrupteur.engaged)
             decision = breaker.gate(WHEN, 4)
         finally:
             logger.removeHandler(handler)
@@ -249,7 +249,7 @@ class TestRefermeture(unittest.TestCase):
         finally:
             logger.removeHandler(handler)
         self.assertEqual(breaker.state, "fermé")
-        self.assertFalse(breaker.circuit.engaged)
+        self.assertFalse(breaker.interrupteur.engaged)
         self.assertIsNone(breaker.gate(moment, 1))
         self.assertIn("event=disjoncteur etat=fermé", handler.found)
         for _ in range(CONSECUTIVE_FAILURES - 1):
@@ -274,7 +274,7 @@ class TestRefermeture(unittest.TestCase):
         _open(first)
         second = _breaker()
         self.assertEqual(second.state, "fermé")
-        self.assertFalse(second.circuit.engaged)
+        self.assertFalse(second.interrupteur.engaged)
         self.assertIsNone(second.gate(WHEN, 1))
 
 

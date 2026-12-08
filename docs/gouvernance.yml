@@ -1,0 +1,27 @@
+# Liste unique des chemins de gouvernance.
+# Un chemin qui se termine par / est un préfixe de répertoire.
+# Lu par fusion_policy et qualification. Ne pas dupliquer ailleurs.
+chemins:
+  - docs/faits-durables.md
+  - docs/gouvernance.yml
+  - docs/glossaire.md
+  - docs/plan-securite-machine.md
+  - docs/politique-autonomie.yml
+  - docs/routage-runtime.yml
+  - docs/regles-anti-slop.yml
+  - docs/regles-anti-slop.md
+  - docs/politique.md
+  - docs/autonomie.md
+  - docs/frontieres.md
+  - docs/promotion.md
+  - docs/grille-relecteur.md
+  - pyproject.toml
+  - src/brain_core/contracts/mission.py
+  - src/brain_core/garde.py
+  - src/brain_core/forge/author.py
+  - src/brain_core/politique-autonomie.yml
+  - src/brain_core/gouvernance.yml
+  - scripts/ci/
+  - .github/workflows/
+  - .github/ISSUE_TEMPLATE/
+  - .github/rulesets/

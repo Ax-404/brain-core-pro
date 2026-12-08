@@ -7,12 +7,14 @@ import unittest
 from pathlib import Path
 
 from brain_core.autonomy import AutonomyLevel, parse_policy
+from brain_core.gouvernance_liste import load_governance_paths
 from brain_core.qualification import prepare_facts_proposal, qualify_demand
 
 
 ROOT = Path(__file__).resolve().parents[1]
 FACTS_PATH = ROOT / "docs" / "faits-durables.md"
 POLICY_PATH = ROOT / "docs" / "politique-autonomie.yml"
+GOVERNANCE_PATH = ROOT / "docs" / "gouvernance.yml"
 HOST = "example.invalid"
 
 
@@ -29,17 +31,17 @@ class TestQualification(unittest.TestCase):
         policy = parse_policy(_policy())
         self.assertIs(policy.auto_merge, False)
         self.assertIs(policy.level_for("policy_change"), AutonomyLevel.A0)
-        facts = _facts()
         for path in (
             "docs/faits-durables.md",
             "docs/politique-autonomie.yml",
             "docs/routage-runtime.yml",
             "docs/regles-anti-slop.yml",
+            "docs/gouvernance.yml",
             "pyproject.toml",
             "scripts/ci/scan_secrets.py",
             ".github/workflows/ci.yml",
         ):
-            decision = qualify_demand((path,), facts_text=facts, policy=policy)
+            decision = qualify_demand((path,), policy=policy)
             self.assertEqual(decision.kind, "gouvernance", msg=path)
             self.assertIs(decision.auto_mergeable, False)
             self.assertIs(decision.merges_automatically, False)
@@ -47,7 +49,6 @@ class TestQualification(unittest.TestCase):
             self.assertIn("automatic_merge_forbidden", decision.reasons)
 
     def test_trust_paths_are_governance_and_an_unlisted_file_stays_standard(self) -> None:
-        facts = _facts()
         policy = _policy()
         paths = (
             "src/brain_core/contracts/mission.py",
@@ -57,55 +58,56 @@ class TestQualification(unittest.TestCase):
             "docs/promotion.md",
             "docs/politique.md",
             "docs/grille-relecteur.md",
+            "docs/glossaire.md",
+            "docs/plan-securite-machine.md",
         )
         for path in paths:
             self.assertTrue((ROOT / path).is_file(), msg=path)
-            decision = qualify_demand((path,), facts_text=facts, policy=policy)
+            decision = qualify_demand((path,), policy=policy)
             self.assertEqual(decision.kind, "gouvernance", msg=path)
             self.assertIs(decision.auto_mergeable, False)
             self.assertIs(decision.merges_automatically, False)
             self.assertIn("fichier_gouvernance", decision.reasons)
-        together = qualify_demand(paths, facts_text=facts, policy=policy)
+        together = qualify_demand(paths, policy=policy)
         self.assertEqual(together.kind, "gouvernance")
         self.assertIn("fichier_gouvernance", together.reasons)
         self.assertIs(together.auto_mergeable, False)
         outside_path = "src/brain_core/autonomy/mission.py"
         self.assertTrue((ROOT / outside_path).is_file())
-        outside = qualify_demand((outside_path,), facts_text=facts, policy=policy)
+        outside = qualify_demand((outside_path,), policy=policy)
         self.assertEqual(outside.kind, "standard")
         self.assertIs(outside.auto_mergeable, False)
         self.assertIs(outside.merges_automatically, False)
         self.assertNotIn("fichier_gouvernance", outside.reasons)
 
-    def test_obsolete_governance_bullet_is_not_read(self) -> None:
-        document = (
-            "- Fichiers de gouvernance, fusionnés seulement par le propriétaire : "
-            "`docs/only-obsolete.md`. (obsolète 2026-12-08 : remplacé par le fait suivant.)\n"
-            "- Fichiers de gouvernance, fusionnés seulement par le propriétaire : "
-            "`docs/faits-durables.md`.\n"
-        )
-        policy = _policy()
-        only_obsolete = qualify_demand(
-            ("docs/only-obsolete.md",),
-            facts_text=document,
-            policy=policy,
-        )
-        self.assertEqual(only_obsolete.kind, "standard")
-        self.assertNotIn("fichier_gouvernance", only_obsolete.reasons)
-        active = qualify_demand(
-            ("docs/faits-durables.md",),
-            facts_text=document,
-            policy=policy,
-        )
-        self.assertEqual(active.kind, "gouvernance")
-        self.assertIn("fichier_gouvernance", active.reasons)
+    def test_config_is_the_single_governance_list(self) -> None:
+        listed = load_governance_paths()
+        if not isinstance(listed, tuple):
+            self.fail("liste de gouvernance illisible")
+        self.assertIn("src/brain_core/contracts/mission.py", listed)
+        self.assertIn("src/brain_core/garde.py", listed)
+        self.assertIn("src/brain_core/forge/author.py", listed)
+        self.assertIn("docs/gouvernance.yml", listed)
+        packaged = (
+            ROOT / "src" / "brain_core" / "gouvernance.yml"
+        ).read_bytes()
+        self.assertEqual(GOVERNANCE_PATH.read_bytes(), packaged)
+        facts = _facts()
+        self.assertIn("docs/gouvernance.yml", facts)
+        self.assertIn("docs/glossaire.md", facts)
+        active = [
+            line
+            for line in facts.splitlines()
+            if line.startswith("- Fichiers de gouvernance") and "(obsolète" not in line
+        ]
+        self.assertEqual(len(active), 1)
+        self.assertIn("docs/gouvernance.yml", active[0])
+        self.assertNotIn("`docs/faits-durables.md`, `docs/politique-autonomie.yml`", active[0])
 
     def test_standard_demand_and_unreadable_inputs(self) -> None:
-        facts = _facts()
         policy = _policy()
         standard = qualify_demand(
             ("src/brain_core/lecture/reader.py",),
-            facts_text=facts,
             policy=policy,
         )
         self.assertEqual(standard.kind, "standard")
@@ -115,7 +117,6 @@ class TestQualification(unittest.TestCase):
 
         unread_policy = qualify_demand(
             ("src/brain_core/lecture/reader.py",),
-            facts_text=facts,
             policy="auto_merge: true\n",
         )
         self.assertEqual(unread_policy.kind, "gouvernance")
@@ -124,22 +125,20 @@ class TestQualification(unittest.TestCase):
 
         empty_list = qualify_demand(
             ("src/brain_core/lecture/reader.py",),
-            facts_text="Ce document ne liste rien.\n",
             policy=policy,
+            governance=(),
         )
         self.assertEqual(empty_list.kind, "gouvernance")
         self.assertIn("liste_vide", empty_list.reasons)
 
         unreadable = qualify_demand(
             (f"https://{HOST}/docs/faits-durables.md",),
-            facts_text=facts,
             policy=policy,
         )
         self.assertEqual(unreadable.kind, "gouvernance")
         self.assertIn("chemin_illisible", unreadable.reasons)
         absolute = qualify_demand(
             ("/docs/faits-durables.md",),
-            facts_text=facts,
             policy=policy,
         )
         self.assertEqual(absolute.kind, "gouvernance")
@@ -172,8 +171,7 @@ class TestQualification(unittest.TestCase):
 
         original = "- Un fait ancien à conserver."
         document = (
-            "- Fichiers de gouvernance, fusionnés seulement par le propriétaire : "
-            "`docs/faits-durables.md`.\n"
+            "- Fichiers de gouvernance pointent vers `docs/gouvernance.yml`.\n"
             f"{original}\n"
         )
         marked = prepare_facts_proposal(
