@@ -11,7 +11,7 @@ from brain_core.autonomy import (
     ActorRole,
     AutonomyLevel,
     AutonomyPolicy,
-    CircuitBreaker,
+    Interrupteur,
     GovernancePullRequest,
     Incident,
     InvalidAutonomyError,
@@ -161,7 +161,7 @@ class TestMissionLaunch(unittest.TestCase):
 
         with_circuit = evaluate_mission_launch(
             AutonomyPolicy(level=AutonomyLevel.A2),
-            circuit=CircuitBreaker(engaged=True, reference="coupe-circuit-lancement"),
+            interrupteur=Interrupteur(engaged=True, reference="interrupteur-lancement"),
         )
         self.assertIs(with_circuit.level, AutonomyLevel.A0)
         self.assertIs(with_circuit.effective, AutonomyLevel.A0)

@@ -1,6 +1,6 @@
-"""Disjoncteur de lancement branché sur le coupe-circuit déjà présent.
+"""Disjoncteur de lancement branché sur l'interrupteur déjà présent.
 
-Après des échecs consécutifs d'exécution, le coupe-circuit s'enclenche et
+Après des échecs consécutifs d'exécution, l'interrupteur s'enclenche et
 refuse les nouveaux lancements. La lecture et le tick ne s'arrêtent pas.
 L'état est en mémoire : un redémarrage repart fermé. Le délai d'ouverture
 est l'intervalle de lecture déjà injecté. Le seuil est une constante :
@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timedelta
 
-from brain_core.autonomy import AutonomyLevel, CircuitBreaker, circuit_level
+from brain_core.autonomy import AutonomyLevel, Interrupteur, interrupteur_level
 from brain_core.contracts.execution import ExecutionResult, ExecutionStatus
 from brain_core.garde import GuardDecision
 
@@ -33,7 +33,7 @@ class DisjoncteurError(Exception):
 
 
 class Disjoncteur:
-    """Compte les échecs et pilote le coupe-circuit de la boucle."""
+    """Compte les échecs et pilote l'interrupteur de la boucle."""
 
     def __init__(self, *, open_for: timedelta, limit: int = CONSECUTIVE_FAILURES) -> None:
         if not isinstance(open_for, timedelta) or open_for <= timedelta(0):
@@ -42,7 +42,7 @@ class Disjoncteur:
             raise DisjoncteurError("Le seuil du disjoncteur est illisible.")
         self._open_for = open_for
         self._limit = limit
-        self._circuit = CircuitBreaker()
+        self._interrupteur = Interrupteur()
         self._state = _CLOSED
         self._failures = 0
         self._opened_at: datetime | None = None
@@ -53,11 +53,11 @@ class Disjoncteur:
         return self._state
 
     @property
-    def circuit(self) -> CircuitBreaker:
-        return self._circuit
+    def interrupteur(self) -> Interrupteur:
+        return self._interrupteur
 
     def gate(self, now: datetime, issue_number: int) -> GuardDecision | None:
-        """Refuse un nouveau lancement lorsque le coupe-circuit est enclenché."""
+        """Refuse un nouveau lancement lorsque l'interrupteur est enclenché."""
         self._expire(now)
         if type(issue_number) is not int or issue_number <= 0:
             raise DisjoncteurError("Le disjoncteur est illisible.")
@@ -86,8 +86,12 @@ class Disjoncteur:
             self._succeed()
 
     def _blocks(self) -> bool:
-        level = circuit_level(self._circuit)
-        if not self._circuit.engaged or level is not AutonomyLevel.A0 or self._state == _CLOSED:
+        level = interrupteur_level(self._interrupteur)
+        if (
+            not self._interrupteur.engaged
+            or level is not AutonomyLevel.A0
+            or self._state == _CLOSED
+        ):
             return False
         if self._state == _HALF and not self._probe:
             return False
@@ -110,14 +114,14 @@ class Disjoncteur:
         self._close()
 
     def _open(self, now: datetime) -> None:
-        self._circuit = CircuitBreaker(engaged=True, reference=_REFERENCE)
+        self._interrupteur = Interrupteur(engaged=True, reference=_REFERENCE)
         self._state = _OPEN
         self._opened_at = now
         self._probe = False
         _log(_OPEN)
 
     def _close(self) -> None:
-        self._circuit = CircuitBreaker()
+        self._interrupteur = Interrupteur()
         self._state = _CLOSED
         self._opened_at = None
         self._probe = False

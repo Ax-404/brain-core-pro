@@ -4,7 +4,7 @@ Les contrôles et les revues passent par le transport déjà injectable.
 Ils sont rendus dans les preuves déjà présentes. L'issue n'est pas fermée,
 la demande n'est pas fusionnée et aucune étiquette n'est posée.
 Tant que l'action approve est A0, la décision est calculée et add_comment
-n'est pas appelé. Si le coupe-circuit, la politique ou la lecture est
+n'est pas appelé. Si l'interrupteur, la politique ou la lecture est
 illisible, aucune écriture. Le harnais ne démarre pas.
 """
 
@@ -16,10 +16,10 @@ from dataclasses import dataclass
 from brain_core.autonomy import (
     AutonomyLevel,
     AutonomyPolicy,
-    CircuitBreaker,
+    Interrupteur,
     InvalidAutonomyError,
     ReferencedProof,
-    circuit_level,
+    interrupteur_level,
     lowest_level,
     parse_policy,
 )
@@ -93,7 +93,7 @@ def prepare_fix_comment(
     commit_sha: str,
     issue_number: int,
     policy: AutonomyPolicy | str,
-    circuit: CircuitBreaker | None = None,
+    interrupteur: Interrupteur | None = None,
 ) -> FixCommentDecision:
     """Lit les preuves, calcule le commentaire, et n'écrit qu'hors A0."""
     parsed = _read_policy(policy)
@@ -101,9 +101,9 @@ def prepare_fix_comment(
         return _silent()
     if not isinstance(forge, GitHubForge):
         return _silent()
-    breaker = circuit if circuit is not None else CircuitBreaker()
+    breaker = interrupteur if interrupteur is not None else Interrupteur()
     try:
-        ceiling = lowest_level(parsed.level_for("approve"), circuit_level(breaker))
+        ceiling = lowest_level(parsed.level_for("approve"), interrupteur_level(breaker))
     except InvalidAutonomyError:
         return _silent()
     try:

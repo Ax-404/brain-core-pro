@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from brain_core.autonomy.circuit import CircuitBreaker
+from brain_core.autonomy.circuit import Interrupteur
 from brain_core.autonomy.effective import effective_level
 from brain_core.autonomy.errors import InvalidAutonomyError
 from brain_core.autonomy.incidents import Incident
@@ -40,10 +40,10 @@ def evaluate_mission_launch(
     policy: AutonomyPolicy | None = None,
     *,
     incidents: tuple[Incident, ...] = (),
-    circuit: CircuitBreaker | None = None,
+    interrupteur: Interrupteur | None = None,
 ) -> MissionLaunchDecision:
     """Fixe le lancement en A0, sans reprendre un palier effectif plus haut."""
-    snapshot = effective_level(policy, incidents=incidents, circuit=circuit)
+    snapshot = effective_level(policy, incidents=incidents, interrupteur=interrupteur)
     return MissionLaunchDecision(
         level=DEFAULT_AUTONOMY_LEVEL,
         effective=snapshot.effective,

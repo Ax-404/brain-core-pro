@@ -7,6 +7,9 @@ Structure minimale et couche d'abstraction forge (`brain_core.forge`) sans appel
 ## Documentation
 
 - [Faits durables](docs/faits-durables.md)
+- [Glossaire](docs/glossaire.md)
+- [Plan de sécurité machine](docs/plan-securite-machine.md)
+- [Liste de gouvernance](docs/gouvernance.yml)
 - [Contrat de la couche forge](docs/forge.md)
 - [Autonomie](docs/autonomie.md)
 - [Lecture périodique](docs/lecture.md)

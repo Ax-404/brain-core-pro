@@ -6,7 +6,7 @@ import ast
 import unittest
 from pathlib import Path
 
-from brain_core.autonomy import AutonomyLevel, CircuitBreaker, parse_policy
+from brain_core.autonomy import AutonomyLevel, Interrupteur, parse_policy
 from brain_core.contracts import VerificationOutcome
 from brain_core.forge.github import GitHubForge, TransportRequest
 from brain_core.preuves import MARKER, prepare_fix_comment
@@ -153,7 +153,7 @@ class TestProofReading(unittest.TestCase):
             commit_sha=SHA,
             issue_number=7,
             policy=parse_policy(text),
-            circuit=CircuitBreaker(engaged=True, reference="coupe-circuit-1"),
+            interrupteur=Interrupteur(engaged=True, reference="interrupteur-1"),
         )
         self.assertTrue(held.calculated)
         self.assertFalse(held.commented)
@@ -190,7 +190,7 @@ class TestProofReading(unittest.TestCase):
             commit_sha=SHA,
             issue_number=7,
             policy=parse_policy(text),
-            circuit="illisible",  # type: ignore[arg-type]
+            interrupteur="illisible",  # type: ignore[arg-type]
         )
         self.assertFalse(blocked.readable)
         self.assertFalse(blocked.commented)

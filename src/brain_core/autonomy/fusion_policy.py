@@ -9,6 +9,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal, Mapping
 
+from brain_core.gouvernance_liste import load_governance_paths, path_is_governance
+
 
 SWITCH_NAME = "BRAIN_AUTO_MERGE"
 SWITCH_ON = "oui"
@@ -16,31 +18,6 @@ ACTOR = "Agent Git CI"
 VERDICT_READY = "PRÊT"
 VERIFICATION_SUCCESS = "success"
 
-_FILES = frozenset(
-    {
-        "docs/politique-autonomie.yml",
-        "src/brain_core/politique-autonomie.yml",
-        "docs/faits-durables.md",
-        "docs/politique.md",
-        "docs/autonomie.md",
-        "docs/regles-anti-slop.md",
-        "docs/regles-anti-slop.yml",
-        "docs/routage-runtime.yml",
-        "docs/frontieres.md",
-        "docs/promotion.md",
-        "docs/grille-relecteur.md",
-        "src/brain_core/contracts/mission.py",
-        "src/brain_core/garde.py",
-        "src/brain_core/forge/author.py",
-        "pyproject.toml",
-    }
-)
-_TREE = "." + "git" + "hub"
-_PREFIXES = (
-    "scripts/ci/",
-    _TREE + "/workflows/",
-    _TREE + "/rulesets/",
-)
 _REASONS = frozenset(
     {
         "governance_touched",
@@ -253,32 +230,10 @@ def _live_reasons(redeployed: bool, status_live: bool) -> tuple[str, ...]:
 
 
 def _is_governance(path: str) -> bool:
-    normal = _normal_path(path)
-    if normal in _FILES or _under_prefix(normal):
+    listed = load_governance_paths()
+    if listed is None or not listed:
         return True
-    return any("ruleset" in part for part in normal.split("/"))
-
-
-def _under_prefix(normal: str) -> bool:
-    for prefix in _PREFIXES:
-        directory = prefix.rstrip("/")
-        if normal == directory or normal.startswith(prefix):
-            return True
-    return False
-
-
-def _normal_path(path: str) -> str:
-    parts: list[str] = []
-    for part in path.replace("\\", "/").strip().split("/"):
-        piece = part.strip()
-        if piece in ("", "."):
-            continue
-        if piece == "..":
-            if parts:
-                parts.pop()
-            continue
-        parts.append(piece)
-    return "/".join(parts)
+    return path_is_governance(path, listed)
 
 
 def _require_paths(paths: object) -> None:

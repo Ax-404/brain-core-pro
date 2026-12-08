@@ -18,7 +18,7 @@ from brain_core.autonomy import (
     DEFAULT_AUTONOMY_LEVEL,
     AutonomyLevel,
     AutonomyPolicy,
-    CircuitBreaker,
+    Interrupteur,
     Incident,
     evaluate_mission_launch,
 )
@@ -122,12 +122,14 @@ class LaunchQueue:
         now: datetime,
         policy: AutonomyPolicy | None = None,
         incidents: tuple[Incident, ...] = (),
-        circuit: CircuitBreaker | None = None,
+        interrupteur: Interrupteur | None = None,
     ) -> LaunchDecision:
         """Retient pendant la plage, ou prépare en A0 hors plage."""
         if not isinstance(demand, LaunchDemand):
             raise LaunchQueueError("La demande de lancement est invalide.")
-        decision = evaluate_mission_launch(policy, incidents=incidents, circuit=circuit)
+        decision = evaluate_mission_launch(
+            policy, incidents=incidents, interrupteur=interrupteur
+        )
         if decision.level is not DEFAULT_AUTONOMY_LEVEL or decision.promoted is not False:
             raise LaunchQueueError("Le lancement de mission reste au palier A0.")
         if MISSION_GO_LABEL not in demand.labels:

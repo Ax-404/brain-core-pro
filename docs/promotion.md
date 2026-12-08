@@ -97,3 +97,34 @@ Une condition absente refuse, code 2, en nommant cette condition. La ligne ne ch
 Première exécution : une ligne `project_environment` `prod` / `promotion`. Seconde : `unchanged`, aucune ligne nouvelle. Démarrage `prod` sans ligne : code 2, `promotion_incomplete`, message `brain-lecture promouvoir`.
 
 `brain-lecture revenir` demande `staging`, raison `rollback`, puis `unchanged`. `controle` ne lance pas ces commandes. Aucun hôte ni machine.
+
+## 8. Première promotion observée
+
+Procédure constatée pour la première montée en production. Aucun hôte, aucune machine et aucun secret ne sont nommés ici.
+
+### 8.1 Migrations
+
+Les migrations passent par `MigrationRunner(connection).upgrade(...)`. Elles utilisent le rôle propriétaire de la connexion de service. Elles ne s'exécutent pas au démarrage de `brain-lecture`. La migration `0011` est appliquée avant le nouveau code qui en dépend.
+
+### 8.2 Variable d'environnement
+
+`brain-lecture promouvoir` exige `BRAIN_PROJECT_ENV=prod`, y compris avec `--dry-run`. Absente, vide ou autre valeur : refus code 2, sans écrire.
+
+### 8.3 Ordre de la première promotion
+
+1. Sauvegarde.
+2. Installation du code sans redémarrage du service.
+3. Arrêt du service.
+4. Migrations (`MigrationRunner`, dont `0011` avant le code qui l'exige).
+5. Un cycle manuel de `brain-lecture` sans `BRAIN_PROJECT_ENV` (lu comme `staging`, rien d'écrit dans `project_environment`), sans `CURSOR_API_KEY`, avec `BRAIN_ALLOWED_REPOSITORIES`.
+6. Vérifier la dernière ligne `kind` `summary` du journal de cycle.
+7. `brain-lecture promouvoir --dry-run`.
+8. `brain-lecture promouvoir` réel.
+9. Redémarrage du service (`decision=unchanged` si la ligne `prod` est déjà là).
+10. Contrôle en lecture seule.
+
+Le nouveau code refuse de démarrer en `prod` sans ligne `prod` (`promotion_incomplete`). D'où l'écriture de cette ligne avant le redémarrage.
+
+### 8.4 Limitation connue de `--dry-run`
+
+`--dry-run` sort avec le code 0 même si une des cinq conditions vaut 0. La preuve utile est la ligne journal `event=promouvoir` qui porte les cinq codes à `1` ou `0`. Correctif prévu dans un lot de code ultérieur, pas dans la pull request qui documente cette limitation.

@@ -4,7 +4,7 @@ Aucun appel réseau et aucune fusion ne sont effectués ici.
 Le départ est le palier A0. Une montée n'est jamais appliquée par ce module.
 """
 
-from brain_core.autonomy.circuit import CircuitBreaker, circuit_level
+from brain_core.autonomy.circuit import Interrupteur, interrupteur_level
 from brain_core.autonomy.effective import EffectiveLevel, effective_level
 from brain_core.autonomy.errors import AutonomyError, InvalidAutonomyError
 from brain_core.autonomy.incidents import Incident, incident_level
@@ -40,11 +40,11 @@ __all__ = [
     "AutonomyError",
     "AutonomyLevel",
     "AutonomyPolicy",
-    "CircuitBreaker",
     "DEFAULT_AUTONOMY_LEVEL",
     "EffectiveLevel",
     "GovernancePullRequest",
     "Incident",
+    "Interrupteur",
     "InvalidAutonomyError",
     "LevelRiseDecision",
     "LevelRiseRequest",
@@ -58,13 +58,13 @@ __all__ = [
     "ReferencedProof",
     "STAGING_VALIDATED_KIND",
     "UNCONSTRAINED_LEVEL",
-    "circuit_level",
     "effective_level",
     "evaluate_level_rise",
     "evaluate_merge_guard",
     "evaluate_mission_launch",
     "evaluate_production",
     "incident_level",
+    "interrupteur_level",
     "level_rank",
     "lowest_level",
     "parse_policy",

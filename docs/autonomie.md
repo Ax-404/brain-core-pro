@@ -18,9 +18,9 @@ Les seuls paliers sont `A0`, `A1`, `A2` et `A3`. `A0` est le plus bas, `A3` le p
 
 - la politique ;
 - les incidents actifs ;
-- le coupe-circuit.
+- l'interrupteur.
 
-Sans incident actif, le plafond incident est `A3` : il n'abaisse rien. Coupe-circuit au repos : plafond `A3`. Un plafond haut ne relève jamais un plafond plus bas.
+Sans incident actif, le plafond incident est `A3` : il n'abaisse rien. Interrupteur au repos : plafond `A3`. Un plafond haut ne relève jamais un plafond plus bas.
 
 ## 3. Incidents et baisse automatique
 
@@ -28,9 +28,9 @@ Un `Incident` porte une référence opaque, un résumé, et un plafond `A0`, `A1
 
 La fin de la contrainte ramène le palier effectif au plus bas des plafonds encore présents. Elle ne modifie pas la politique et ne constitue pas la montée décrite à la section 6.
 
-## 4. Coupe-circuit
+## 4. Interrupteur
 
-`CircuitBreaker(engaged=True, reference=...)` impose `A0` et exige une référence opaque. Au repos, le coupe-circuit n'ajoute pas de contrainte.
+`Interrupteur(engaged=True, reference=...)` impose `A0` et exige une référence opaque. Au repos, l'interrupteur n'ajoute pas de contrainte.
 
 ## 5. Garde-fou de fusion
 
@@ -44,7 +44,7 @@ La fin de la contrainte ramène le palier effectif au plus bas des plafonds enco
 
 ## 6. Preuves référencées
 
-`ReferencedProof` exige une référence, un type et un résumé, tous non vides. La référence est un identifiant opaque : une URL est refusée. Il en va de même pour l'incident, le coupe-circuit enclenché, la fusion observée et la pull request de gouvernance.
+`ReferencedProof` exige une référence, un type et un résumé, tous non vides. La référence est un identifiant opaque : une URL est refusée. Il en va de même pour l'incident, l'interrupteur enclenché, la fusion observée et la pull request de gouvernance.
 
 ## 7. Observation et montée
 
