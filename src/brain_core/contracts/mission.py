@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from enum import StrEnum
@@ -15,6 +16,19 @@ PROPOSITION_LABEL = "brain/proposition"
 STOP_LABEL = "brain/stop"
 DEFAULT_AUTHORIZED_AUTHOR = "Ax-404"
 OPEN_ISSUE_STATE = "open"
+ACCEPTANCE_ROOT = "tests/acceptance"
+_MISSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
+
+
+def acceptance_directory(mission_id: str) -> str:
+    """Chemin déclaré des tests d'acceptation : ``tests/acceptance/<mission>/``.
+
+    Ces tests viennent du brief. Ils sont écrits avant le code, par un agent
+    distinct du codeur. Le contrôle du diff verrouille ce répertoire.
+    """
+    if not isinstance(mission_id, str) or _MISSION_ID.fullmatch(mission_id) is None:
+        raise InvalidContractError("L'identifiant de mission est illisible.")
+    return f"{ACCEPTANCE_ROOT}/{mission_id}/"
 
 
 class MissionStatus(StrEnum):
@@ -67,6 +81,11 @@ class Mission:
     body: str
     author: str
     labels: tuple[str, ...]
+
+    @property
+    def acceptance_path(self) -> str:
+        """Répertoire verrouillé déclaré pour cette mission."""
+        return acceptance_directory(str(self.issue.number))
 
 
 @dataclass(frozen=True)

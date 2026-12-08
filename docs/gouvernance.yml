@@ -6,6 +6,8 @@ chemins:
   - docs/gouvernance.yml
   - docs/glossaire.md
   - docs/plan-securite-machine.md
+  - docs/zones-diff.yml
+  - src/brain_core/diff_control.py
   - docs/politique-autonomie.yml
   - docs/routage-runtime.yml
   - docs/regles-anti-slop.yml

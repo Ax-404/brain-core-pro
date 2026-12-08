@@ -1,0 +1,21 @@
+# Motifs de zone pour le contrôle du diff.
+# La zone gouvernance n'est pas ici : elle reprend la liste unique.
+# Un motif qui se termine par / est un préfixe de chemin.
+# Un motif qui contient * est un glob de chemin.
+# Un motif hunk:texte vise les lignes ajoutées ou retirées d'un hunk.
+zones:
+  argent:
+    - src/brain_core/paiement/
+  donnees_perso:
+    - src/brain_core/donnees_perso/
+  secu_auth:
+    - src/brain_core/forge/app_token.py
+    - src/brain_core/forge/author.py
+    - src/brain_core/garde.py
+    - scripts/ci/scan_secrets.py
+  migrations:
+    - src/brain_core/persistence/sql/
+    - src/brain_core/persistence/migrations.py
+  publication_externe:
+    - src/brain_core/recette.py
+    - src/brain_core/promotion_gates.py

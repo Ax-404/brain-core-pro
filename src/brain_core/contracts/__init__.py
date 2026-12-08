@@ -28,6 +28,7 @@ from brain_core.contracts.gates import (
     evaluate_merge_gate,
 )
 from brain_core.contracts.mission import (
+    ACCEPTANCE_ROOT,
     DEFAULT_AUTHORIZED_AUTHOR,
     MISSION_GO_LABEL,
     OPEN_ISSUE_STATE,
@@ -37,6 +38,7 @@ from brain_core.contracts.mission import (
     Mission,
     MissionDecision,
     MissionStatus,
+    acceptance_directory,
     evaluate_mission,
     is_stop_active,
 )
@@ -46,6 +48,7 @@ from brain_core.contracts.refs import (
 )
 
 __all__ = [
+    "ACCEPTANCE_ROOT",
     "CheckResult",
     "ClosureDecision",
     "ClosureProof",
@@ -73,6 +76,7 @@ __all__ = [
     "STOP_LABEL",
     "VerificationEvidence",
     "VerificationOutcome",
+    "acceptance_directory",
     "evaluate_closure_proof",
     "evaluate_deploy_gate",
     "evaluate_merge_gate",

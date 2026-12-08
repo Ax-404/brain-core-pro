@@ -4,19 +4,19 @@ Principe : Axel valide l'intention (brief et critères d'acceptation) avant, et 
 
 ## L0 — en vigueur
 
-Axel valide l'intention avant le travail (brief + critères d'acceptation) et le résultat après (recette ou démonstration). Aucune autre couche L1–L4 n'est encore exigée pour fusionner.
+Axel valide l'intention avant le travail (brief + critères d'acceptation) et le résultat après (recette ou démonstration).
 
-## L1 à L4 — PRs à venir
+## L1 — en vigueur
 
-Seule la règle L0 est en vigueur. Les couches suivantes sont planifiées comme pull requests de gouvernance distinctes, non livrées ici.
+Les tests d'acceptation d'une mission viennent du brief. Ils sont écrits avant le code, par un agent distinct du codeur. Le contrat de mission déclare le chemin `tests/acceptance/<mission>/`. Une pull request de codeur qui modifie, supprime ou affaiblit ces tests fait échouer le contrôle : tout diff sur ce chemin, qu'un fichier soit ajouté, modifié ou supprimé. La seule exception explicite est un chemin de gouvernance, listé dans `docs/gouvernance.yml`.
 
-### L1 — tests d'acceptation
+## L2 — en vigueur
 
-Des tests d'acceptation sont écrits depuis le brief par un agent distinct du codeur, avant le code. Le codeur ne peut pas les modifier.
+Une étape d'intégration classe les fichiers et les hunks changés en six zones : argent, données perso, sécu/auth, migrations, publication externe, gouvernance. Le mapping zone vers motif est `docs/zones-diff.yml`, à côté de `docs/gouvernance.yml`. La zone gouvernance reprend cette liste unique et ne la duplique pas. Si une zone est touchée, le résultat du contrôle est `revue d'Axel requise`, avec le résumé des zones et des fichiers. Sinon, rien n'est demandé.
 
-### L2 — garde-fous sur le diff
+## L3 à L4 — PRs à venir
 
-Des garde-fous se déclenchent selon le contenu du diff. Une pull request n'est adressée à Axel que si elle touche l'argent, des données personnelles, la sécurité ou l'authentification, des migrations, une publication externe, ou la gouvernance.
+L0, L1 et L2 sont en vigueur. Les couches suivantes sont planifiées comme pull requests de gouvernance distinctes, non livrées ici.
 
 ### L3 — revue par un modèle distinct
 
