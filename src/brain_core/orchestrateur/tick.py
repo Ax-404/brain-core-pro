@@ -235,6 +235,14 @@ class Orchestrateur:
             cleaned[number] = reason
         self._closed = cleaned
 
+    def prepare_after_disconnect(self) -> None:
+        """Après reconnexion : relit le journal et réutilise le même essai."""
+        if self._attempt > 0:
+            self._attempt -= 1
+        self._loaded = False
+        self._loop = None
+        self._active = None
+
     def tick(self, cycle: CycleReading | None = None) -> TickResult:
         """Consomme un cycle, ou en lit un seul, puis décide sans attendre."""
         self._attempt += 1

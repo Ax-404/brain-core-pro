@@ -10,6 +10,14 @@ from brain_core.persistence.connection import (
     redact_dsn,
     transaction,
 )
+from brain_core.persistence.reconnexion import (
+    RECONNECT_BACKOFF_SECONDS,
+    RECONNECT_MAX_FAILURES,
+    SwappableConnection,
+    close_quietly,
+    is_connection_error,
+    recover,
+)
 from brain_core.persistence.errors import (
     ConfigurationError,
     InvalidPersistenceDataError,
@@ -59,8 +67,11 @@ __all__ = [
     "MigrationRunner",
     "PersistenceError",
     "PostgresRepository",
+    "RECONNECT_BACKOFF_SECONDS",
+    "RECONNECT_MAX_FAILURES",
     "SCHEMA_MIGRATIONS_TABLE",
     "SUPPORTED_DSN_SCHEMES",
+    "SwappableConnection",
     "TrackedIssueRecord",
     "TrackedPullRequestRecord",
     "VALID_EXECUTION_STATUSES",
@@ -71,9 +82,12 @@ __all__ = [
     "VerificationEvidenceInput",
     "VerificationEvidenceRecord",
     "assert_migration_names",
+    "close_quietly",
     "compute_checksum",
+    "is_connection_error",
     "load_migrations",
     "open_connection",
+    "recover",
     "redact_dsn",
     "transaction",
 ]
