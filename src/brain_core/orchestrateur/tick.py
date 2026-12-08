@@ -192,6 +192,8 @@ class Orchestrateur:
         self._loaded = False
         self._launch_claim: Callable[..., GuardDecision] | None = None
         self._correction_gate: Callable[[int], GuardDecision | None] | None = None
+        self._breaker_gate: Callable[[datetime, int], GuardDecision | None] | None = None
+        self._breaker_arm: Callable[[], None] | None = None
         self._closed: dict[int, str] = {}
         self._memory_guard: MemoryGuard | None = None
         self._attempt = 0
@@ -221,6 +223,17 @@ class Orchestrateur:
                 "Le plafond de corrections doit être appelable."
             )
         self._correction_gate = gate
+
+    def use_breaker(
+        self,
+        gate: Callable[[datetime, int], GuardDecision | None],
+        arm: Callable[[], None],
+    ) -> None:
+        """Branche le disjoncteur. Sans appel, aucun refus de ce motif."""
+        if not callable(gate) or not callable(arm):
+            raise InvalidOrchestrateurError("Le disjoncteur doit être appelable.")
+        self._breaker_gate = gate
+        self._breaker_arm = arm
 
     def use_closed_issues(self, issues: Mapping[int, str]) -> None:
         """Empêche de relancer une issue dont la demande est vérifiée ou fusionnée."""
@@ -334,9 +347,40 @@ class Orchestrateur:
         return None
 
     def _claim(self, mission: Mission, reading: CycleReading) -> GuardDecision:
-        blocked = self._blocked(mission.issue.number)
+        number = mission.issue.number
+        stopped = self._breaker_stop(number, reading.read_at)
+        if stopped is not None:
+            return stopped
+        blocked = self._blocked(number)
         if blocked is not None:
             return blocked
+        decision = self._guard_claim(mission, reading)
+        if decision.outcome == "launched":
+            self._arm_breaker()
+        return decision
+
+    def _breaker_stop(self, number: int, now: datetime) -> GuardDecision | None:
+        gate = self._breaker_gate
+        if gate is None:
+            return None
+        found = gate(now, number)
+        if found is None:
+            return None
+        if (
+            not isinstance(found, GuardDecision)
+            or found.issue_number != number
+            or found.reason != "disjoncteur"
+            or found.outcome != "stopped"
+        ):
+            raise InvalidOrchestrateurError("Le disjoncteur est illisible.")
+        return found
+
+    def _arm_breaker(self) -> None:
+        arm = self._breaker_arm
+        if arm is not None:
+            arm()
+
+    def _guard_claim(self, mission: Mission, reading: CycleReading) -> GuardDecision:
         claim = self._launch_claim
         if claim is None:
             if self._memory_guard is None:
