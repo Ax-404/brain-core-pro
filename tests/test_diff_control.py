@@ -26,6 +26,7 @@ from brain_core.diff_control import (
     Change,
     assemble,
     declared_acceptance_paths,
+    governance_list_trusted,
     load_zone_motifs,
     lock_report,
     main,
@@ -45,6 +46,9 @@ READER = "src/brain_core/lecture/reader.py"
 MIGRATION = "src/brain_core/persistence/sql/0001_initial_schema.up.sql"
 AUTHOR = "src/brain_core/forge/author.py"
 PLAN = "docs/plan-securite-machine.md"
+WORKFLOW = ".github/workflows/ci.yml"
+GOUV_FILE = "docs/gouvernance.yml"
+TRUSTED = (GOUV_FILE, ".github/workflows/")
 
 
 def _motifs(**updates: tuple[str, ...]) -> dict[str, tuple[str, ...]]:
@@ -160,9 +164,9 @@ class TestLockedTests(unittest.TestCase):
                 _change(SIBLING + "test_fini.py"),
                 _change(LOCKED + "test_fini.py"),
             ),
-            (SIBLING,),
+            (*TRUSTED, SIBLING),
         )
-        if not isinstance(report, type(lock_report((), (), ()))):
+        if not isinstance(report, type(lock_report((), (), TRUSTED))):
             self.fail("rapport absent")
         self.assertEqual(report.blocked, (LOCKED + "test_fini.py",))
         self.assertEqual(report.excepted, (SIBLING + "test_fini.py",))
@@ -171,7 +175,11 @@ class TestLockedTests(unittest.TestCase):
         self.assertNotIn("exception", text)
 
     def test_an_excepted_path_stays_intact(self) -> None:
-        report = lock_report((_change(SIBLING + "test_fini.py"),), (SIBLING,), (SIBLING,))
+        report = lock_report(
+            (_change(SIBLING + "test_fini.py"),),
+            (SIBLING,),
+            (*TRUSTED, SIBLING),
+        )
         if report is None:
             self.fail("rapport absent")
         self.assertEqual(report.blocked, ())
@@ -180,6 +188,14 @@ class TestLockedTests(unittest.TestCase):
 
     def test_an_unreadable_governance_list_fails_closed(self) -> None:
         self.assertIsNone(lock_report((_change(LOCKED + "test_fini.py"),), (LOCKED,), None))
+
+    def test_an_untrusted_list_does_not_grant_the_exception(self) -> None:
+        report = lock_report((_change(SIBLING + "test_fini.py"),), (SIBLING,), (SIBLING,))
+        if report is None:
+            self.fail("rapport absent")
+        self.assertFalse(governance_list_trusted((SIBLING,)))
+        self.assertEqual(report.blocked, (SIBLING + "test_fini.py",))
+        self.assertEqual(report.excepted, ())
 
 
 class TestZones(unittest.TestCase):
@@ -203,8 +219,8 @@ class TestZones(unittest.TestCase):
 
     def test_hunk_text_is_detected_and_a_plain_line_is_not(self) -> None:
         motifs = _motifs(argent=("src/brain_core/paiement/", "hunk:montant_centimes"))
-        hit = zone_report((_change(READER, lines=("total = montant_centimes",)),), motifs, ())
-        missed = zone_report((_change(READER, lines=("total = 1",)),), motifs, ())
+        hit = zone_report((_change(READER, lines=("total = montant_centimes",)),), motifs, TRUSTED)
+        missed = zone_report((_change(READER, lines=("total = 1",)),), motifs, TRUSTED)
         if hit is None or missed is None:
             self.fail("rapport absent")
         self.assertEqual(tuple(item.zone for item in hit.hits), ("argent",))
@@ -213,10 +229,50 @@ class TestZones(unittest.TestCase):
 
     def test_a_removed_hunk_line_is_detected(self) -> None:
         motifs = _motifs(argent=("hunk:montant_centimes",))
-        report = zone_report((_change(READER, "deleted", ("montant_centimes",)),), motifs, ())
+        report = zone_report((_change(READER, "deleted", ("montant_centimes",)),), motifs, TRUSTED)
         if report is None:
             self.fail("rapport absent")
         self.assertEqual(tuple(item.zone for item in report.hits), ("argent",))
+
+    def test_an_empty_list_marks_governance_like_qualify_demand(self) -> None:
+        self.assertFalse(governance_list_trusted(()))
+        self.assertFalse(governance_list_trusted(None))
+        report = zone_report((_change(WORKFLOW), _change(GOUV_FILE)), _repo_motifs(), ())
+        if report is None:
+            self.fail("rapport absent")
+        zones = {item.zone for item in report.hits}
+        paths = {item.path for item in report.hits if item.zone == "gouvernance"}
+        self.assertEqual(zones, {"gouvernance"})
+        self.assertEqual(paths, {WORKFLOW, GOUV_FILE})
+        text = render_zones(report)
+        self.assertIn(REVIEW_MARK, text)
+        self.assertNotIn(QUIET_MARK, text)
+        unread = zone_report((_change(WORKFLOW),), _repo_motifs(), None)
+        if unread is None:
+            self.fail("rapport absent")
+        self.assertEqual(tuple(item.zone for item in unread.hits), ("gouvernance",))
+        self.assertEqual(unread.hits[0].path, WORKFLOW)
+
+    def test_a_list_that_drops_critical_paths_marks_governance(self) -> None:
+        weakened = ("docs/faits-durables.md", "scripts/ci/")
+        self.assertFalse(governance_list_trusted(weakened))
+        report = zone_report(
+            (_change(GOUV_FILE), _change(WORKFLOW), _change(READER)),
+            _repo_motifs(),
+            weakened,
+        )
+        if report is None:
+            self.fail("rapport absent")
+        paths = {item.path for item in report.hits if item.zone == "gouvernance"}
+        self.assertEqual(paths, {GOUV_FILE, WORKFLOW, READER})
+        self.assertIn(REVIEW_MARK, render_zones(report))
+        self.assertNotEqual(render_zones(report), QUIET_MARK + "\n")
+        kept = (*TRUSTED, "docs/faits-durables.md")
+        self.assertTrue(governance_list_trusted(kept))
+        quiet = zone_report((_change(READER),), _repo_motifs(), kept)
+        if quiet is None:
+            self.fail("rapport absent")
+        self.assertEqual(quiet.hits, ())
 
     def test_author_is_security_and_governance(self) -> None:
         report = zone_report((_change(AUTHOR),), _repo_motifs(), _governance())

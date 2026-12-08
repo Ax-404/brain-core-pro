@@ -7,6 +7,10 @@ exception est un chemin de la liste unique de gouvernance.
 L2 classe les fichiers et les lignes de hunk. Une zone touchée produit le
 résultat ``revue d'Axel requise``. Sinon, rien n'est demandé. La zone
 gouvernance reprend la liste unique, elle n'est pas recopiée dans les motifs.
+
+Une liste vide, illisible, ou qui ne couvre plus les chemins critiques
+(``docs/gouvernance.yml``, ``.github/workflows/``) est traitée comme
+gouvernance, comme ``qualify_demand`` pour ``liste_vide``.
 """
 
 from __future__ import annotations
@@ -30,6 +34,10 @@ REVIEW_MARK = "revue d'Axel requise"
 QUIET_MARK = "rien n'est demandé"
 HUNK_PREFIX = "hunk:"
 ZONES_FILE = "docs/zones-diff.yml"
+CRITICAL_GOVERNANCE_PROBES = (
+    "docs/gouvernance.yml",
+    ".github/workflows/ci.yml",
+)
 CONFIG_ZONES = (
     "argent",
     "donnees_perso",
@@ -113,6 +121,18 @@ def declared_acceptance_paths(entries: Iterable[str]) -> tuple[str, ...] | None:
     return tuple(found)
 
 
+def governance_list_trusted(listed: tuple[str, ...] | None) -> bool:
+    """Vrai si la liste couvre encore les chemins critiques de gouvernance.
+
+    Aligné sur ``qualify_demand`` : une liste absente ou vide n'est pas
+    fiable. Une liste qui retire ``docs/gouvernance.yml`` ou le flux CI
+    non plus.
+    """
+    if listed is None or not listed:
+        return False
+    return all(path_is_governance(probe, listed) for probe in CRITICAL_GOVERNANCE_PROBES)
+
+
 def lock_report(
     changes: tuple[Change, ...],
     declared: tuple[str, ...],
@@ -121,10 +141,11 @@ def lock_report(
     """Bloque tout diff sur un chemin déclaré, sauf chemin de gouvernance."""
     if governance is None:
         return None
+    effective = governance if governance_list_trusted(governance) else ()
     blocked: list[str] = []
     excepted: list[str] = []
     for change in changes:
-        _collect_lock(change, declared, governance, blocked, excepted)
+        _collect_lock(change, declared, effective, blocked, excepted)
     blocked_set = set(blocked)
     return LockReport(
         tuple(sorted(blocked_set)),
@@ -149,12 +170,22 @@ def zone_report(
     motifs: Mapping[str, tuple[str, ...]],
     governance: tuple[str, ...] | None,
 ) -> ZoneReport | None:
-    """Classe les fichiers et les lignes de hunk. La gouvernance vient de la liste."""
-    if governance is None or set(motifs) != set(CONFIG_ZONES):
+    """Classe les fichiers et les lignes de hunk. La gouvernance vient de la liste.
+
+    Liste vide, illisible ou sans couverture critique : chaque fichier
+    touché est classé gouvernance, comme ``liste_vide`` dans
+    ``qualify_demand``.
+    """
+    if set(motifs) != set(CONFIG_ZONES):
         return None
+    trusted = governance_list_trusted(governance)
+    listed = governance if isinstance(governance, tuple) and trusted else ()
     found: set[ZoneHit] = set()
     for change in changes:
-        found.update(_hits_for(change, motifs, governance))
+        found.update(_hits_for(change, motifs, listed))
+        if not trusted:
+            for path in touched_paths(change):
+                found.add(ZoneHit("gouvernance", path))
     ordered = tuple(sorted(found, key=_hit_key))
     return ZoneReport(ordered)
 
@@ -547,8 +578,6 @@ def main(argv: list[str] | None = None, root: Path | None = None) -> int:
 def _run(command: str, repo: Path, base: str) -> int:
     changes = _changes(repo, base)
     governance = load_governance_paths()
-    if governance is None:
-        raise ValueError("gouvernance illisible")
     if command == "verrou":
         return _finish_lock(repo, base, changes, governance)
     return _finish_zones(repo, changes, governance)
@@ -558,7 +587,7 @@ def _finish_lock(
     repo: Path,
     base: str,
     changes: tuple[Change, ...],
-    governance: tuple[str, ...],
+    governance: tuple[str, ...] | None,
 ) -> int:
     report = lock_report(changes, _declared(repo, base), governance)
     if report is None:
@@ -572,7 +601,7 @@ def _finish_lock(
 def _finish_zones(
     repo: Path,
     changes: tuple[Change, ...],
-    governance: tuple[str, ...],
+    governance: tuple[str, ...] | None,
 ) -> int:
     motifs = _read_motifs(repo)
     report = zone_report(changes, motifs, governance)
