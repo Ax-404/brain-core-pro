@@ -105,45 +105,23 @@ class _Connection:
         return None
 
 
-class _Failing:
-    def __init__(self) -> None:
+class _Adapter:
+    def __init__(self, status: ExecutionStatus = ExecutionStatus.FAILED, *, refuse: bool = False) -> None:
         self.calls = 0
+        self._status = status
+        self._refuse = refuse
 
     def execute(self, request: object) -> ExecutionResult:
         self.calls += 1
+        if self._refuse:
+            raise HarnessRefusedError()
         if not isinstance(request, ExecutionRequest):
             raise AssertionError("demande")
         return ExecutionResult(
             issue=request.mission.issue,
-            status=ExecutionStatus.FAILED,
-            executed=False,
-            summary="Run en échec.",
-        )
-
-
-class _Refusing:
-    def __init__(self) -> None:
-        self.calls = 0
-
-    def execute(self, request: object) -> ExecutionResult:
-        del request
-        self.calls += 1
-        raise HarnessRefusedError()
-
-
-class _Succeeding:
-    def __init__(self) -> None:
-        self.calls = 0
-
-    def execute(self, request: object) -> ExecutionResult:
-        self.calls += 1
-        if not isinstance(request, ExecutionRequest):
-            raise AssertionError("demande")
-        return ExecutionResult(
-            issue=request.mission.issue,
-            status=ExecutionStatus.SUCCEEDED,
-            executed=True,
-            summary="Run terminé.",
+            status=self._status,
+            executed=self._status is ExecutionStatus.SUCCEEDED,
+            summary="Résultat de passage.",
         )
 
 
@@ -260,7 +238,7 @@ class TestSeuil(unittest.TestCase):
         self.assertIsNone(breaker.gate(WHEN, 2))
 
     def test_cursor_refusal_counts_as_a_failure(self) -> None:
-        adapter = _Refusing()
+        adapter = _Adapter(refuse=True)
         orch = Orchestrateur(repository=REPO, forge=_Forge([_issue(1)]), adapter=adapter, clock=_Clock(WHEN))
         breaker = _breaker()
         orch.use_breaker(breaker.gate, breaker.arm)
@@ -365,7 +343,7 @@ class TestNegatifs(unittest.TestCase):
             breaker.gate(WHEN, 0)
 
     def test_stop_still_halts_while_the_breaker_is_open(self) -> None:
-        adapter = _Failing()
+        adapter = _Adapter()
         orch = Orchestrateur(
             repository=REPO,
             forge=_Forge([_issue(8, (STOP_LABEL,))]),
@@ -382,7 +360,7 @@ class TestNegatifs(unittest.TestCase):
 
     def test_daily_cap_still_refuses_when_the_breaker_is_closed(self) -> None:
         guard = MemoryGuard(GuardConfig(daily_cap=1))
-        adapter = _Succeeding()
+        adapter = _Adapter(ExecutionStatus.SUCCEEDED)
         clock = _Clock(WHEN)
         orch = Orchestrateur(
             repository=REPO,
@@ -407,7 +385,7 @@ class TestNegatifs(unittest.TestCase):
             GuardConfig(min_interval_seconds=21600),
             records=[_record(launched)],
         )
-        adapter = _Succeeding()
+        adapter = _Adapter(ExecutionStatus.SUCCEEDED)
         orch = Orchestrateur(
             repository=REPO,
             forge=_Forge([
@@ -427,7 +405,7 @@ class TestNegatifs(unittest.TestCase):
 
     def test_open_breaker_does_not_record_a_launch(self) -> None:
         guard = MemoryGuard()
-        adapter = _Failing()
+        adapter = _Adapter()
         orch = Orchestrateur(
             repository=REPO,
             forge=_Forge([_issue(1)]),
@@ -461,20 +439,10 @@ class TestBoucle(unittest.TestCase):
         missions = [_issue(number) for number in (1, 2, 3, 4)]
         stop = _issue(9, (STOP_LABEL,))
         forge = _Scripted([missions for _ in range(13)] + [[stop]])
-        adapter = _Failing()
+        adapter = _Adapter()
         logger, handler = _listen()
         try:
-            result = run(
-                forge,
-                repository=REPO,
-                interval=timedelta(seconds=5),
-                sleep=lambda duration: None,
-                clock=_Clock(WHEN),
-                adapter=adapter,
-                policy_text=_policy(),
-                connection=_as_connection(),
-                environ={"BRAIN_PROJECT_ENV": "prod"},
-            )
+            result = _lecture(forge, adapter)
         finally:
             logger.removeHandler(handler)
         self.assertTrue(result.halted)
@@ -492,26 +460,30 @@ class TestBoucle(unittest.TestCase):
     def test_command_without_a_failure_does_not_log_or_block(self) -> None:
         mission = _issue(1)
         forge = _Scripted([[mission], [mission], [_issue(9, (STOP_LABEL,))]])
-        adapter = _Succeeding()
+        adapter = _Adapter(ExecutionStatus.SUCCEEDED)
         logger, handler = _listen()
         try:
-            result = run(
-                forge,
-                repository=REPO,
-                interval=timedelta(seconds=5),
-                sleep=lambda duration: None,
-                clock=_Clock(WHEN),
-                adapter=adapter,
-                policy_text=_policy(),
-                connection=_as_connection(),
-                environ={"BRAIN_PROJECT_ENV": "prod"},
-            )
+            result = _lecture(forge, adapter)
         finally:
             logger.removeHandler(handler)
         self.assertEqual(adapter.calls, 1)
         self.assertTrue(result.halted)
         self.assertEqual(handler.found, [])
         self.assertIs(result.ticks[1].execution.status, ExecutionStatus.SUCCEEDED)  # type: ignore[union-attr]
+
+
+def _lecture(forge: _Scripted, adapter: _Adapter):
+    return run(
+        forge,
+        repository=REPO,
+        interval=timedelta(seconds=5),
+        sleep=lambda duration: None,
+        clock=_Clock(WHEN),
+        adapter=adapter,
+        policy_text=_policy(),
+        connection=_as_connection(),
+        environ={"BRAIN_PROJECT_ENV": "prod"},
+    )
 
 
 def _note_at(breaker: Disjoncteur, status: ExecutionStatus, moment: datetime) -> None:
