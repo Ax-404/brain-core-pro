@@ -15,7 +15,11 @@ la copie du dépôt si le fichier est là, sinon dans le fichier empaqueté.
 Si ``BRAIN_CORE_DATABASE_URL`` est définie, la commande ouvre cette
 connexion, la passe au passage, puis la ferme. Si elle est absente, la
 lecture a lieu et la base n'est pas ouverte. Chaque cycle écrit le journal.
-Elle ne ferme pas d'issue.
+Lorsque la connexion est ouverte, le démarrage appelle ``apply`` avant la
+boucle. Le tick ne le fait pas : la variable vaut pour tout le processus,
+et un redémarrage relit la ligne sans en écrire une seconde. Les codes sont
+ceux déjà fournis à l'appel. La commande installée n'en fournit aucun. Une
+transition refusée s'arrête sans recopier la valeur. La commande ne ferme pas d'issue.
 Sans adaptateur, la commande installée demande le runtime lorsque
 ``CURSOR_API_KEY`` est présente et non vide. Sans clé, l'adaptateur nul
 reste, sans erreur et sans appel. Un appel qui fixe ``use_runtime``
@@ -28,7 +32,7 @@ from __future__ import annotations
 import logging
 import os
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any
 from typing import Literal
 from typing import Protocol, runtime_checkable
@@ -62,10 +66,10 @@ from brain_core.forge.github import (
 from brain_core.forge.ports import Forge
 from brain_core.harnais import Authorization, HarnessExecutionAdapter
 from brain_core.harnais.transport import CursorTransport
-from brain_core.cycle_journal import write_cycle, write_environment, write_events
+from brain_core.cycle_journal import write_cycle, write_events
 from brain_core.corrections import CorrectionRequest, CorrectionSignal
 from brain_core.depot import note_repository_refusal, repository_refusal
-from brain_core.environnement import ProjectEnvError, environment_from_env
+from brain_core.environnement import ENV_VAR, ProjectEnvError, apply, environment_from_env
 from brain_core.garde import (
     ClosedGuard,
     GuardConfigError,
@@ -104,6 +108,7 @@ from brain_core.persistence import (
 )
 from brain_core.persistence.correction_store import PostgresCorrectionStore
 from brain_core.persistence.launch_guard import PostgresLaunchGuard
+from brain_core.persistence.project_store import PostgresProjectStore
 from brain_core.persistence.reconnexion import RECONNECT_MAX_FAILURES
 
 
@@ -324,6 +329,7 @@ def run(
     environ: Mapping[str, str] | None = None,
     poll: PollSource | None = None,
     poll_store: PollStore | None = None,
+    promotion_codes: Collection[str] = (),
 ) -> LectureCommandResult:
     """Lit, consulte la politique, puis passe ou s'arrête.
 
@@ -336,6 +342,8 @@ def run(
     source = os.environ if environ is None else environ
     if not _project_environment_known(source, repository):
         raise InvalidLectureError("L'environnement du projet est inconnu.")
+    if connection is not None:
+        _record_project_environment(source, repository, connection, clock, promotion_codes)
     pause = DEFAULT_READ_INTERVAL if interval is None else interval
     if not isinstance(pause, timedelta) or pause <= timedelta(0):
         raise InvalidLectureError(
@@ -608,6 +616,7 @@ def main(
     use_runtime: bool | None = None,
     suivi: str | None = None,
     runtime_opener: Callable[..., Any] | None = None,
+    promotion_codes: Collection[str] = (),
 ) -> None:
     """Point d'entrée installable. Sans propriétaire, dépôt ou jeton, aucun appel."""
     configure_logging(os.environ if environ is None else environ)
@@ -663,7 +672,10 @@ def main(
             environ=environ,
             poll=source,
             poll_store=store,
+            promotion_codes=promotion_codes,
         )
+    except _EnvironmentStop:
+        raise SystemExit(2) from None
     finally:
         if owned and opened is not None:
             opened.close()
@@ -874,20 +886,65 @@ def _repository_blocked(
     return True
 
 
+class _EnvironmentStop(InvalidLectureError):
+    """Arrêt de démarrage. Le message est un motif fixe."""
+
+
+class _ClosedProjectStore:
+    """Aucun accès : une valeur inconnue n'ouvre pas la ligne."""
+
+    def load(self, repository: str) -> None:
+        del repository
+        raise ProjectEnvError("La ligne d'environnement est illisible.")
+
+    def save(self, line: object) -> None:
+        del line
+        raise ProjectEnvError("La ligne d'environnement est illisible.")
+
+
 def _project_environment_known(environ: Mapping[str, str], repository: str) -> bool:
     """Refuse une valeur hors staging|prod avant toute écriture."""
     try:
         environment_from_env(environ)
     except ProjectEnvError:
-        write_environment(
-            repository=repository,
-            decision="refused",
-            reason="unknown",
-            environment="",
-            read_at=datetime.now(timezone.utc),
+        raw = environ.get(ENV_VAR, "")
+        apply(
+            _ClosedProjectStore(),
+            repository,
+            raw if isinstance(raw, str) else "",
+            (),
+            datetime.now(timezone.utc),
         )
         return False
     return True
+
+
+def _record_project_environment(
+    environ: Mapping[str, str],
+    repository: str,
+    connection: ConnectionProtocol,
+    clock: Callable[[], datetime] | None,
+    codes: Collection[str],
+) -> None:
+    """Écrit la ligne au démarrage, ou s'arrête si la transition est refusée.
+
+    Le tick ne le fait pas. La variable dure le temps du processus : au
+    redémarrage, le même environnement ne produit pas une seconde ligne.
+    Les codes sont ceux déjà fournis. Ce passage ne les redécouvre pas.
+    """
+    try:
+        requested = environment_from_env(environ)
+        decision = apply(
+            PostgresProjectStore(connection),
+            repository,
+            requested,
+            codes,
+            _moment(clock),
+        )
+    except ProjectEnvError as exc:
+        raise _EnvironmentStop(str(exc)) from None
+    if decision.decision == "refused":
+        raise _EnvironmentStop("La transition d'environnement est refusée : " + decision.reason + ".")
 
 
 def _moment(clock: Callable[[], datetime] | None) -> datetime:

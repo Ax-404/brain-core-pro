@@ -9,7 +9,7 @@ réseau.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -23,6 +23,11 @@ import tempfile
 import unittest
 from typing import Any
 
+from brain_core.commande import run
+from brain_core.contracts import STOP_LABEL
+from brain_core.environnement import CODES, ENV_VAR
+from brain_core.forge.ports import ForgeIssue
+from brain_core.lecture import InvalidLectureError
 from brain_core.persistence import (
     INITIAL_EMPTY_VERSION,
     ConnectionProtocol,
@@ -34,6 +39,26 @@ from brain_core.persistence import (
 
 _PLACEHOLDER_RE = re.compile(r"%s")
 _SAMPLE_SHA = "fedcba9876543210fedcba9876543210fedcba98"
+_ENV_REPO = "exemple/depot"
+
+
+def _journal_row(output: list[str]) -> dict[str, object]:
+    for line in output:
+        row = json.loads(line[line.index("{") :])
+        if row.get("kind") == "environment":
+            return row
+    raise AssertionError("journal")
+
+
+class _Halt:
+    def list_issues(self, *, state: str = "open", labels: object = None) -> list[ForgeIssue]:
+        del labels
+        issue = ForgeIssue(1, "Arret", "arret", "lecteur", labels=(STOP_LABEL,))
+        return [issue] if issue.state == state else []
+
+    def get_issue(self, number: int) -> ForgeIssue:
+        del number
+        return ForgeIssue(1, "Arret", "arret", "lecteur", labels=(STOP_LABEL,))
 
 
 def _find_postgres_binaries() -> tuple[Path, Path] | None:
@@ -688,6 +713,94 @@ class TestPostgresLocalInstance(unittest.TestCase):
         self.assertEqual(still_open.state, "open")
         self.assertEqual(len(repo.list_closure_proofs(issue_id=gh_issue.id)), 1)
         self._assert_not_in_transaction(conn, observer, context="list_closure_proofs()")
+
+    def test_startup_records_the_environment_once(self) -> None:
+        conn = self._connect()
+        MigrationRunner(conn).upgrade()
+        when = datetime(2026, 12, 8, tzinfo=timezone.utc)
+
+        def boot(environ: dict[str, str], codes: frozenset[str] = frozenset()) -> None:
+            run(
+                _Halt(),
+                repository=_ENV_REPO,
+                environ=environ,
+                connection=conn,
+                clock=lambda: when,
+                sleep=lambda _duration: None,
+                promotion_codes=codes,
+            )
+
+        with self.assertLogs("brain_core.cycle_journal", level="INFO") as absent:
+            boot({})
+        self.assertEqual(self._env_count(conn), 0)
+        staged = _journal_row(absent.output)
+        self.assertEqual(
+            (staged["decision"], staged["reason"], staged.get("environment")),
+            ("unchanged", "unchanged", "staging"),
+        )
+
+        with self.assertLogs("brain_core.cycle_journal", level="INFO") as missing:
+            with self.assertRaises(InvalidLectureError) as refused:
+                boot({ENV_VAR: "prod"})
+        self.assertIn("promotion_incomplete", str(refused.exception))
+        self.assertEqual(self._env_count(conn), 0)
+        self.assertEqual(_journal_row(missing.output)["reason"], "promotion_incomplete")
+
+        with self.assertLogs("brain_core.cycle_journal", level="INFO") as written:
+            boot({ENV_VAR: "prod"}, CODES)
+        self.assertEqual(self._env_count(conn), 1)
+        self.assertEqual(_journal_row(written.output)["reason"], "promotion")
+        self.assertEqual(self._env_line(conn), ("prod", "promotion"))
+
+        with self.assertLogs("brain_core.cycle_journal", level="INFO") as restart:
+            boot({ENV_VAR: "prod"}, CODES)
+        self.assertEqual(self._env_count(conn), 1)
+        self.assertEqual(_journal_row(restart.output)["reason"], "unchanged")
+        self.assertEqual(self._env_line(conn), ("prod", "promotion"))
+
+        hidden = "hors-liste"
+        with self.assertLogs("brain_core.cycle_journal", level="INFO") as invalid:
+            with self.assertRaises(InvalidLectureError):
+                boot({ENV_VAR: hidden})
+        self.assertEqual(self._env_count(conn), 1)
+        self.assertNotIn(hidden, "\n".join(invalid.output))
+        self.assertEqual(_journal_row(invalid.output)["reason"], "unknown")
+        self.assertEqual(self._env_line(conn), ("prod", "promotion"))
+
+        cur = conn.cursor()
+        try:
+            cur.execute("DELETE FROM project_environment WHERE repository = %s", (_ENV_REPO,))
+        finally:
+            cur.close()
+        conn.commit()
+
+    def _env_count(self, conn: _LocalUnixPostgresConnection) -> int:
+        cur = conn.cursor()
+        try:
+            cur.execute(
+                "SELECT count(*) FROM project_environment WHERE repository = %s",
+                (_ENV_REPO,),
+            )
+            row = cur.fetchone()
+        finally:
+            cur.close()
+        conn.commit()
+        assert row is not None  # nosec B101 # assertion de test
+        return int(row[0])
+
+    def _env_line(self, conn: _LocalUnixPostgresConnection) -> tuple[str, str]:
+        cur = conn.cursor()
+        try:
+            cur.execute(
+                "SELECT environment, reason FROM project_environment WHERE repository = %s",
+                (_ENV_REPO,),
+            )
+            row = cur.fetchone()
+        finally:
+            cur.close()
+        conn.commit()
+        assert row is not None  # nosec B101 # assertion de test
+        return (str(row[0]), str(row[1]))
 
 
 if __name__ == "__main__":

@@ -27,7 +27,7 @@ from brain_core.garde import (
 from brain_core.lecture import read_once
 
 
-REPO = "example.invalid/org/projet"
+REPO = "exemple/projet"
 WHEN = datetime(2026, 1, 1, tzinfo=timezone.utc)
 TITLE = "TITRE-NE-DOIT-PAS-FUIR"
 URL = "https://example.invalid/secret-chemin"
@@ -276,7 +276,7 @@ class TestCycleWithFakeClient(unittest.TestCase):
         self.assertNotIn(TITLE, text)
         self.assertNotIn(URL, text)
         self.assertNotIn("jeton-factice", text)
-        rows = _lines(captured)
+        rows = [row for row in _lines(captured) if "cycle" in row]
         first = rows[0]["cycle"]
         issues = [row for row in rows if row["cycle"] == first and row["kind"] == "issue"]
         summary = next(row for row in rows if row["cycle"] == first and row["kind"] == "summary")
@@ -317,7 +317,7 @@ class TestCycleWithFakeClient(unittest.TestCase):
             )
         self.assertIsNone(result.ticks[0].phase)
         self.assertIsNone(result.ticks[0].active)
-        rows = _lines(captured)
+        rows = [row for row in _lines(captured) if "cycle" in row]
         first = rows[0]["cycle"]
         issues = [row for row in rows if row["cycle"] == first and row["kind"] == "issue"]
         self.assertEqual(

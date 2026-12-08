@@ -8,6 +8,7 @@ import unittest
 from datetime import datetime, timezone
 
 from brain_core.commande import main, run
+from brain_core.contracts import STOP_LABEL
 from brain_core.environnement import (
     CODES,
     ENV_VAR,
@@ -17,6 +18,7 @@ from brain_core.environnement import (
     decide,
     environment_from_env,
 )
+from brain_core.forge.ports import ForgeIssue
 from brain_core.lecture import InvalidLectureError
 from brain_core.persistence.project_store import PostgresProjectStore
 
@@ -87,6 +89,38 @@ class _Silent:
 class _Forge:
     def list_issues(self, **kwargs: object) -> list[object]:
         raise AssertionError("list")
+
+
+class _Stop:
+    def list_issues(self, *, state: str = "open", labels: object = None) -> list[ForgeIssue]:
+        del labels
+        issue = _stopped()
+        return [issue] if issue.state == state else []
+
+    def get_issue(self, number: int) -> ForgeIssue:
+        del number
+        return _stopped()
+
+
+def _stopped() -> ForgeIssue:
+    return ForgeIssue(1, "Arret", "arret", "lecteur", labels=(STOP_LABEL,))
+
+
+def _boot(
+    conn: _Conn,
+    environ: dict[str, str],
+    codes: frozenset[str] | tuple[str, ...] = (),
+    when: datetime = WHEN,
+) -> None:
+    run(
+        _Stop(),
+        repository=REPO,
+        environ=environ,
+        connection=conn,
+        clock=lambda: when,
+        sleep=lambda _duration: None,
+        promotion_codes=codes,
+    )
 
 
 class _Spy:
@@ -219,3 +253,92 @@ class TestEnvironmentStartup(unittest.TestCase):
                 main(object(), repository=REPO, environ={ENV_VAR: "hors-liste"}, connection=_Silent())
         self.assertEqual(caught.exception.code, 2)
         self.assertNotIn("hors-liste", "\n".join(captured.output))
+
+    def test_startup_writes_once_and_restart_does_not_duplicate(self) -> None:
+        conn = _Conn()
+        with self.assertLogs("brain_core.cycle_journal", level="INFO") as first:
+            _boot(conn, {ENV_VAR: "prod"}, CODES, WHEN)
+        self.assertEqual(conn.writes, 1)
+        line = PostgresProjectStore(conn).load(REPO)
+        assert line is not None  # nosec B101 # assertion de test
+        self.assertEqual((line.environment, line.reason, line.recorded_at), ("prod", "promotion", WHEN))
+        opened = _rows(first.output)[0]
+        self.assertEqual(
+            (opened["kind"], opened["decision"], opened["reason"], opened["environment"]),
+            ("environment", "accepted", "promotion", "prod"),
+        )
+        with self.assertLogs("brain_core.cycle_journal", level="INFO") as second:
+            _boot(conn, {ENV_VAR: "prod"}, CODES, LATER)
+        self.assertEqual(conn.writes, 1)
+        kept = PostgresProjectStore(conn).load(REPO)
+        assert kept is not None  # nosec B101 # assertion de test
+        self.assertEqual(kept.recorded_at, WHEN)
+        again = next(row for row in _rows(second.output) if row.get("kind") == "environment")
+        self.assertEqual((again["decision"], again["reason"], again["environment"]), ("unchanged", "unchanged", "prod"))
+
+    def test_startup_forbidden_transition_is_explicit(self) -> None:
+        conn = _Conn()
+        conn.row = (HOSTILE, WHEN, "promotion")
+        with self.assertLogs("brain_core.cycle_journal", level="INFO") as captured:
+            with self.assertRaises(InvalidLectureError) as caught:
+                _boot(conn, {ENV_VAR: "prod"}, CODES, LATER)
+        self.assertIn("forbidden", str(caught.exception))
+        self.assertNotIn(HOSTILE, str(caught.exception))
+        self.assertNotIn("example.invalid", str(caught.exception))
+        self.assertEqual(conn.writes, 0)
+        text = "\n".join(captured.output)
+        self.assertNotIn(HOSTILE, text)
+        self.assertNotIn("example.invalid", text)
+        self.assertEqual(_rows(captured.output)[0]["reason"], "forbidden")
+
+    def test_startup_incomplete_promotion_is_explicit(self) -> None:
+        conn = _Conn()
+        with self.assertRaises(InvalidLectureError) as caught:
+            _boot(conn, {ENV_VAR: "prod"}, MISSING, WHEN)
+        self.assertIn("promotion_incomplete", str(caught.exception))
+        self.assertEqual(conn.writes, 0)
+        self.assertIsNone(PostgresProjectStore(conn).load(REPO))
+
+    def test_absent_or_blank_variable_journals_staging_without_a_line(self) -> None:
+        for environ in ({}, {ENV_VAR: "   "}):
+            with self.subTest(environ=tuple(environ.items())):
+                conn = _Conn()
+                with self.assertLogs("brain_core.cycle_journal", level="INFO") as captured:
+                    _boot(conn, environ, (), WHEN)
+                self.assertEqual(conn.writes, 0)
+                row = _rows(captured.output)[0]
+                self.assertEqual(
+                    (row["kind"], row["decision"], row["reason"], row["environment"]),
+                    ("environment", "unchanged", "unchanged", "staging"),
+                )
+
+    def test_invalid_variable_at_startup_does_not_write(self) -> None:
+        conn = _Conn()
+        with self.assertLogs("brain_core.cycle_journal", level="INFO") as captured:
+            with self.assertRaises(InvalidLectureError):
+                _boot(conn, {ENV_VAR: HOSTILE}, CODES, WHEN)
+        self.assertEqual(conn.writes, 0)
+        text = "\n".join(captured.output)
+        self.assertNotIn(HOSTILE, text)
+        self.assertNotIn("example.invalid", text)
+        self.assertEqual(_rows(captured.output)[0]["reason"], "unknown")
+
+    def test_main_exits_on_a_refused_transition_without_echoing_it(self) -> None:
+        conn = _Conn()
+        conn.row = (HOSTILE, WHEN, "promotion")
+        with self.assertLogs("brain_core.cycle_journal", level="INFO") as captured:
+            with self.assertRaises(SystemExit) as caught:
+                main(
+                    _Stop(),
+                    repository=REPO,
+                    environ={ENV_VAR: "prod"},
+                    connection=conn,
+                    clock=lambda: LATER,
+                    sleep=lambda _duration: None,
+                    promotion_codes=CODES,
+                )
+        self.assertEqual(caught.exception.code, 2)
+        text = "\n".join(captured.output)
+        self.assertNotIn(HOSTILE, text)
+        self.assertNotIn("example.invalid", text)
+        self.assertEqual(_rows(captured.output)[0]["reason"], "forbidden")
