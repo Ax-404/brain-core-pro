@@ -196,6 +196,8 @@ class Orchestrateur:
         self._memory_guard: MemoryGuard | None = None
         self._attempt = 0
         self._process = uuid4().hex
+        self._pending_execution: ExecutionResult | None = None
+        self._pending_issue: tuple[str, int] | None = None
 
     def __repr__(self) -> str:
         return f"Orchestrateur(repository={self._repository!r})"
@@ -234,6 +236,18 @@ class Orchestrateur:
                 )
             cleaned[number] = reason
         self._closed = cleaned
+
+    def prepare_after_disconnect(self) -> None:
+        """Après reconnexion : relit le journal et réutilise le même essai.
+
+        Un résultat d'exécution déjà obtenu (start réussi) est conservé pour
+        ne pas rappeler le port au prochain tick.
+        """
+        if self._attempt > 0:
+            self._attempt -= 1
+        self._loaded = False
+        self._loop = None
+        self._active = None
 
     def tick(self, cycle: CycleReading | None = None) -> TickResult:
         """Consomme un cycle, ou en lit un seul, puis décide sans attendre."""
@@ -388,6 +402,8 @@ class Orchestrateur:
 
     def _remember(self, loop: OpenLoop) -> None:
         self._save(loop)
+        self._pending_execution = None
+        self._pending_issue = None
         if loop.finished:
             self._finished.add(_mission_key(loop.mission))
             self._loop = None
@@ -417,8 +433,11 @@ class Orchestrateur:
             branch=branch,
             base_branch=self._base_branch,
         )
+        key = _mission_key(mission)
         try:
-            if self._loop is not None and self._loop.runtime_id and self._loop.execution is None:
+            if self._pending_execution is not None and self._pending_issue == key:
+                result = self._reuse_pending(request, self._pending_execution)
+            elif self._loop is not None and self._loop.runtime_id and self._loop.execution is None:
                 result = self._query_open_task(request, self._loop.runtime_id)
             else:
                 result = self._adapter.execute(request)  # type: ignore[attr-defined]
@@ -439,11 +458,25 @@ class Orchestrateur:
             raise InvalidOrchestrateurError(
                 "L'adaptateur doit rendre un ExecutionResult."
             )
-        if _result_key(result) != _mission_key(mission):
+        if _result_key(result) != key:
             raise InvalidOrchestrateurError(
                 "L'adaptateur doit répondre pour la mission demandée."
             )
+        self._pending_execution = result
+        self._pending_issue = key
         return result
+
+    def _reuse_pending(
+        self,
+        request: ExecutionRequest,
+        pending: ExecutionResult,
+    ) -> ExecutionResult:
+        """Reprend un start déjà réussi sans rappeler le port."""
+        if pending.in_progress and pending.runtime_id:
+            querier = getattr(self._adapter, "query_runtime", None)
+            if callable(querier):
+                return querier(request, pending.runtime_id)
+        return pending
 
     def _query_open_task(self, request: ExecutionRequest, runtime_id: str) -> ExecutionResult:
         querier = getattr(self._adapter, "query_runtime", None)

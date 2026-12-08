@@ -709,7 +709,10 @@ class TestLectureCommand(unittest.TestCase):
                     clock=FixedClock(),
                     sleep=_sleep(log),
                 )
-        self.assertEqual(seen, [opened])
+        self.assertEqual(len(seen), 1)
+        wrapped = seen[0]
+        self.assertIsInstance(wrapped, commande.SwappableConnection)
+        self.assertIs(wrapped._inner, opened)
         self.assertEqual(opened.closed, 1)
         self.assertEqual(log, ["list", "get"])
 

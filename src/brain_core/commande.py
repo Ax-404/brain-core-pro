@@ -97,10 +97,14 @@ from brain_core.persistence import (
     DatabaseConfig,
     ExecutionRunRecord,
     PostgresRepository,
+    SwappableConnection,
+    is_connection_error,
     open_connection,
+    recover,
 )
 from brain_core.persistence.correction_store import PostgresCorrectionStore
 from brain_core.persistence.launch_guard import PostgresLaunchGuard
+from brain_core.persistence.reconnexion import RECONNECT_MAX_FAILURES
 
 
 _POLICY_NAME = "politique-autonomie.yml"
@@ -383,53 +387,103 @@ def run(
         orchestrateur.use_correction_gate(ledger.refusal)
     cycles: list[CycleReading] = []
     ticks: list[TickResult] = []
+    failures = 0
+    holder = connection if isinstance(connection, SwappableConnection) else None
     while True:
-        cycle = read_once(
-            forge,
-            repository=repository,
-            clock=clock,
-            authorized_authors=authorized_authors,
-        )
-        cycles.append(cycle)
-        if cycle.halted:
-            write_cycle(repository=repository, cycle=cycle, tick=None, notes=())
+        cycle: CycleReading | None = None
+        tick: TickResult | None = None
+        closed: dict[int, str] | None = None
+        statuses: tuple[StatusDecision, ...] | None = None
+        ticked = False
+        written = False
+        while True:
+            invoked_tick = False
+            try:
+                if cycle is None:
+                    cycle = read_once(
+                        forge,
+                        repository=repository,
+                        clock=clock,
+                        authorized_authors=authorized_authors,
+                    )
+                if cycle.halted:
+                    if not written:
+                        write_cycle(repository=repository, cycle=cycle, tick=None, notes=())
+                        written = True
+                    cycles.append(cycle)
+                    failures = 0
+                    break
+                if code_level is AutonomyLevel.A0:
+                    if not written:
+                        write_cycle(repository=repository, cycle=cycle, tick=None, notes=())
+                        written = True
+                    cycles.append(cycle)
+                    return LectureCommandResult(
+                        interval=pause,
+                        halted=False,
+                        halt_cause=None,
+                        cycles=tuple(cycles),
+                        ticks=(),
+                        prepared=True,
+                        launched=False,
+                        recorded=_record_prepared(connection, cycle),
+                        merges=fusion.merges,
+                        automation_reasons=automation_reasons,
+                    )
+                if closed is None:
+                    closed = _learned(
+                        forge,
+                        poll,
+                        poll_store,
+                        repository=repository,
+                        clock=clock,
+                        environ=environ,
+                    )
+                    orchestrateur.use_closed_issues(closed)
+                if statuses is None:
+                    statuses = (*publish(forge), *publish_main(forge))
+                if ledger is not None and not ticked:
+                    _observe_humans(ledger, cycle)
+                    _note_test_failures(ledger, statuses, cycle.read_at)
+                if not ticked:
+                    invoked_tick = True
+                    tick = orchestrateur.tick(cycle)
+                    ticked = True
+                if not written:
+                    if tick is None or closed is None or statuses is None:
+                        raise InvalidLectureError("L'itération de lecture est incomplète.")
+                    write_cycle(
+                        repository=repository,
+                        cycle=cycle,
+                        tick=tick,
+                        notes=_with_ceiling(launch_guard, ledger),
+                        closed=closed,
+                        statuses=statuses,
+                    )
+                    written = True
+                if tick is None:
+                    raise InvalidLectureError("L'itération de lecture est incomplète.")
+                cycles.append(cycle)
+                ticks.append(tick)
+                failures = 0
+                break
+            except Exception as exc:
+                if holder is None or not is_connection_error(exc):
+                    raise
+                failures += 1
+                if failures > RECONNECT_MAX_FAILURES:
+                    raise SystemExit(1) from None
+                failures = recover(
+                    holder=holder,
+                    environ=source,
+                    failures=failures,
+                    sleeper=sleeper,
+                )
+                if invoked_tick and not ticked:
+                    orchestrateur.prepare_after_disconnect()
+                continue
+        if cycle is not None and cycle.halted:
             break
-        if code_level is AutonomyLevel.A0:
-            write_cycle(repository=repository, cycle=cycle, tick=None, notes=())
-            return LectureCommandResult(
-                interval=pause,
-                halted=False,
-                halt_cause=None,
-                cycles=tuple(cycles),
-                ticks=(),
-                prepared=True,
-                launched=False,
-                recorded=_record_prepared(connection, cycle),
-                merges=fusion.merges,
-                automation_reasons=automation_reasons,
-            )
-        closed = _learned(
-            forge,
-            poll,
-            poll_store,
-            repository=repository,
-            clock=clock,
-            environ=environ,
-        )
-        orchestrateur.use_closed_issues(closed)
-        statuses = (*publish(forge), *publish_main(forge))
-        if ledger is not None:
-            _observe_humans(ledger, cycle)
-            _note_test_failures(ledger, statuses, cycle.read_at)
-        ticks.append(orchestrateur.tick(cycle))
-        write_cycle(
-            repository=repository,
-            cycle=cycle,
-            tick=ticks[-1],
-            notes=_with_ceiling(launch_guard, ledger),
-            closed=closed,
-            statuses=statuses,
-        )
         _dwell(
             sleeper,
             pause,
@@ -581,8 +635,10 @@ def main(
     opened = connection
     try:
         if opened is None:
-            opened = _connection_from_env(env)
-            owned = opened is not None
+            raw = _connection_from_env(env)
+            if raw is not None:
+                opened = SwappableConnection(raw)
+                owned = True
         source, store = _installed_poll(
             chosen,
             opened,
