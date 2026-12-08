@@ -72,6 +72,7 @@ from brain_core.harnais.transport import CursorTransport
 from brain_core.cycle_journal import write_cycle, write_events
 from brain_core.corrections import CorrectionRequest, CorrectionSignal
 from brain_core.depot import note_repository_refusal, repository_refusal
+from brain_core.disjoncteur import Disjoncteur
 from brain_core.environnement import (
     CODES,
     ENV_VAR,
@@ -413,6 +414,8 @@ def run(
     orchestrateur.use_launch_guard(launch_guard.claim)
     if ledger is not None:
         orchestrateur.use_correction_gate(ledger.refusal)
+    breaker = Disjoncteur(open_for=pause)
+    orchestrateur.use_breaker(breaker.gate, breaker.arm)
     cycles: list[CycleReading] = []
     ticks: list[TickResult] = []
     failures = 0
@@ -498,6 +501,7 @@ def run(
                     raise InvalidLectureError("L'itération de lecture est incomplète.")
                 cycles.append(cycle)
                 ticks.append(tick)
+                breaker.observe_result(tick.execution, now=cycle.read_at)
                 failures = 0
                 break
             except Exception as exc:
