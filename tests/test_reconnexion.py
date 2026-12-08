@@ -7,8 +7,16 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from brain_core.commande import run
-from brain_core.contracts import DEFAULT_AUTHORIZED_AUTHOR, MISSION_GO_LABEL, STOP_LABEL
+from brain_core.contracts import (
+    DEFAULT_AUTHORIZED_AUTHOR,
+    MISSION_GO_LABEL,
+    STOP_LABEL,
+    ExecutionRequest,
+    ExecutionResult,
+    ExecutionStatus,
+)
 from brain_core.forge.ports import ForgeError, ForgeIssue
+from brain_core.orchestrateur import LoopPhase, Orchestrateur
 from brain_core.persistence import (
     DATABASE_URL_ENV,
     RECONNECT_BACKOFF_SECONDS,
@@ -34,6 +42,10 @@ class InterfaceError(Exception):
 
 class OtherDriverError(Exception):
     __module__ = "sqlite3"
+
+
+class CutAfterStart(OperationalError):
+    """Sous-classe : la détection doit suivre la hiérarchie psycopg."""
 
 
 class FixedClock:
@@ -66,15 +78,16 @@ class ScriptedForge:
 class RecordingAdapter:
     def __init__(self) -> None:
         self.calls = 0
+        self.starts = 0
+        self.queries = 0
 
     @property
     def name(self) -> str:
         return "enregistre"
 
     def execute(self, request: object) -> object:
-        from brain_core.contracts import ExecutionRequest, ExecutionResult, ExecutionStatus
-
         self.calls += 1
+        self.starts += 1
         if not isinstance(request, ExecutionRequest):
             raise AssertionError("demande")
         return ExecutionResult(
@@ -82,7 +95,62 @@ class RecordingAdapter:
             status=ExecutionStatus.SUCCEEDED,
             executed=True,
             summary="ok",
+            runtime_id="rt-1",
         )
+
+    def query_runtime(self, request: object, runtime_id: str) -> object:
+        self.queries += 1
+        if not isinstance(request, ExecutionRequest):
+            raise AssertionError("demande")
+        return ExecutionResult(
+            issue=request.mission.issue,
+            status=ExecutionStatus.SUCCEEDED,
+            executed=True,
+            summary="ok",
+            runtime_id=runtime_id,
+        )
+
+
+class _FailingSaveJournal:
+    """Journal qui coupe après le start, sur save_open_loop en phase execution."""
+
+    def __init__(self) -> None:
+        self._open: dict[str, object] | None = None
+        self.saved: list[dict[str, object]] = []
+        self.fail_execution_save = True
+
+    def load_open_loop(self) -> dict[str, object] | None:
+        return None if self._open is None else dict(self._open)
+
+    def save_open_loop(self, payload: dict[str, object]) -> None:
+        if (
+            self.fail_execution_save
+            and payload.get("phase") == "execution"
+        ):
+            self.fail_execution_save = False
+            raise OperationalError(
+                'connection to server at "db.example.invalid" failed'
+            )
+        self.saved.append(dict(payload))
+        if payload.get("finished") is True:
+            self._open = None
+        else:
+            self._open = dict(payload)
+
+
+class _MemoryForge:
+    def __init__(self, issues: list[ForgeIssue]) -> None:
+        self.issues = list(issues)
+
+    def list_issues(self, *, state: str = "open", labels: object = None) -> list[ForgeIssue]:
+        del labels
+        return [issue for issue in self.issues if issue.state == state]
+
+    def get_issue(self, number: int) -> ForgeIssue:
+        for issue in self.issues:
+            if issue.number == number:
+                return issue
+        raise ForgeError("absente")
 
 
 def _issue(number: int, labels: tuple[str, ...]) -> ForgeIssue:
@@ -167,6 +235,7 @@ class TestConnectionErrorDetection(unittest.TestCase):
     def test_detects_psycopg_operational_and_interface_errors(self) -> None:
         self.assertTrue(is_connection_error(OperationalError("coupure")))
         self.assertTrue(is_connection_error(InterfaceError("coupure")))
+        self.assertTrue(is_connection_error(CutAfterStart("coupure")))
         wrapped = RuntimeError("x")
         wrapped.__cause__ = OperationalError("y")
         self.assertTrue(is_connection_error(wrapped))
@@ -276,9 +345,10 @@ class TestLectureReconnect(unittest.TestCase):
         log: list[object] = []
         forge = ScriptedForge([[_issue(1, (MISSION_GO_LABEL,))]], log)
         holder = SwappableConnection(_Conn(fail_at=1))
+        host = "db.example.invalid"
 
         def opener(_config: object, **_kwargs: object) -> _Conn:
-            raise OperationalError("toujours coupe")
+            raise OperationalError(f'connection to server at "{host}" failed')
 
         with patch("brain_core.persistence.reconnexion.open_connection", side_effect=opener):
             with self.assertRaises(SystemExit) as caught:
@@ -294,6 +364,77 @@ class TestLectureReconnect(unittest.TestCase):
                     environ=_env(),
                 )
         self.assertEqual(caught.exception.code, 1)
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertNotIn(host, str(caught.exception))
+
+    def test_cut_after_start_does_not_restart_on_replay(self) -> None:
+        """Coupure sur save_open_loop après port.start : pas de second start."""
+        journal = _FailingSaveJournal()
+        adapter = RecordingAdapter()
+        forge = _MemoryForge([_issue(2, (MISSION_GO_LABEL,))])
+        orchestrateur = Orchestrateur(
+            repository=REPO,
+            forge=forge,
+            adapter=adapter,
+            clock=FixedClock(),
+            journal=journal,
+        )
+        first = orchestrateur.tick()
+        self.assertIs(first.phase, LoopPhase.AUTHORIZATION)
+        self.assertEqual(adapter.starts, 0)
+        with self.assertRaises(OperationalError) as cut:
+            orchestrateur.tick()
+        self.assertIn("example.invalid", str(cut.exception))
+        self.assertEqual(adapter.starts, 1)
+        self.assertEqual(adapter.queries, 0)
+        orchestrateur.prepare_after_disconnect()
+        resumed = orchestrateur.tick()
+        self.assertIs(resumed.phase, LoopPhase.EXECUTION)
+        self.assertEqual(adapter.starts, 1)
+        self.assertEqual(adapter.queries, 0)
+        self.assertEqual(
+            sum(1 for row in journal.saved if row.get("phase") == "execution"),
+            1,
+        )
+        self.assertIsNotNone(resumed.execution)
+        self.assertEqual(resumed.execution.runtime_id, "rt-1")  # type: ignore[union-attr]
+
+    def test_cut_after_in_progress_start_queries_without_second_start(self) -> None:
+        journal = _FailingSaveJournal()
+
+        class _RunningAdapter(RecordingAdapter):
+            def execute(self, request: object) -> object:
+                self.calls += 1
+                self.starts += 1
+                if not isinstance(request, ExecutionRequest):
+                    raise AssertionError("demande")
+                return ExecutionResult(
+                    issue=request.mission.issue,
+                    status=ExecutionStatus.SKIPPED,
+                    executed=False,
+                    summary="en cours",
+                    runtime_id="rt-2",
+                    in_progress=True,
+                )
+
+        adapter = _RunningAdapter()
+        forge = _MemoryForge([_issue(2, (MISSION_GO_LABEL,))])
+        orchestrateur = Orchestrateur(
+            repository=REPO,
+            forge=forge,
+            adapter=adapter,
+            clock=FixedClock(),
+            journal=journal,
+        )
+        orchestrateur.tick()
+        with self.assertRaises(OperationalError):
+            orchestrateur.tick()
+        self.assertEqual(adapter.starts, 1)
+        orchestrateur.prepare_after_disconnect()
+        resumed = orchestrateur.tick()
+        self.assertEqual(adapter.starts, 1)
+        self.assertEqual(adapter.queries, 1)
+        self.assertIs(resumed.phase, LoopPhase.EXECUTION)
 
     def test_unrelated_error_is_not_swallowed(self) -> None:
         log: list[object] = []

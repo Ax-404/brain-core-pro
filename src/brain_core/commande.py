@@ -472,7 +472,7 @@ def run(
                     raise
                 failures += 1
                 if failures > RECONNECT_MAX_FAILURES:
-                    raise SystemExit(1) from exc
+                    raise SystemExit(1) from None
                 failures = recover(
                     holder=holder,
                     environ=source,

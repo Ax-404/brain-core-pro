@@ -26,6 +26,7 @@ RECONNECT_BACKOFF_SECONDS: tuple[int, ...] = (1, 2, 5, 10, 30)
 RECONNECT_MAX_FAILURES = 5
 
 _CONNECTION_NAMES = frozenset({"OperationalError", "InterfaceError"})
+_BASE_TYPES = frozenset({BaseException, Exception, object})
 
 
 class SwappableConnection:
@@ -64,11 +65,14 @@ class SwappableConnection:
 
 def is_connection_error(exc: BaseException) -> bool:
     """Vrai pour OperationalError ou InterfaceError d'un pilote psycopg."""
+    types = _driver_error_types()
     current: BaseException | None = exc
     seen: set[int] = set()
     while current is not None and id(current) not in seen:
         seen.add(id(current))
-        if _matches_driver_error(current):
+        if types and isinstance(current, types):
+            return True
+        if _matches_driver_hierarchy(current):
             return True
         current = current.__cause__
     return False
@@ -164,11 +168,30 @@ def recover(
             current += 1
 
 
-def _matches_driver_error(exc: BaseException) -> bool:
-    name = type(exc).__name__
-    if name not in _CONNECTION_NAMES:
-        return False
-    module = getattr(type(exc), "__module__", "")
-    if not isinstance(module, str):
-        return False
-    return module == "psycopg" or module.startswith("psycopg.") or module.startswith("psycopg2")
+def _driver_error_types() -> tuple[type[BaseException], ...]:
+    found: list[type[BaseException]] = []
+    for module_name in ("psycopg", "psycopg2"):
+        try:
+            module = __import__(module_name)
+        except ImportError:
+            continue
+        for attr in ("OperationalError", "InterfaceError"):
+            candidate = getattr(module, attr, None)
+            if isinstance(candidate, type) and issubclass(candidate, BaseException):
+                found.append(candidate)
+    return tuple(found)
+
+
+def _matches_driver_hierarchy(exc: BaseException) -> bool:
+    """Reconnaît la hiérarchie psycopg sans élargir aux erreurs métier."""
+    for cls in type(exc).mro():
+        if cls in _BASE_TYPES:
+            continue
+        if cls.__name__ not in _CONNECTION_NAMES:
+            continue
+        module = getattr(cls, "__module__", "")
+        if not isinstance(module, str):
+            continue
+        if module == "psycopg" or module.startswith("psycopg.") or module.startswith("psycopg2"):
+            return True
+    return False
