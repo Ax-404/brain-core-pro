@@ -69,9 +69,3 @@ Deux tentatives laissent encore une relance possible. Au-delà, la relance est r
 Seul un événement humain au sens de la section 5 remet le compteur à zéro. L'acteur est nommé par la forge. Il est différent de `brain-pro-dev-bot[bot]` et de toute identité d'agent : un login qui se termine par `[bot]`, ou `cursor-agent`. L'horodatage est strictement postérieur à la dernière tentative. Un commentaire ou un changement fait par un humain compte. Aucun commit ne remet le compteur à zéro.
 
 `BRAIN_RELAUNCH_MIN_SECONDS` reste 21600 secondes lorsque la variable est absente ou vide. `BRAIN_RELAUNCH_DAILY_CAP` reste 3. Ces deux limites ne sont pas relâchées. Aucune variable nouvelle n'est lue pour ce compteur. Le vrai lancement d'agent reste désactivé sans `--lancer`.
-
-## 10. Disjoncteur
-
-`brain-lecture` appelle le coupe-circuit déjà présent. Trois échecs consécutifs d'exécution, y compris un refus du harnais, l'ouvrent. Ouvert, le tick continue et la lecture continue, mais aucun nouveau lancement n'est autorisé. Une boucle déjà ouverte va jusqu'au bout. `brain/stop` arrête toujours le tick. Le délai minimal et le plafond journalier sont encore évalués lorsqu'un lancement est admis.
-
-L'intervalle de lecture déjà injecté écoulé, l'état devient demi-ouvert. Un seul essai est alors possible, et seulement si le garde-fou l'autorise. Un succès referme. Un échec rouvre. Le journal `brain_core.disjoncteur` écrit `event=disjoncteur` à chaque transition, avec `etat=ouvert`, `etat=fermé` ou `etat=demi-ouvert`. Cette ligne ne porte ni secret, ni jeton, ni adresse. L'état reste dans le processus et repart fermé au redémarrage. Aucune variable nouvelle.

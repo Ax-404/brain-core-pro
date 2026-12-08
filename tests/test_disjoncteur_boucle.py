@@ -106,8 +106,8 @@ class TestBoucle(unittest.TestCase):
         self.assertTrue(result.halted)
         self.assertEqual(handler.found, [])
         execution = result.ticks[1].execution
-        self.assertIsNotNone(execution)
-        assert execution is not None
+        if execution is None:
+            raise AssertionError("exécution absente")
         self.assertIs(execution.status, ExecutionStatus.SUCCEEDED)
 
 
