@@ -100,13 +100,17 @@ class TestImportLinterCheck(unittest.TestCase):
             "import_linter_check", ROOT / "scripts" / "ci" / "import_linter_check.py"
         )
 
-    def test_script_does_not_call_the_inert_module_entry(self) -> None:
+    def test_script_isolates_lint_imports_in_a_subprocess(self) -> None:
         source = (ROOT / "scripts" / "ci" / "import_linter_check.py").read_text(
             encoding="utf-8"
         )
         self.assertNotIn("-m\", \"importlinter.cli\"", source)
         self.assertNotIn("-m', 'importlinter.cli'", source)
-        self.assertIn("lint_imports", source)
+        self.assertIn("subprocess", source)
+        self.assertIn("lint-imports", source)
+        command = self.mod.lint_imports_command()
+        self.assertTrue(command)
+        self.assertNotEqual(command[:2], [__import__("sys").executable, "-m"])
 
     def test_empty_output_is_a_failure(self) -> None:
         self.assertEqual(self.mod.evaluate("", 0), 1)
@@ -115,7 +119,11 @@ class TestImportLinterCheck(unittest.TestCase):
         self.assertEqual(self.mod.evaluate("Contracts: 3 kept, 1 broken.\n", 0), 1)
         self.assertEqual(self.mod.evaluate("Contracts: 4 kept, 0 broken.\n", 1), 1)
 
-    def test_real_run_loads_contracts(self) -> None:
+    def test_real_run_loads_contracts_without_breaking_logging(self) -> None:
+        import logging
+
+        logger = logging.getLogger("brain_core.garde")
+        before = logger.disabled
         code, output = self.mod.run_lint_imports()
         summary = self.mod.parse_summary(output)
         self.assertIsNotNone(summary)
@@ -124,6 +132,10 @@ class TestImportLinterCheck(unittest.TestCase):
         self.assertGreaterEqual(kept + broken, 1)
         self.assertEqual(self.mod.evaluate(output, code), 0)
         self.assertEqual(code, 0)
+        self.assertEqual(logger.disabled, before)
+        with self.assertLogs("brain_core.garde", level="INFO") as captured:
+            logging.getLogger("brain_core.garde").info("sonde-frontieres")
+        self.assertTrue(any("sonde-frontieres" in line for line in captured.output))
 
 
 class TestL2PlusWorkflow(unittest.TestCase):

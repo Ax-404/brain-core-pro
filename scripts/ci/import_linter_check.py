@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """Frontières d'import alignées sur les six zones de ``docs/zones-diff.yml``.
 
-``python -m importlinter.cli`` (2.17) affiche l'aide et sort 0 sans lire les
-contrats. On appelle l'API ``lint_imports``, équivalente à ``lint-imports``.
+``python -m importlinter.cli`` (2.17) sort 0 sans lire les contrats.
+L'API ``lint_imports`` charge les contrats mais appelle ``dictConfig`` sans
+``disable_existing_loggers: false``, ce qui casse ``assertLogs`` dans pytest.
+On lance donc ``lint-imports`` dans un sous-processus isolé.
 """
 
 from __future__ import annotations
 
 import re
+import subprocess  # nosec B404 # liste fixe
 import sys
-from io import StringIO
+from pathlib import Path
 
 
 _SUMMARY = re.compile(
@@ -17,6 +20,10 @@ _SUMMARY = re.compile(
     re.MULTILINE,
 )
 EXPECTED_MIN = 1
+_CHILD = (
+    "from importlinter.cli import lint_imports; "
+    "raise SystemExit(lint_imports(no_logo=True))"
+)
 
 
 def parse_summary(text: str) -> tuple[int, int] | None:
@@ -42,22 +49,32 @@ def evaluate(text: str, exit_code: int) -> int:
     return 0
 
 
-def run_lint_imports() -> tuple[int, str]:
-    """Exécute l'API ``lint_imports`` (même effet que la commande ``lint-imports``)."""
-    from importlinter.cli import lint_imports
+def lint_imports_command() -> list[str]:
+    """Commande ``lint-imports`` à côté de l'interpréteur courant, sinon repli."""
+    scripts = Path(sys.executable).resolve().parent
+    for name in ("lint-imports", "lint-imports.exe"):
+        candidate = scripts / name
+        if candidate.is_file():
+            return [str(candidate), "--no-logo"]
+    return [sys.executable, "-c", _CHILD]
 
-    buffer = StringIO()
-    stdout = sys.stdout
-    try:
-        sys.stdout = buffer
-        code = lint_imports(no_logo=True)
-    finally:
-        sys.stdout = stdout
-    return int(code), buffer.getvalue()
+
+def run_lint_imports() -> tuple[int, str]:
+    """Exécute lint-imports hors process (logging du parent intact)."""
+    completed = subprocess.run(  # nosec B603 # liste fixe
+        lint_imports_command(),
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    output = completed.stdout or ""
+    if completed.stderr:
+        sys.stderr.write(completed.stderr)
+    return int(completed.returncode), output
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Lance lint-imports via l'API et exige au moins un contrat évalué."""
+    """Lance lint-imports en sous-processus et exige au moins un contrat évalué."""
     del argv
     code, output = run_lint_imports()
     if output:
