@@ -68,6 +68,16 @@ jobs:
           ANTI_SLOP_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: python scripts/ci/anti_slop_code.py --mode a
 
+      - name: Verrouiller les tests d'acceptation
+        env:
+          DIFF_CONTROL_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python scripts/ci/diff_control.py verrou
+
+      - name: Classer les zones du diff
+        env:
+          DIFF_CONTROL_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python scripts/ci/diff_control.py zones
+
       - name: Auditer les dependances
         run: python scripts/ci/audit_dependances.py
 
