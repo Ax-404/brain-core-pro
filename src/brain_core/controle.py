@@ -194,7 +194,14 @@ def _reader(
     if lecture is not None:
         return lecture
     source = os.environ if environ is None else environ
-    return _open(source, transport)
+    return open_lecture(source, transport)
+
+
+def open_lecture(
+    env: Mapping[str, str], transport: GitHubTransport | None = None
+) -> _GitHubLecture | None:
+    """Lecture forge en lecture seule, mêmes identifiants que ``controle``."""
+    return _open(env, transport)
 
 
 def _open(env: Mapping[str, str], transport: GitHubTransport | None) -> _GitHubLecture | None:

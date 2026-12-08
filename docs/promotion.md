@@ -25,7 +25,7 @@ Les migrations appliquées sont exactement les paires de `src/brain_core/persist
 - `0009_project_environment`
 - `0010_correction_ceiling`
 
-Ces constats sont aussi des codes déjà observés : `ci_green`, `verification_ok`, `cycle_summary`, `migrations_listed` et `recette_ok`. Le passage ne les redécouvre pas.
+Ces constats sont aussi des codes : `ci_green`, `verification_ok`, `cycle_summary`, `migrations_listed` et `recette_ok`. `brain-lecture promouvoir` les vérifie sur le SHA du code installé avant d'appeler `apply`.
 
 `recette_ok` est le statut `brain-pro-ci/recette` à `success` sur le même SHA que les autres constats. Un statut manquant, en attente, en échec, ou posé sur un autre SHA, arrête le passage. Publier ce statut ne déploie pas. La première production attend L4. Ce code reste exigé.
 
@@ -81,21 +81,23 @@ brain-lecture promouvoir
 
 Le dépôt peut aussi être nommé par les arguments `brain-lecture promouvoir OWNER NAME`. À défaut, il vient de `BRAIN_GITHUB_OWNER` et `BRAIN_GITHUB_REPOSITORY`.
 
-La commande appelle `apply` avec la demande `prod` et les cinq codes déjà nommés. Elle passe par `decide` et les transitions. Elle n'insère pas de ligne à côté. Elle ne redécouvre pas les codes. Elle n'affiche aucun secret. Elle n'ajoute aucune variable. Elle ne déploie pas. `deploys` reste faux.
+La commande vérifie les cinq conditions sur le SHA du code installé, puis appelle `apply` avec la demande `prod` et ces codes. Elle passe par `decide` et les transitions. Elle n'insère pas de ligne à côté. Elle n'affiche aucun secret. Elle n'ajoute aucune variable. Elle ne déploie pas. `deploys` reste faux.
+
+Le SHA de référence est celui embarqué à l'installation (`INSTALLED_SHA`). L'option `--sha` doit coïncider avec ce SHA ; une incohérence refuse, code 2, motif `sha`, sans écrire. Infra écrit ce fichier à l'installation.
 
 Elle n'écrit que si `BRAIN_PROJECT_ENV` vaut déjà `prod`. Absente, vide, ou `staging`, elle s'arrête, code 2, sans écrire. Une autre valeur s'arrête de la même façon, sans être recopiée.
 
-Le compte système est celui qui lance déjà `brain-lecture`. Aucun autre compte n'est nommé ici. L'environnement attendu est celui de ce service : `BRAIN_PROJECT_ENV=prod`, `BRAIN_CORE_DATABASE_URL` déjà définie, et le dépôt déjà nommé. La valeur de la connexion n'est pas affichée. Aucun jeton n'est requis : la commande n'appelle pas la forge.
+Le compte système est celui qui lance déjà `brain-lecture`. Aucun autre compte n'est nommé ici. L'environnement attendu est celui de ce service : `BRAIN_PROJECT_ENV=prod`, `BRAIN_CORE_DATABASE_URL` déjà définie, et le dépôt déjà nommé. La valeur de la connexion n'est pas affichée. La lecture forge réutilise les identifiants déjà configurés pour `controle` ; aucune variable nouvelle. Un refus de droits sur statuses ou checks s'arrête clairement, code 2, sans ajouter de jeton.
 
-Les cinq codes et la source de chacun, déjà observés, le passage ne les recalcule pas :
+Les cinq codes et la source de chacun, vérifiés avant l'écriture :
 
-- `ci_green` : le job `test` vert sur le commit de `main`.
-- `verification_ok` : le statut `brain-pro-ci/verification` réussi sur cette tête.
-- `cycle_summary` : le journal `brain_core.cycle_journal`, un cycle complet qui se termine par `kind` `summary`, avec `halt_cause` absent.
-- `migrations_listed` : les paires `.up.sql` et `.down.sql` de `src/brain_core/persistence/sql/`, complètes depuis `0001`, sans trou. La source est ce répertoire, la même liste que `controle` constate. Elle comprend `0010_correction_ceiling`.
+- `ci_green` : le job `test` vert sur le SHA installé.
+- `verification_ok` : le statut `brain-pro-ci/verification` réussi sur ce SHA.
+- `cycle_summary` : le dernier journal `kind` `summary`, sans `halt_cause`.
+- `migrations_listed` : les paires `.up.sql` et `.down.sql` de `src/brain_core/persistence/sql/`, complètes depuis `0001`, sans trou, et appliquées en base avec la même empreinte. Elle comprend `0010_correction_ceiling`.
 - `recette_ok` : le statut `brain-pro-ci/recette` à `success` sur le même SHA.
 
-Un code absent de l'appel refuse `promotion_incomplete`. La ligne ne change pas. La commande installée passe les cinq.
+Une condition absente refuse, code 2, en nommant cette condition. La ligne ne change pas. `--dry-run` journalise l'état des cinq conditions et n'écrit rien. Une coupure de base pendant `promouvoir` ou `revenir` sort code 2 avec le message de connexion, sans trace brute.
 
 Résultat de la première exécution : une ligne `project_environment` pour le dépôt, `environment` `prod`, `reason` `promotion`, `recorded_at` à l'instant de l'appel. Le journal `kind` `environment` porte `decision` `accepted`, `reason` `promotion`, `environment` `prod`.
 

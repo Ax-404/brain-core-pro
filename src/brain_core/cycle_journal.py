@@ -20,6 +20,7 @@ from brain_core.orchestrateur.tick import TickResult
 from brain_core.statut import CONTEXT, StatusDecision, sha_ok
 
 _LOG = logging.getLogger("brain_core.cycle_journal")
+_LAST_SUMMARY: dict[str, object] | None = None
 _REASON = {
     "delai_non_ecoule": "min_interval",
     "plafond_journalier": "daily_cap",
@@ -30,6 +31,17 @@ _REASON = {
     "brief_incomplet": "brief_incomplet",
     "plafond_corrections": "plafond_corrections",
 }
+
+
+def last_summary() -> Mapping[str, object] | None:
+    """Dernière synthèse émise, ou rien. Lecture seule pour la promotion."""
+    return None if _LAST_SUMMARY is None else dict(_LAST_SUMMARY)
+
+
+def reset_last_summary() -> None:
+    """Efface la synthèse retenue. Réservé aux essais."""
+    global _LAST_SUMMARY
+    _LAST_SUMMARY = None
 
 
 def write_cycle(
@@ -62,18 +74,20 @@ def write_cycle(
         )
     for item in statuses:
         _emit(_status_line(item, stamp, cycle_id, repo))
-    _emit(
-        {
-            "kind": "summary",
-            "ts": stamp,
-            "cycle": cycle_id,
-            "repository": repo,
-            "seen": len(entries),
-            "launched": _count(entries, "launch"),
-            "refused": _count(entries, "refuse"),
-            "waiting": _count(entries, "wait"),
-        }
-    )
+    summary: dict[str, object] = {
+        "kind": "summary",
+        "ts": stamp,
+        "cycle": cycle_id,
+        "repository": repo,
+        "seen": len(entries),
+        "launched": _count(entries, "launch"),
+        "refused": _count(entries, "refuse"),
+        "waiting": _count(entries, "wait"),
+    }
+    if cycle.halt_cause is not None:
+        summary["halt_cause"] = str(cycle.halt_cause)
+    _remember_summary(summary)
+    _emit(summary)
 
 
 def _entries(
@@ -184,6 +198,11 @@ def _repository(value: str) -> str:
 
 def _stamp(moment: datetime) -> str:
     return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _remember_summary(payload: dict[str, object]) -> None:
+    global _LAST_SUMMARY
+    _LAST_SUMMARY = dict(payload)
 
 
 def _emit(payload: dict[str, object]) -> None:

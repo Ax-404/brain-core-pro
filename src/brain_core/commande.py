@@ -19,8 +19,9 @@ Lorsque la connexion est ouverte, le démarrage appelle ``apply`` avant la
 boucle, sans code. Le tick ne le fait pas. Après une ligne ``prod``, ce
 démarrage relit ``unchanged``. Sans cette ligne, ``prod`` refuse
 ``promotion_incomplete`` et indique ``brain-lecture promouvoir``. Cette
-sous-commande écrit la ligne avec les cinq codes déjà nommés. ``revenir``
-demande ``staging``. Une transition refusée s'arrête sans recopier la valeur.
+sous-commande vérifie les cinq conditions sur le SHA installé, puis écrit.
+``revenir`` demande ``staging``. Une transition refusée s'arrête sans
+recopier la valeur.
 La commande ne ferme pas d'issue.
 Sans adaptateur, la commande installée demande le runtime lorsque
 ``CURSOR_API_KEY`` est présente et non vide. Sans clé, l'adaptateur nul
@@ -68,7 +69,7 @@ from brain_core.forge.github import (
 from brain_core.forge.ports import Forge
 from brain_core.harnais import Authorization, HarnessExecutionAdapter
 from brain_core.harnais.transport import CursorTransport
-from brain_core.cycle_journal import write_cycle, write_events
+from brain_core.cycle_journal import last_summary, write_cycle, write_events
 from brain_core.corrections import CorrectionRequest, CorrectionSignal
 from brain_core.depot import note_repository_refusal, repository_refusal
 from brain_core.environnement import (
@@ -81,6 +82,8 @@ from brain_core.environnement import (
     apply,
     environment_from_env,
 )
+from brain_core.installe import installed_sha, resolve_reference_sha
+from brain_core.promotion_gates import first_missing, verify
 from brain_core.garde import (
     ClosedGuard,
     GuardConfigError,
@@ -144,6 +147,7 @@ _PROMOTE_WORD = "promouvoir"
 _REVERT_WORD = "revenir"
 _PROMOTE_COMMAND = "brain-lecture promouvoir"
 _REVERT_COMMAND = "brain-lecture revenir"
+_SUMMARY_DEFAULT = object()
 _LOG = logging.getLogger("brain_core.commande")
 
 
@@ -613,16 +617,19 @@ def console(
     """Point d'entrée installable. Sans argument, lit la ligne et l'environnement."""
     args = list(sys.argv[1:]) if argv is None else list(argv)
     source = os.environ if environ is None else environ
-    positional = [item for item in args if isinstance(item, str) and not item.startswith("-")]
-    if positional and positional[0] == _PROMOTE_WORD:
+    if args and args[0] == _PROMOTE_WORD:
+        dry_run, sha, owner, repository = _promote_argv(args[1:])
         promote_main(
-            positional[1] if len(positional) > 1 else None,
-            positional[2] if len(positional) > 2 else None,
+            owner,
+            repository,
             environ=source,
             connection=connection,
             clock=clock,
+            dry_run=dry_run,
+            sha=sha,
         )
         return
+    positional = [item for item in args if isinstance(item, str) and not item.startswith("-")]
     if positional and positional[0] == _REVERT_WORD:
         revert_main(
             positional[1] if len(positional) > 1 else None,
@@ -645,8 +652,13 @@ def promote_main(
     connection: ConnectionProtocol | None = None,
     clock: Callable[[], datetime] | None = None,
     codes: Collection[str] | None = None,
+    dry_run: bool = False,
+    sha: str | None = None,
+    installed: str | None = None,
+    lecture: object | None = None,
+    summary: object = _SUMMARY_DEFAULT,
 ) -> None:
-    """Écrit la ligne prod par la transition, avec les cinq codes."""
+    """Vérifie les cinq conditions, puis écrit la ligne prod."""
     source = os.environ if environ is None else environ
     configure_logging(source)
     if not _prod_requested(source):
@@ -654,7 +666,55 @@ def promote_main(
         raise SystemExit(2)
     name = _repository_name(owner, repository, source)
     _LOG.info("event=environnement commande=%s", _PROMOTE_COMMAND)
-    _write_transition(source, connection, clock, PROD, CODES if codes is None else codes, name)
+    if codes is not None:
+        if dry_run:
+            _LOG.info("event=promouvoir dry_run=1 override=1")
+            return
+        _write_transition(source, connection, clock, PROD, codes, name)
+        return
+    reference = resolve_reference_sha(
+        requested=sha,
+        installed=installed_sha(override=installed),
+    )
+    if reference == "":
+        _LOG.warning("La promotion refuse : sha.")
+        raise SystemExit(2)
+    owned = connection is None
+    opened = _opened_connection(source, connection)
+    try:
+        try:
+            observed = _observed_summary(summary)
+            _codes, states, gate = verify(
+                reference,
+                connection=opened,
+                environ=source,
+                lecture=lecture,
+                summary=observed,
+            )
+        except Exception as exc:
+            if not is_connection_error(exc):
+                raise
+            _LOG.warning(_CONNECTION_MESSAGE)
+            raise SystemExit(2) from None
+        if gate == "refus":
+            _LOG.warning(
+                "Lecture forge refusée : droits statuses ou checks insuffisants."
+            )
+            raise SystemExit(2)
+        if gate in {"jeton", "illisible", "sha"}:
+            _LOG.warning("La promotion refuse : %s.", gate)
+            raise SystemExit(2)
+        _log_condition_states(states, dry_run=dry_run)
+        if dry_run:
+            return
+        missing = first_missing(states)
+        if missing:
+            _LOG.warning("La promotion refuse : %s.", missing)
+            raise SystemExit(2)
+        _write_transition(source, opened, clock, PROD, CODES, name, close=False)
+    finally:
+        if owned:
+            opened.close()
 
 
 def revert_main(
@@ -1018,8 +1078,10 @@ def _write_transition(
     requested: str,
     codes: Collection[str],
     repository: str,
+    *,
+    close: bool = True,
 ) -> None:
-    owned = connection is None
+    owned = connection is None and close
     opened = _opened_connection(environ, connection)
     try:
         try:
@@ -1029,10 +1091,69 @@ def _write_transition(
         except ProjectEnvError:
             _LOG.warning("event=environnement reason=illisible")
             raise SystemExit(2) from None
+        except Exception as exc:
+            if not is_connection_error(exc):
+                raise
+            _LOG.warning(_CONNECTION_MESSAGE)
+            raise SystemExit(2) from None
         _announce(decision)
     finally:
         if owned:
             opened.close()
+
+
+def _promote_argv(
+    args: list[str],
+) -> tuple[bool, str | None, str | None, str | None]:
+    dry_run = False
+    sha: str | None = None
+    positional: list[str] = []
+    index = 0
+    while index < len(args):
+        item = args[index]
+        if item == "--dry-run":
+            dry_run = True
+            index += 1
+            continue
+        if item == "--sha":
+            if index + 1 >= len(args) or not sha_ok(args[index + 1]):
+                _LOG.warning("La promotion refuse : sha.")
+                raise SystemExit(2)
+            sha = args[index + 1]
+            index += 2
+            continue
+        if item.startswith("-"):
+            _LOG.warning("La promotion refuse : usage.")
+            raise SystemExit(2)
+        positional.append(item)
+        index += 1
+    owner = positional[0] if positional else None
+    repository = positional[1] if len(positional) > 1 else None
+    return dry_run, sha, owner, repository
+
+
+def _log_condition_states(states: Mapping[str, bool], *, dry_run: bool) -> None:
+    parts = " ".join(f"{name}={1 if states.get(name) else 0}" for name in (
+        "ci_green",
+        "verification_ok",
+        "cycle_summary",
+        "migrations_listed",
+        "recette_ok",
+    ))
+    if dry_run:
+        _LOG.info("event=promouvoir dry_run=1 %s", parts)
+        return
+    _LOG.info("event=promouvoir %s", parts)
+
+
+def _observed_summary(summary: object) -> Mapping[str, object] | None:
+    if summary is _SUMMARY_DEFAULT:
+        return last_summary()
+    if summary is None:
+        return None
+    if isinstance(summary, Mapping):
+        return summary
+    return None
 
 
 def _opened_connection(

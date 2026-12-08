@@ -370,7 +370,14 @@ class TestPromotionCommand(unittest.TestCase):
         conn = _Conn()
         environ = {ENV_VAR: "prod"}
         with self.assertLogs("brain_core.cycle_journal", level="INFO") as first:
-            promote_main("exemple", "depot", environ=environ, connection=conn, clock=lambda: WHEN)
+            promote_main(
+                "exemple",
+                "depot",
+                environ=environ,
+                connection=conn,
+                clock=lambda: WHEN,
+                codes=CODES,
+            )
         self.assertEqual(conn.writes, 1)
         line = PostgresProjectStore(conn).load(REPO)
         assert line is not None  # nosec B101 # assertion de test
@@ -381,7 +388,14 @@ class TestPromotionCommand(unittest.TestCase):
             ("environment", "accepted", "promotion", "prod"),
         )
         with self.assertLogs("brain_core.cycle_journal", level="INFO") as second:
-            promote_main("exemple", "depot", environ=environ, connection=conn, clock=lambda: LATER)
+            promote_main(
+                "exemple",
+                "depot",
+                environ=environ,
+                connection=conn,
+                clock=lambda: LATER,
+                codes=CODES,
+            )
         self.assertEqual(conn.writes, 1)
         kept = PostgresProjectStore(conn).load(REPO)
         assert kept is not None  # nosec B101 # assertion de test
@@ -410,7 +424,14 @@ class TestPromotionCommand(unittest.TestCase):
     def test_startup_after_promotion_does_not_refuse(self) -> None:
         conn = _Conn()
         environ = {ENV_VAR: "prod"}
-        promote_main("exemple", "depot", environ=environ, connection=conn, clock=lambda: WHEN)
+        promote_main(
+            "exemple",
+            "depot",
+            environ=environ,
+            connection=conn,
+            clock=lambda: WHEN,
+            codes=CODES,
+        )
         with self.assertLogs("brain_core.cycle_journal", level="INFO") as captured:
             _boot(conn, environ, (), LATER)
         self.assertEqual(conn.writes, 1)
@@ -437,7 +458,14 @@ class TestPromotionCommand(unittest.TestCase):
         conn = _Conn()
         environ = {ENV_VAR: "prod", "BRAIN_CORE_DATABASE_URL": "jeton-interdit"}
         with self.assertLogs("brain_core.cycle_journal", level="INFO") as captured:
-            console(["promouvoir", "exemple", "depot"], environ=environ, connection=conn, clock=lambda: WHEN)
+            promote_main(
+                "exemple",
+                "depot",
+                environ=environ,
+                connection=conn,
+                clock=lambda: WHEN,
+                codes=CODES,
+            )
         self.assertEqual(conn.writes, 1)
         line = PostgresProjectStore(conn).load(REPO)
         assert line is not None  # nosec B101 # assertion de test
@@ -447,7 +475,14 @@ class TestPromotionCommand(unittest.TestCase):
     def test_console_reverts_to_staging(self) -> None:
         conn = _Conn()
         environ = {ENV_VAR: "prod", "BRAIN_CORE_DATABASE_URL": "jeton-interdit"}
-        console(["promouvoir", "exemple", "depot"], environ=environ, connection=conn, clock=lambda: WHEN)
+        promote_main(
+            "exemple",
+            "depot",
+            environ=environ,
+            connection=conn,
+            clock=lambda: WHEN,
+            codes=CODES,
+        )
         with self.assertLogs("brain_core.cycle_journal", level="INFO") as captured:
             console(["revenir", "exemple", "depot"], environ=environ, connection=conn, clock=lambda: LATER)
         self.assertEqual(conn.writes, 2)
@@ -479,7 +514,14 @@ class TestPromotionCommand(unittest.TestCase):
     def test_revert_rolls_back_through_the_transition(self) -> None:
         conn = _Conn()
         environ = {ENV_VAR: "prod"}
-        promote_main("exemple", "depot", environ=environ, connection=conn, clock=lambda: WHEN)
+        promote_main(
+            "exemple",
+            "depot",
+            environ=environ,
+            connection=conn,
+            clock=lambda: WHEN,
+            codes=CODES,
+        )
         with self.assertLogs("brain_core.cycle_journal", level="INFO") as captured:
             revert_main("exemple", "depot", environ=environ, connection=conn, clock=lambda: LATER)
         self.assertEqual(conn.writes, 2)
