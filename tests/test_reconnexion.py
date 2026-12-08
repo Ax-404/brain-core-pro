@@ -228,7 +228,7 @@ def _sleep(log: list[object]) -> object:
 
 
 def _env() -> dict[str, str]:
-    return {"BRAIN_PROJECT_ENV": "prod", DATABASE_URL_ENV: DSN}
+    return {"BRAIN_PROJECT_ENV": "staging", DATABASE_URL_ENV: DSN}
 
 
 class TestConnectionErrorDetection(unittest.TestCase):
@@ -302,7 +302,8 @@ class TestLectureReconnect(unittest.TestCase):
             ],
             log,
         )
-        broken = _Conn(fail_at=1)
+        # fail_at=2 : le premier execute est le load d'apply au démarrage.
+        broken = _Conn(fail_at=2)
         holder = SwappableConnection(broken)
         healthy = _Conn()
         opens = {"count": 0}
@@ -344,7 +345,7 @@ class TestLectureReconnect(unittest.TestCase):
     def test_persistent_failure_exits_for_supervisor(self) -> None:
         log: list[object] = []
         forge = ScriptedForge([[_issue(1, (MISSION_GO_LABEL,))]], log)
-        holder = SwappableConnection(_Conn(fail_at=1))
+        holder = SwappableConnection(_Conn(fail_at=2))
         host = "db.example.invalid"
 
         def opener(_config: object, **_kwargs: object) -> _Conn:
@@ -461,6 +462,40 @@ class TestLectureReconnect(unittest.TestCase):
                 policy_text=_policy(),
                 adapter=RecordingAdapter(),
             )
+
+    def test_cut_during_startup_apply_exits_without_dsn(self) -> None:
+        log: list[object] = []
+        forge = ScriptedForge([[_issue(1, (MISSION_GO_LABEL,))]], log)
+        host = "db.example.invalid"
+
+        class _HostileCursor(_Cursor):
+            def execute(self, query: str, params: object = None) -> None:
+                del query, params
+                raise OperationalError(f'connection to server at "{host}" failed')
+
+        class _HostileConn(_Conn):
+            def cursor(self) -> _HostileCursor:
+                return _HostileCursor(self)
+
+        with self.assertLogs("brain_core.commande", level="WARNING") as captured:
+            with self.assertRaises(SystemExit) as caught:
+                run(
+                    forge,
+                    repository=REPO,
+                    sleep=_sleep(log),
+                    clock=FixedClock(),
+                    connection=SwappableConnection(_HostileConn()),
+                    environ=_env(),
+                    policy_text=_policy(),
+                    adapter=RecordingAdapter(),
+                )
+        self.assertEqual(caught.exception.code, 2)
+        self.assertIsNone(caught.exception.__cause__)
+        text = "\n".join(captured.output)
+        self.assertIn("Connexion à la base impossible.", text)
+        self.assertNotIn(DSN, text)
+        self.assertNotIn(host, text)
+        self.assertNotIn("secret", text)
 
 
 if __name__ == "__main__":

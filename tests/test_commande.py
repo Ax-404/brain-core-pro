@@ -158,6 +158,12 @@ class _FakeCursor:
 
     def execute(self, query: str, params: object = None) -> None:
         self._conn.queries.append((query, params))
+        if "project_environment" in query and query.startswith("SELECT"):
+            self._rows = [] if self._conn.environment is None else [self._conn.environment]
+            return
+        if "project_environment" in query:
+            self._rows = []
+            return
         self._rows = self._conn.queued.pop(0) if self._conn.queued else []
 
     def fetchone(self) -> tuple[object, ...] | None:
@@ -171,8 +177,13 @@ class _FakeCursor:
 
 
 class _FakeConnection:
-    def __init__(self, queued: list[list[tuple[object, ...]]]) -> None:
+    def __init__(
+        self,
+        queued: list[list[tuple[object, ...]]],
+        environment: tuple[object, ...] | None = None,
+    ) -> None:
         self.queued = queued
+        self.environment = environment
         self.queries: list[tuple[str, object]] = []
         self.commits = 0
         self.rollbacks = 0
@@ -847,7 +858,7 @@ class TestLectureCommand(unittest.TestCase):
             clock=FixedClock(),
             sleep=lambda _delay: None,
             runtime_opener=opener,
-            connection=_FakeConnection([]),
+            connection=_FakeConnection([], environment=("prod", EPOCH, "promotion")),
         )
         self.assertEqual(
             seen,
@@ -1040,12 +1051,33 @@ class TestLectureCommand(unittest.TestCase):
         self.assertIn('brain-lecture = "brain_core.commande:console"', project)
 
 
+class _MemoryCursor:
+    def __init__(self) -> None:
+        self._row: tuple[object, ...] | None = None
+
+    def execute(self, query: str, params: object = None) -> None:
+        del params
+        if "project_environment" in query and query.startswith("SELECT"):
+            self._row = ("prod", EPOCH, "promotion")
+            return
+        raise AssertionError("curseur")
+
+    def fetchone(self) -> tuple[object, ...] | None:
+        return self._row
+
+    def fetchall(self) -> list[tuple[object, ...]]:
+        return []
+
+    def close(self) -> None:
+        return None
+
+
 class _MemoryConnection:
     def __init__(self) -> None:
         self.closed = 0
 
-    def cursor(self) -> object:
-        raise AssertionError("curseur")
+    def cursor(self) -> _MemoryCursor:
+        return _MemoryCursor()
 
     def commit(self) -> None:
         return None
