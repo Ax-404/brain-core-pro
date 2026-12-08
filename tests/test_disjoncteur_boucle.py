@@ -11,7 +11,7 @@ from brain_core.disjoncteur import CONSECUTIVE_FAILURES
 from brain_core.forge.ports import ForgeError, ForgeIssue
 from brain_core.lecture import HaltCause
 from brain_core.orchestrateur import TickOutcome
-from tests.test_disjoncteur import (
+from test_disjoncteur import (
     WHEN,
     _Adapter,
     _Clock,
