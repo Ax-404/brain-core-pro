@@ -631,11 +631,7 @@ class TestPackageBoundaries(unittest.TestCase):
         self.assertIn("- Brief :", text)
         self.assertIn("`### OBJECTIF`", text)
         self.assertIn("- Sécurité : le verdict traite chaque point", text)
-<<<<<<< HEAD
-        self.assertEqual(text.count("\n- "), 64)
-=======
-        self.assertEqual(text.count("\n- "), 62)
->>>>>>> ba7c122 (Brancher le disjoncteur sur la boucle de lecture.)
+        self.assertEqual(text.count("\n- "), 65)
         self.assertNotIn("<<<<<<<", text)
         document = LECTURE_DOC.read_text(encoding="utf-8")
         self.assertIn("evaluate_mission", document)
