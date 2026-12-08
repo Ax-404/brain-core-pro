@@ -88,7 +88,7 @@ Les cinq codes et la source de chacun, vérifiés avant l'écriture :
 
 - `ci_green` : le job `test` vert sur le SHA installé.
 - `verification_ok` : le statut `brain-pro-ci/verification` réussi sur ce SHA.
-- `cycle_summary` : la dernière ligne `kind` `summary` de `cycle_journal`, sans `halt_cause`. Lecture seule. Table absente : condition manquante.
+- `cycle_summary` : la dernière ligne `kind` `summary` de `cycle_journal`, sans `halt_cause`. Lecture seule. Table absente : condition manquante. Cette ligne est écrite par `write_cycle` sur la connexion réelle sous le support de reconnexion, si la table existe déjà.
 - `migrations_listed` : les paires `.up.sql` et `.down.sql` de `src/brain_core/persistence/sql/`, complètes depuis `0001`, sans trou, et déjà appliquées (`schema_migrations`, mêmes empreintes). Table absente : condition manquante. Aucun `CREATE`. Elle comprend `0011_cycle_journal`.
 - `recette_ok` : le statut `brain-pro-ci/recette` à `success` sur le même SHA.
 

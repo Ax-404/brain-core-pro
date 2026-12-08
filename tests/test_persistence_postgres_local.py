@@ -24,12 +24,17 @@ import unittest
 from typing import Any
 
 from brain_core.commande import promote_main
+from brain_core.contracts import MISSION_GO_LABEL
+from brain_core.cycle_journal import read_summary, write_cycle
 from brain_core.environnement import ENV_VAR
+from brain_core.forge.ports import ForgeIssue
+from brain_core.lecture import read_once
 from brain_core.persistence import (
     INITIAL_EMPTY_VERSION,
     ConnectionProtocol,
     MigrationRunner,
     PostgresRepository,
+    SwappableConnection,
     VerificationEvidenceInput,
 )
 
@@ -48,6 +53,24 @@ class _GreenLecture:
 
     def recette(self, sha: str) -> str:
         return "success"
+
+
+class _OneIssueForge:
+    def list_issues(self, *, state: str = "open", labels: object = None) -> list[ForgeIssue]:
+        del labels
+        issue = ForgeIssue(
+            number=1,
+            title="titre",
+            body="### OBJECTIF\nok\n### FINI QUAND\nok\n### JAMAIS\nok",
+            author="Ax-404",
+            state="open",
+            labels=(MISSION_GO_LABEL,),
+        )
+        return [issue] if issue.state == state else []
+
+    def get_issue(self, number: int) -> ForgeIssue:
+        del number
+        return self.list_issues()[0]
 
 
 def _find_postgres_binaries() -> tuple[Path, Path] | None:
@@ -740,9 +763,28 @@ class TestPostgresLocalInstance(unittest.TestCase):
         self.assertEqual(self._public_tables(conn), set())
 
         MigrationRunner(conn).upgrade()
-        from brain_core.cycle_journal import store_summary
-
-        store_summary(conn, {"kind": "summary", "seen": 0, "launched": 0, "refused": 0, "waiting": 0})
+        wrapped = SwappableConnection(conn)
+        cycle = read_once(
+            _OneIssueForge(),
+            repository=_ENV_REPO,
+            clock=lambda: datetime(2026, 12, 8, tzinfo=timezone.utc),
+        )
+        with self.assertLogs("brain_core.cycle_journal", level="INFO"):
+            write_cycle(
+                repository=_ENV_REPO, cycle=cycle, tick=None, notes=(), connection=wrapped,
+            )
+        stored = read_summary(conn)
+        self.assertIsNotNone(stored)
+        assert stored is not None  # nosec B101 # assertion de test
+        self.assertEqual(stored.get("kind"), "summary")
+        self.assertNotIn("halt_cause", stored)
+        with self.assertLogs("brain_core.commande", level="INFO") as dry:
+            promote_main(
+                "exemple", "depot", environ={ENV_VAR: "prod"}, connection=conn,
+                clock=lambda: datetime(2026, 12, 8, tzinfo=timezone.utc),
+                installed="a" * 40, lecture=_GreenLecture(), dry_run=True,
+            )
+        self.assertIn("cycle_summary=1", "\n".join(dry.output))
         with self.assertLogs("brain_core.cycle_journal", level="INFO"):
             promote_main(
                 "exemple", "depot", environ={ENV_VAR: "prod"}, connection=conn,
