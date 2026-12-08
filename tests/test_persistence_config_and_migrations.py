@@ -319,7 +319,7 @@ class TestMigrationsLoader(unittest.TestCase):
             )
             self.assertEqual(probe.returncode, 0, msg=probe.stderr)
             self.assertIn(str(installed_dir), probe.stdout)
-            versions = '"versions": ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010"]'
+            versions = '"versions": [' + ", ".join(f'"{i:04d}"' for i in range(1, 12)) + "]"
             self.assertIn(versions, probe.stdout)
 
     def test_loader_rejects_bad_numbering_gaps_and_missing_pairs(self) -> None:
@@ -372,7 +372,7 @@ class TestMigrationRunnerOffline(unittest.TestCase):
         self.assertEqual(runner.applied_versions(), {})
         self.assertEqual(
             [m.version for m in runner.pending_migrations()],
-            ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010"],
+            ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011"],
         )
 
         # Montée partielle jusqu'à 0001.
@@ -380,40 +380,43 @@ class TestMigrationRunnerOffline(unittest.TestCase):
         self.assertEqual(list(runner.applied_versions().keys()), ["0001"])
         self.assertEqual(
             [m.version for m in runner.pending_migrations()],
-            ["0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010"],
+            ["0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011"],
         )
 
         # Montée complète puis réexécution idempotente.
-        self.assertEqual(runner.upgrade(), ("0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010"))
+        self.assertEqual(
+            runner.upgrade(),
+            ("0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011"),
+        )
         self.assertFalse(conn.in_transaction)
         self.assertEqual(runner.upgrade(), ())
         self.assertFalse(conn.in_transaction)
         self.assertEqual(
             list(runner.applied_versions().keys()),
-            ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010"],
+            ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011"],
         )
         self.assertFalse(conn.in_transaction)
         self.assertEqual(runner.pending_migrations(), ())
         self.assertFalse(conn.in_transaction)
 
         # Descente sans effet sur la version courante.
-        self.assertEqual(runner.downgrade(target_version="0010"), ())
+        self.assertEqual(runner.downgrade(target_version="0011"), ())
         self.assertFalse(conn.in_transaction)
 
         # Descente d'un cran par défaut (0010 seulement).
-        self.assertEqual(runner.downgrade(), ("0010",))
+        self.assertEqual(runner.downgrade(), ("0011",))
         self.assertFalse(conn.in_transaction)
         self.assertEqual(
             list(runner.applied_versions().keys()),
-            ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009"],
+            ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010"],
         )
         self.assertFalse(conn.in_transaction)
 
         # Remontée puis descente complète vers 0000 puis descente sans effet.
-        self.assertEqual(runner.upgrade(), ("0010",))
+        self.assertEqual(runner.upgrade(), ("0011",))
         self.assertEqual(
             runner.downgrade(target_version=INITIAL_EMPTY_VERSION),
-            ("0010", "0009", "0008", "0007", "0006", "0005", "0004", "0003", "0002", "0001"),
+            ("0011", "0010", "0009", "0008", "0007", "0006", "0005", "0004", "0003", "0002", "0001"),
         )
         self.assertFalse(conn.in_transaction)
         self.assertEqual(runner.downgrade(target_version=INITIAL_EMPTY_VERSION), ())

@@ -20,7 +20,6 @@ from brain_core.orchestrateur.tick import TickResult
 from brain_core.statut import CONTEXT, StatusDecision, sha_ok
 
 _LOG = logging.getLogger("brain_core.cycle_journal")
-_LAST_SUMMARY: dict[str, object] | None = None
 _REASON = {
     "delai_non_ecoule": "min_interval",
     "plafond_journalier": "daily_cap",
@@ -33,17 +32,6 @@ _REASON = {
 }
 
 
-def last_summary() -> Mapping[str, object] | None:
-    """Dernière synthèse émise, ou rien. Lecture seule pour la promotion."""
-    return None if _LAST_SUMMARY is None else dict(_LAST_SUMMARY)
-
-
-def reset_last_summary() -> None:
-    """Efface la synthèse retenue. Réservé aux essais."""
-    global _LAST_SUMMARY
-    _LAST_SUMMARY = None
-
-
 def write_cycle(
     *,
     repository: str,
@@ -52,6 +40,7 @@ def write_cycle(
     notes: tuple[GuardNote, ...],
     closed: Mapping[int, str] | None = None,
     statuses: tuple[StatusDecision, ...] = (),
+    connection: object | None = None,
 ) -> None:
     """Écrit les lignes du cycle déjà décidé."""
     cycle_id = uuid4().hex
@@ -86,8 +75,10 @@ def write_cycle(
     }
     if cycle.halt_cause is not None:
         summary["halt_cause"] = str(cycle.halt_cause)
-    _remember_summary(summary)
     _emit(summary)
+    kind = type(connection).__module__ if connection is not None else ""
+    if kind.startswith("psycopg") or hasattr(connection, "transaction_status"):
+        store_summary(connection, summary)
 
 
 def _entries(
@@ -200,9 +191,69 @@ def _stamp(moment: datetime) -> str:
     return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _remember_summary(payload: dict[str, object]) -> None:
-    global _LAST_SUMMARY
-    _LAST_SUMMARY = dict(payload)
+def read_summary(connection: object) -> Mapping[str, object] | None:
+    """Dernière ligne ``kind`` ``summary`` en base. Aucune écriture."""
+    if not _table(connection, "cycle_journal"):
+        return None
+    row = _one(connection, "SELECT payload FROM cycle_journal ORDER BY id DESC LIMIT 1")
+    _rollback(connection)
+    payload = _payload(row[0]) if row else None
+    if payload is None or payload.get("kind") != "summary" or "halt_cause" in payload:
+        return None
+    return payload
+
+
+def store_summary(connection: object, payload: Mapping[str, object]) -> None:
+    """Ajoute une synthèse si la table existe déjà. Ne la crée pas."""
+    try:
+        if not _table(connection, "cycle_journal"):
+            return
+        from brain_core.persistence.connection import transaction
+
+        with transaction(connection):  # type: ignore[arg-type]
+            cursor = connection.cursor()  # type: ignore[attr-defined]
+            try:
+                cursor.execute(
+                    "INSERT INTO cycle_journal (payload) VALUES (%s::jsonb)",
+                    (json.dumps(payload, ensure_ascii=True, sort_keys=True),),
+                )
+            finally:
+                cursor.close()
+    except Exception:
+        _rollback(connection)
+
+
+def _table(connection: object, name: str) -> bool:
+    row = _one(connection, "SELECT to_regclass(%s)", (name,))
+    _rollback(connection)
+    return bool(row and row[0])
+
+
+def _one(connection: object, query: str, params: tuple[str, ...] | None = None) -> tuple[object, ...] | None:
+    cursor = connection.cursor()  # type: ignore[attr-defined]
+    try:
+        cursor.execute(query, params)
+        row = cursor.fetchone()
+    finally:
+        cursor.close()
+    return row if isinstance(row, tuple) else None
+
+
+def _payload(value: object) -> Mapping[str, object] | None:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError:
+            return None
+    if isinstance(value, Mapping):
+        return value
+    return None
+
+
+def _rollback(connection: object) -> None:
+    rollback = getattr(connection, "rollback", None)
+    if callable(rollback):
+        rollback()
 
 
 def _emit(payload: dict[str, object]) -> None:

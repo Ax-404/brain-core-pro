@@ -10,7 +10,7 @@ Le job `test` de l'intégration continue est vert sur le push de ce commit. Ce r
 
 Le statut `brain-pro-ci/verification` est réussi sur cette tête. Un statut manquant, en attente ou en échec arrête le passage. Publier ce statut ne déploie pas, et fusionner ne déploie pas.
 
-Le journal de cycle, logger `brain_core.cycle_journal`, montre un cycle complet après ce commit. Le cycle se termine par une ligne `kind` `summary`. Il n'est pas arrêté : `halt_cause` est absent. Une cause `read_error` ou `stop_issue` arrête le passage. L'étiquette `brain/stop` arrête aussi. Les lignes ne portent ni titre, ni corps, ni jeton, ni adresse, ni hôte.
+Le journal de cycle en base, table `cycle_journal`, montre un cycle complet après ce commit. Le cycle se termine par une ligne `kind` `summary`. Il n'est pas arrêté : `halt_cause` est absent. Une cause `read_error` ou `stop_issue` arrête le passage. L'étiquette `brain/stop` arrête aussi. Les lignes ne portent ni titre, ni corps, ni jeton, ni adresse, ni hôte.
 
 Les migrations appliquées sont exactement les paires de `src/brain_core/persistence/sql/`. Chaque version a un script `.up.sql` et un script `.down.sql`, sans trou à partir de `0001` :
 
@@ -24,6 +24,7 @@ Les migrations appliquées sont exactement les paires de `src/brain_core/persist
 - `0008_poll_cursor`
 - `0009_project_environment`
 - `0010_correction_ceiling`
+- `0011_cycle_journal`
 
 Ces constats sont aussi des codes : `ci_green`, `verification_ok`, `cycle_summary`, `migrations_listed` et `recette_ok`. `brain-lecture promouvoir` les vérifie sur le SHA du code installé avant d'appeler `apply`.
 
@@ -73,13 +74,7 @@ L'écriture de la ligne `prod` est la commande de la section 7. Le démarrage de
 
 La ligne `prod` s'écrit avant le redéploiement. Infra lance la commande sur le serveur, après le oui écrit d'Axel dans le chat d'Infra. Le démarrage de `brain-lecture` ne fournit pas les codes. Il relit la ligne. Si elle est déjà `prod` et que `BRAIN_PROJECT_ENV` vaut `prod`, la décision est `unchanged`.
 
-La commande exacte, avec les variables déjà présentes pour le service, est :
-
-```
-brain-lecture promouvoir
-```
-
-Le dépôt peut aussi être nommé par les arguments `brain-lecture promouvoir OWNER NAME`. À défaut, il vient de `BRAIN_GITHUB_OWNER` et `BRAIN_GITHUB_REPOSITORY`.
+La commande est `brain-lecture promouvoir`, ou `brain-lecture promouvoir OWNER NAME`. À défaut, le dépôt vient de `BRAIN_GITHUB_OWNER` et `BRAIN_GITHUB_REPOSITORY`.
 
 La commande vérifie les cinq conditions sur le SHA du code installé, puis appelle `apply` avec la demande `prod` et ces codes. Elle passe par `decide` et les transitions. Elle n'insère pas de ligne à côté. Elle n'affiche aucun secret. Elle n'ajoute aucune variable. Elle ne déploie pas. `deploys` reste faux.
 
@@ -93,24 +88,12 @@ Les cinq codes et la source de chacun, vérifiés avant l'écriture :
 
 - `ci_green` : le job `test` vert sur le SHA installé.
 - `verification_ok` : le statut `brain-pro-ci/verification` réussi sur ce SHA.
-- `cycle_summary` : le dernier journal `kind` `summary`, sans `halt_cause`.
-- `migrations_listed` : les paires `.up.sql` et `.down.sql` de `src/brain_core/persistence/sql/`, complètes depuis `0001`, sans trou, et appliquées en base avec la même empreinte. Elle comprend `0010_correction_ceiling`.
+- `cycle_summary` : la dernière ligne `kind` `summary` de `cycle_journal`, sans `halt_cause`. Lecture seule. Table absente : condition manquante.
+- `migrations_listed` : les paires `.up.sql` et `.down.sql` de `src/brain_core/persistence/sql/`, complètes depuis `0001`, sans trou, et déjà appliquées (`schema_migrations`, mêmes empreintes). Table absente : condition manquante. Aucun `CREATE`. Elle comprend `0011_cycle_journal`.
 - `recette_ok` : le statut `brain-pro-ci/recette` à `success` sur le même SHA.
 
 Une condition absente refuse, code 2, en nommant cette condition. La ligne ne change pas. `--dry-run` journalise l'état des cinq conditions et n'écrit rien. Une coupure de base pendant `promouvoir` ou `revenir` sort code 2 avec le message de connexion, sans trace brute.
 
-Résultat de la première exécution : une ligne `project_environment` pour le dépôt, `environment` `prod`, `reason` `promotion`, `recorded_at` à l'instant de l'appel. Le journal `kind` `environment` porte `decision` `accepted`, `reason` `promotion`, `environment` `prod`.
+Première exécution : une ligne `project_environment` `prod` / `promotion`. Seconde : `unchanged`, aucune ligne nouvelle. Démarrage `prod` sans ligne : code 2, `promotion_incomplete`, message `brain-lecture promouvoir`.
 
-La seconde exécution n'ajoute pas de ligne. Le journal porte `decision` `unchanged`, `reason` `unchanged`, `environment` `prod`.
-
-Si le démarrage voit `prod` sans cette ligne, il sort avec le code 2. Le journal porte `promotion_incomplete`. Le message indique `brain-lecture promouvoir`, sans secret et sans valeur de connexion.
-
-Le retour arrière commence par la décision écrite d'Axel. La commande est :
-
-```
-brain-lecture revenir
-```
-
-Elle demande `staging` par la même transition. De `prod`, la raison enregistrée est `rollback`. Le journal `kind` `environment` porte `decision` `accepted`, `reason` `rollback`, `environment` `staging`. Une seconde fois, `unchanged`. L'autre chemin est la restauration de la sauvegarde déjà tenue par Infra : la ligne `project_environment` revient avec cette sauvegarde. Ce document ne nomme ni hôte, ni machine, ni ordre de remise en route.
-
-`controle` reste en lecture seule. Il ne lance pas ces commandes.
+`brain-lecture revenir` demande `staging`, raison `rollback`, puis `unchanged`. `controle` ne lance pas ces commandes. Aucun hôte ni machine.

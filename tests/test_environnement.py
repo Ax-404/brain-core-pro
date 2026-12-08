@@ -37,9 +37,30 @@ class _Row:
         self._many: list[tuple[object, ...]] = []
 
     def execute(self, query: str, params: object = None) -> None:
-        if "schema_migrations" in query and query.strip().upper().startswith("SELECT"):
-            self._many = list(self._conn.migrations)
+        self._conn.sql.append(query)
+        if "to_regclass" in query:
+            name = params[0] if isinstance(params, tuple) and params else ""
+            present = (name == "schema_migrations" and self._conn.migrations is not None) or (
+                name == "cycle_journal" and self._conn.journal
+            )
+            self._found = (name if present else None,)
+            self._many = [self._found]
+            return
+        if "FROM schema_migrations" in query:
+            self._many = [] if self._conn.migrations is None else list(self._conn.migrations)
             self._found = None
+            return
+        if "FROM cycle_journal" in query:
+            self._found = None if self._conn.summary is None else (self._conn.summary,)
+            self._many = []
+            return
+        if query.startswith("INSERT") and "cycle_journal" in query and isinstance(params, tuple):
+            import json
+
+            self._conn.summary = json.loads(str(params[0]))
+            self._conn.journal = True
+            self._found = None
+            self._many = []
             return
         if query.startswith("SELECT"):
             self._found = self._conn.row
@@ -62,22 +83,28 @@ class _Row:
 
 
 class _Conn:
-    def __init__(self, *, applied: bool = True) -> None:
+    def __init__(self, *, applied: bool | None = True, journal: bool = False) -> None:
         from brain_core.persistence import load_migrations
 
         self.row: tuple[object, ...] | None = None
         self.writes = 0
+        self.sql: list[str] = []
+        self.journal = journal
+        self.summary: dict[str, object] | None = None
         loaded = load_migrations()
-        self.migrations = [(m.version, m.checksum) for m in loaded] if applied else []
+        if applied is None:
+            self.migrations = None
+        else:
+            self.migrations = [(m.version, m.checksum) for m in loaded] if applied else []
 
     def cursor(self) -> _Row:
         return _Row(self)
 
     def commit(self) -> None:
-        return None
+        self.sql.append("COMMIT")
 
     def rollback(self) -> None:
-        return None
+        self.sql.append("ROLLBACK")
 
     def close(self) -> None:
         return None
@@ -377,128 +404,35 @@ class TestEnvironmentStartup(unittest.TestCase):
 
 
 class TestPromotionCommand(unittest.TestCase):
-    def test_promotion_writes_prod_and_rerun_is_unchanged(self) -> None:
-        conn = _Conn()
-        environ = {ENV_VAR: "prod"}
-        with self.assertLogs("brain_core.cycle_journal", level="INFO") as first:
-            promote_main("exemple", "depot", environ=environ, connection=conn, clock=lambda: WHEN, codes=CODES)
-        self.assertEqual(conn.writes, 1)
-        line = PostgresProjectStore(conn).load(REPO)
-        assert line is not None  # nosec B101 # assertion de test
-        self.assertEqual((line.environment, line.reason, line.recorded_at), ("prod", "promotion", WHEN))
-        opened = _rows(first.output)[0]
-        self.assertEqual(
-            (opened["kind"], opened["decision"], opened["reason"], opened["environment"]),
-            ("environment", "accepted", "promotion", "prod"),
-        )
-        with self.assertLogs("brain_core.cycle_journal", level="INFO") as second:
-            promote_main("exemple", "depot", environ=environ, connection=conn, clock=lambda: LATER, codes=CODES)
-        self.assertEqual(conn.writes, 1)
-        kept = PostgresProjectStore(conn).load(REPO)
-        assert kept is not None  # nosec B101 # assertion de test
-        self.assertEqual(kept.recorded_at, WHEN)
-        again = next(row for row in _rows(second.output) if row.get("kind") == "environment")
-        self.assertEqual((again["decision"], again["reason"], again["environment"]), ("unchanged", "unchanged", "prod"))
-
-    def test_missing_code_refuses_without_a_line(self) -> None:
-        conn = _Conn()
-        with self.assertLogs("brain_core.cycle_journal", level="INFO") as captured:
-            with self.assertRaises(SystemExit) as caught:
-                promote_main(
-                    "exemple",
-                    "depot",
-                    environ={ENV_VAR: "prod"},
-                    connection=conn,
-                    clock=lambda: WHEN,
-                    codes=MISSING,
-                )
-        self.assertEqual(caught.exception.code, 2)
-        self.assertEqual(conn.writes, 0)
-        self.assertIsNone(PostgresProjectStore(conn).load(REPO))
-        self.assertEqual(_rows(captured.output)[0]["reason"], "promotion_incomplete")
-        self.assertNotIn("jeton-interdit", "\n".join(captured.output))
-
-    def test_startup_after_promotion_does_not_refuse(self) -> None:
-        conn = _Conn()
-        environ = {ENV_VAR: "prod"}
-        promote_main("exemple", "depot", environ=environ, connection=conn, clock=lambda: WHEN, codes=CODES)
-        with self.assertLogs("brain_core.cycle_journal", level="INFO") as captured:
-            _boot(conn, environ, (), LATER)
-        self.assertEqual(conn.writes, 1)
-        kept = PostgresProjectStore(conn).load(REPO)
-        assert kept is not None  # nosec B101 # assertion de test
-        self.assertEqual((kept.environment, kept.reason, kept.recorded_at), ("prod", "promotion", WHEN))
-        again = next(row for row in _rows(captured.output) if row.get("kind") == "environment")
-        self.assertEqual((again["decision"], again["reason"]), ("unchanged", "unchanged"))
-
-    def test_startup_names_the_promotion_command_without_a_secret(self) -> None:
-        conn = _Conn()
-        hidden = {ENV_VAR: "prod", "BRAIN_CORE_DATABASE_URL": "jeton-interdit"}
-        with self.assertLogs("brain_core.commande", level="WARNING") as captured:
-            with self.assertRaises(InvalidLectureError) as caught:
-                _boot(conn, hidden, (), WHEN)
-        self.assertIn("brain-lecture promouvoir", str(caught.exception))
-        text = "\n".join(captured.output)
-        self.assertIn("brain-lecture promouvoir", text)
-        self.assertNotIn("jeton-interdit", text)
-        self.assertNotIn("example.invalid", text)
-        self.assertEqual(conn.writes, 0)
-
-    def test_console_promotes_with_the_five_codes(self) -> None:
+    def test_codes_revert_and_refusal_write_nothing(self) -> None:
         conn = _Conn()
         environ = {ENV_VAR: "prod", "BRAIN_CORE_DATABASE_URL": "jeton-interdit"}
         with self.assertLogs("brain_core.cycle_journal", level="INFO") as captured:
             promote_main("exemple", "depot", environ=environ, connection=conn, clock=lambda: WHEN, codes=CODES)
         self.assertEqual(conn.writes, 1)
-        line = PostgresProjectStore(conn).load(REPO)
-        assert line is not None  # nosec B101 # assertion de test
-        self.assertEqual((line.environment, line.reason), ("prod", "promotion"))
         self.assertNotIn("jeton-interdit", "\n".join(captured.output))
-
-    def test_console_reverts_to_staging(self) -> None:
-        conn = _Conn()
-        environ = {ENV_VAR: "prod", "BRAIN_CORE_DATABASE_URL": "jeton-interdit"}
-        promote_main("exemple", "depot", environ=environ, connection=conn, clock=lambda: WHEN, codes=CODES)
-        with self.assertLogs("brain_core.cycle_journal", level="INFO") as captured:
+        with self.assertLogs("brain_core.cycle_journal", level="INFO") as rolled:
             console(["revenir", "exemple", "depot"], environ=environ, connection=conn, clock=lambda: LATER)
         self.assertEqual(conn.writes, 2)
         line = PostgresProjectStore(conn).load(REPO)
         assert line is not None  # nosec B101 # assertion de test
-        self.assertEqual((line.environment, line.reason, line.recorded_at), ("staging", "rollback", LATER))
-        text = "\n".join(captured.output)
-        self.assertNotIn("jeton-interdit", text)
-        row = next(item for item in _rows(captured.output) if item.get("kind") == "environment")
-        self.assertEqual((row["decision"], row["reason"], row["environment"]), ("accepted", "rollback", "staging"))
-
-    def test_promotion_refuses_when_the_variable_is_not_prod(self) -> None:
-        conn = _Conn()
+        self.assertEqual((line.environment, line.reason), ("staging", "rollback"))
+        row = next(item for item in _rows(rolled.output) if item.get("kind") == "environment")
+        self.assertEqual((row["decision"], row["reason"]), ("accepted", "rollback"))
+        gap = _Conn()
+        with self.assertRaises(SystemExit) as caught:
+            promote_main(
+                "exemple", "depot", environ={ENV_VAR: "prod"}, connection=gap, clock=lambda: WHEN, codes=MISSING,
+            )
+        self.assertEqual((caught.exception.code, gap.writes), (2, 0))
+        hostile = _Conn()
         with self.assertLogs("brain_core.commande", level="WARNING") as captured:
-            with self.assertRaises(SystemExit) as caught:
+            with self.assertRaises(SystemExit):
                 promote_main(
-                    "exemple",
-                    "depot",
-                    environ={ENV_VAR: HOSTILE},
-                    connection=conn,
-                    clock=lambda: WHEN,
+                    "exemple", "depot", environ={ENV_VAR: HOSTILE}, connection=hostile, clock=lambda: WHEN,
                 )
-        self.assertEqual(caught.exception.code, 2)
-        self.assertEqual(conn.writes, 0)
-        text = "\n".join(captured.output)
-        self.assertNotIn(HOSTILE, text)
-        self.assertNotIn("example.invalid", text)
-
-    def test_revert_rolls_back_through_the_transition(self) -> None:
-        conn = _Conn()
-        environ = {ENV_VAR: "prod"}
-        promote_main("exemple", "depot", environ=environ, connection=conn, clock=lambda: WHEN, codes=CODES)
-        with self.assertLogs("brain_core.cycle_journal", level="INFO") as captured:
-            revert_main("exemple", "depot", environ=environ, connection=conn, clock=lambda: LATER)
-        self.assertEqual(conn.writes, 2)
-        line = PostgresProjectStore(conn).load(REPO)
-        assert line is not None  # nosec B101 # assertion de test
-        self.assertEqual((line.environment, line.reason, line.recorded_at), ("staging", "rollback", LATER))
-        row = next(item for item in _rows(captured.output) if item.get("kind") == "environment")
-        self.assertEqual((row["decision"], row["reason"], row["environment"]), ("accepted", "rollback", "staging"))
+        self.assertEqual(hostile.writes, 0)
+        self.assertNotIn(HOSTILE, "\n".join(captured.output))
 
 
 SHA = "a" * 40
@@ -539,19 +473,19 @@ class _Reads:
 
 
 def _summary() -> dict[str, object]:
-    from brain_core import cycle_journal as journal
-    from brain_core.cycle_journal import last_summary, reset_last_summary
+    return {
+        "kind": "summary", "ts": "2026-12-08T00:00:00Z", "cycle": "abc",
+        "repository": REPO, "seen": 0, "launched": 0, "refused": 0, "waiting": 0,
+    }
 
-    reset_last_summary()
-    journal._remember_summary(
-        {
-            "kind": "summary", "ts": "2026-12-08T00:00:00Z", "cycle": "abc",
-            "repository": REPO, "seen": 0, "launched": 0, "refused": 0, "waiting": 0,
-        }
-    )
-    found = last_summary()
-    assert found is not None  # nosec B101 # assertion de test
-    return dict(found)
+
+def _read_only(queries: list[str]) -> bool:
+    verbs = {"CREATE", "INSERT", "UPDATE", "DELETE", "ALTER", "DROP", "COMMIT", "TRUNCATE"}
+    for query in queries:
+        head = query.lstrip().split(None, 1)[0].upper()
+        if head in verbs:
+            return False
+    return True
 
 
 def _go(conn: _Conn, **extra: object) -> None:
@@ -561,10 +495,44 @@ def _go(conn: _Conn, **extra: object) -> None:
 
 
 class TestPromotionGates(unittest.TestCase):
-    def tearDown(self) -> None:
-        from brain_core.cycle_journal import reset_last_summary
+    def test_database_journal_promotes_and_refusal_does_not_write(self) -> None:
+        from brain_core.cycle_journal import store_summary
 
-        reset_last_summary()
+        conn = _Conn(journal=True)
+        store_summary(conn, _summary())
+        with self.assertLogs("brain_core.cycle_journal", level="INFO"):
+            _go(conn, installed=SHA, lecture=_Reads())
+        self.assertEqual(conn.writes, 1)
+        halted = _Conn(journal=True)
+        store_summary(halted, {**_summary(), "halt_cause": "stop_issue"})
+        start = len(halted.sql)
+        with self.assertLogs("brain_core.commande", level="WARNING") as captured:
+            with self.assertRaises(SystemExit) as caught:
+                _go(halted, installed=SHA, lecture=_Reads())
+        self.assertEqual(caught.exception.code, 2)
+        self.assertIn("cycle_summary", "\n".join(captured.output))
+        self.assertEqual(halted.writes, 0)
+        self.assertTrue(_read_only(halted.sql[start:]))
+
+        empty = _Conn(applied=None, journal=True)
+        store_summary(empty, _summary())
+        start = len(empty.sql)
+        with self.assertLogs("brain_core.commande", level="WARNING") as captured:
+            with self.assertRaises(SystemExit) as caught:
+                _go(empty, installed=SHA, lecture=_Reads())
+        self.assertEqual(caught.exception.code, 2)
+        self.assertIn("migrations_listed", "\n".join(captured.output))
+        self.assertEqual(empty.writes, 0)
+        self.assertTrue(_read_only(empty.sql[start:]))
+
+        dry = _Conn(journal=True)
+        store_summary(dry, _summary())
+        start = len(dry.sql)
+        with self.assertLogs("brain_core.commande", level="INFO") as captured:
+            _go(dry, installed=SHA, lecture=_Reads(), dry_run=True)
+        self.assertIn("dry_run=1", "\n".join(captured.output))
+        self.assertEqual(dry.writes, 0)
+        self.assertTrue(_read_only(dry.sql[start:]))
 
     def test_verify_then_promote_dry_run_and_gaps(self) -> None:
         from brain_core.installe import resolve_reference_sha

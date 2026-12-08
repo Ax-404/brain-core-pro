@@ -11,13 +11,9 @@ from collections.abc import Mapping
 from typing import Literal
 
 from brain_core.controle import ControleErreur, open_lecture
+from brain_core.cycle_journal import read_summary
 from brain_core.forge.github import GitHubTransport
-from brain_core.persistence import (
-    ConnectionProtocol,
-    MigrationRunner,
-    is_connection_error,
-    load_migrations,
-)
+from brain_core.persistence import ConnectionProtocol, is_connection_error, load_migrations
 from brain_core.persistence.errors import MigrationError
 from brain_core.statut import sha_ok
 
@@ -56,10 +52,11 @@ def verify(
     except ControleErreur as exc:
         reason = exc.reason if exc.reason in {"refus", "jeton"} else "illisible"
         return frozenset(), states, reason  # type: ignore[return-value]
+    observed = read_summary(connection) if summary is None else summary
     states["cycle_summary"] = (
-        isinstance(summary, Mapping)
-        and summary.get("kind") == "summary"
-        and "halt_cause" not in summary
+        isinstance(observed, Mapping)
+        and observed.get("kind") == "summary"
+        and "halt_cause" not in observed
     )
     states["migrations_listed"] = _migrations_ok(connection)
     return frozenset(name for name, ok in states.items() if ok), states, ""
@@ -96,9 +93,38 @@ def _migrations_ok(connection: ConnectionProtocol) -> bool:
     if tuple(item.version for item in loaded) != expected:
         return False
     try:
-        applied = MigrationRunner(connection, migrations=loaded).applied_versions()
+        if not _present(connection, "schema_migrations"):
+            return False
+        rows = _rows(connection, "SELECT version, checksum FROM schema_migrations ORDER BY version")
     except Exception as exc:
+        _rollback(connection)
         if is_connection_error(exc):
             raise
         return False
+    _rollback(connection)
+    applied = {str(row[0]): str(row[1]) for row in rows if isinstance(row, tuple) and len(row) >= 2}
+    if set(applied) != set(expected):
+        return False
     return all(applied.get(item.version) == item.checksum for item in loaded)
+
+
+def _present(connection: ConnectionProtocol, name: str) -> bool:
+    row = _rows(connection, "SELECT to_regclass(%s)", (name,))
+    _rollback(connection)
+    return bool(row and row[0] and row[0][0])
+
+
+def _rows(
+    connection: ConnectionProtocol, query: str, params: tuple[str, ...] | None = None,
+) -> list[tuple[object, ...]]:
+    cursor = connection.cursor()
+    try:
+        cursor.execute(query, params)
+        found = cursor.fetchall()
+    finally:
+        cursor.close()
+    return [row for row in found if isinstance(row, tuple)]
+
+
+def _rollback(connection: ConnectionProtocol) -> None:
+    connection.rollback()

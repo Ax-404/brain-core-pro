@@ -69,7 +69,7 @@ from brain_core.forge.github import (
 from brain_core.forge.ports import Forge
 from brain_core.harnais import Authorization, HarnessExecutionAdapter
 from brain_core.harnais.transport import CursorTransport
-from brain_core.cycle_journal import last_summary, write_cycle, write_events
+from brain_core.cycle_journal import write_cycle, write_events
 from brain_core.corrections import CorrectionRequest, CorrectionSignal
 from brain_core.depot import note_repository_refusal, repository_refusal
 from brain_core.environnement import (
@@ -436,14 +436,18 @@ def run(
                     )
                 if cycle.halted:
                     if not written:
-                        write_cycle(repository=repository, cycle=cycle, tick=None, notes=())
+                        write_cycle(
+                            repository=repository, cycle=cycle, tick=None, notes=(), connection=connection,
+                        )
                         written = True
                     cycles.append(cycle)
                     failures = 0
                     break
                 if code_level is AutonomyLevel.A0:
                     if not written:
-                        write_cycle(repository=repository, cycle=cycle, tick=None, notes=())
+                        write_cycle(
+                            repository=repository, cycle=cycle, tick=None, notes=(), connection=connection,
+                        )
                         written = True
                     cycles.append(cycle)
                     return LectureCommandResult(
@@ -487,6 +491,7 @@ def run(
                         notes=_with_ceiling(launch_guard, ledger),
                         closed=closed,
                         statuses=statuses,
+                        connection=connection,
                     )
                     written = True
                 if tick is None:
@@ -683,7 +688,7 @@ def promote_main(
     opened = _opened_connection(source, connection)
     try:
         try:
-            observed = _observed_summary(summary)
+            observed = summary if isinstance(summary, Mapping) else None
             _codes, states, gate = verify(
                 reference,
                 connection=opened,
@@ -1129,16 +1134,6 @@ def _promote_argv(
     owner = positional[0] if positional else None
     repository = positional[1] if len(positional) > 1 else None
     return dry_run, sha, owner, repository
-
-
-def _observed_summary(summary: object) -> Mapping[str, object] | None:
-    if summary is _SUMMARY_DEFAULT:
-        return last_summary()
-    if summary is None:
-        return None
-    if isinstance(summary, Mapping):
-        return summary
-    return None
 
 
 def _opened_connection(

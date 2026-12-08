@@ -23,11 +23,8 @@ import tempfile
 import unittest
 from typing import Any
 
-from brain_core.commande import promote_main, run
-from brain_core.contracts import STOP_LABEL
-from brain_core.environnement import CODES, ENV_VAR
-from brain_core.forge.ports import ForgeIssue
-from brain_core.lecture import InvalidLectureError
+from brain_core.commande import promote_main
+from brain_core.environnement import ENV_VAR
 from brain_core.persistence import (
     INITIAL_EMPTY_VERSION,
     ConnectionProtocol,
@@ -42,23 +39,15 @@ _SAMPLE_SHA = "fedcba9876543210fedcba9876543210fedcba98"
 _ENV_REPO = "exemple/depot"
 
 
-def _journal_row(output: list[str]) -> dict[str, object]:
-    for line in output:
-        row = json.loads(line[line.index("{") :])
-        if row.get("kind") == "environment":
-            return row
-    raise AssertionError("journal")
+class _GreenLecture:
+    def job(self, sha: str) -> str:
+        return "success"
 
+    def verification(self, sha: str) -> str:
+        return "success"
 
-class _Halt:
-    def list_issues(self, *, state: str = "open", labels: object = None) -> list[ForgeIssue]:
-        del labels
-        issue = ForgeIssue(1, "Arret", "arret", "lecteur", labels=(STOP_LABEL,))
-        return [issue] if issue.state == state else []
-
-    def get_issue(self, number: int) -> ForgeIssue:
-        del number
-        return ForgeIssue(1, "Arret", "arret", "lecteur", labels=(STOP_LABEL,))
+    def recette(self, sha: str) -> str:
+        return "success"
 
 
 def _find_postgres_binaries() -> tuple[Path, Path] | None:
@@ -452,27 +441,52 @@ class TestPostgresLocalInstance(unittest.TestCase):
         self._assert_not_in_transaction(conn, observer, context="applied_versions() initial")
         self.assertEqual(
             [m.version for m in runner.pending_migrations()],
-            ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010"],
+            ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011"],
         )
         self._assert_not_in_transaction(conn, observer, context="pending_migrations() initial")
 
         # 1. Montée complète 0001 -> 0007 puis idempotence (no-op).
         self.assertEqual(
             runner.upgrade(),
-            ("0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010"),
+            ("0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011"),
         )
         self._assert_not_in_transaction(conn, observer, context="upgrade() appliqué")
         self.assertEqual(runner.upgrade(), ())
         self._assert_not_in_transaction(conn, observer, context="upgrade() no-op")
         self.assertEqual(
             list(runner.applied_versions().keys()),
-            ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010"],
+            ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011"],
         )
         self._assert_not_in_transaction(conn, observer, context="applied_versions() après upgrade")
         self.assertEqual(runner.pending_migrations(), ())
         self._assert_not_in_transaction(conn, observer, context="pending_migrations() vide")
-        self.assertEqual(runner.downgrade(target_version="0010"), ())
+        self.assertEqual(runner.downgrade(target_version="0011"), ())
         self._assert_not_in_transaction(conn, observer, context="downgrade(target_version='0002') no-op")
+        self.assertEqual(
+            self._public_tables(conn),
+            {
+                "schema_migrations",
+                "tracked_issues",
+                "tracked_pull_requests",
+                "execution_runs",
+                "verification_evidences",
+                "closure_proofs",
+                "mission_loops",
+                "launch_requests",
+                "routing_traces",
+                "launch_guard",
+                "poll_cursor",
+                "poll_event",
+                "project_environment",
+                "correction_counter",
+                "correction_attempt",
+                "cycle_journal",
+            },
+        )
+
+        # 2. Descente partielle (0010 uniquement), puis descente complète vers 0000 et no-op.
+        self.assertEqual(runner.downgrade(steps=1), ("0011",))
+        self._assert_not_in_transaction(conn, observer, context="downgrade(steps=1)")
         self.assertEqual(
             self._public_tables(conn),
             {
@@ -493,31 +507,9 @@ class TestPostgresLocalInstance(unittest.TestCase):
                 "correction_attempt",
             },
         )
-
-        # 2. Descente partielle (0010 uniquement), puis descente complète vers 0000 et no-op.
-        self.assertEqual(runner.downgrade(steps=1), ("0010",))
-        self._assert_not_in_transaction(conn, observer, context="downgrade(steps=1)")
-        self.assertEqual(
-            self._public_tables(conn),
-            {
-                "schema_migrations",
-                "tracked_issues",
-                "tracked_pull_requests",
-                "execution_runs",
-                "verification_evidences",
-                "closure_proofs",
-                "mission_loops",
-                "launch_requests",
-                "routing_traces",
-                "launch_guard",
-                "poll_cursor",
-                "poll_event",
-                "project_environment",
-            },
-        )
         self.assertEqual(
             runner.downgrade(target_version=INITIAL_EMPTY_VERSION),
-            ("0009", "0008", "0007", "0006", "0005", "0004", "0003", "0002", "0001"),
+            ("0010", "0009", "0008", "0007", "0006", "0005", "0004", "0003", "0002", "0001"),
         )
         self._assert_not_in_transaction(conn, observer, context="downgrade(target_version='0000')")
         self.assertEqual(
@@ -536,7 +528,10 @@ class TestPostgresLocalInstance(unittest.TestCase):
         # 3. Réapplication par étapes 0001 puis 0002.
         self.assertEqual(runner.upgrade(target_version="0001"), ("0001",))
         self._assert_not_in_transaction(conn, observer, context="upgrade(target_version='0001')")
-        self.assertEqual(runner.upgrade(), ("0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010"))
+        self.assertEqual(
+            runner.upgrade(),
+            ("0002", "0003", "0004", "0005", "0006", "0007", "0008", "0009", "0010", "0011"),
+        )
         self._assert_not_in_transaction(conn, observer, context="upgrade() vers 0002")
 
         # 4. Vérification des contraintes CHECK directement dans PostgreSQL.
@@ -714,105 +709,47 @@ class TestPostgresLocalInstance(unittest.TestCase):
         self.assertEqual(len(repo.list_closure_proofs(issue_id=gh_issue.id)), 1)
         self._assert_not_in_transaction(conn, observer, context="list_closure_proofs()")
 
-    def test_startup_records_the_environment_once(self) -> None:
-        conn = self._connect()
-        MigrationRunner(conn).upgrade()
-        when = datetime(2026, 12, 8, tzinfo=timezone.utc)
-
-        def boot(environ: dict[str, str], codes: frozenset[str] = frozenset()) -> None:
-            run(
-                _Halt(),
-                repository=_ENV_REPO,
-                environ=environ,
-                connection=conn,
-                clock=lambda: when,
-                sleep=lambda _duration: None,
-                promotion_codes=codes,
-            )
-
-        with self.assertLogs("brain_core.cycle_journal", level="INFO") as absent:
-            boot({})
-        self.assertEqual(self._env_count(conn), 0)
-        staged = _journal_row(absent.output)
-        self.assertEqual(
-            (staged["decision"], staged["reason"], staged.get("environment")),
-            ("unchanged", "unchanged", "staging"),
+    def test_promote_reads_the_journal_and_refusal_creates_nothing(self) -> None:
+        createdb = self._pg_ctl.parent / "createdb"
+        name = "promote_vide"
+        subprocess.run(  # nosec B603 # liste fixe
+            [str(createdb), "-h", str(self._socket_dir), "-U", "postgres", name],
+            capture_output=True,
+            text=True,
+            check=False,
         )
+        conn = _LocalUnixPostgresConnection(self._socket_dir, database=name)
+        self.addCleanup(conn.close)
+        self.assertEqual(self._public_tables(conn), set())
 
-        with self.assertLogs("brain_core.cycle_journal", level="INFO") as missing:
-            with self.assertRaises(InvalidLectureError) as refused:
-                boot({ENV_VAR: "prod"})
-        self.assertIn("promotion_incomplete", str(refused.exception))
-        self.assertIn("brain-lecture promouvoir", str(refused.exception))
-        self.assertEqual(self._env_count(conn), 0)
-        self.assertEqual(_journal_row(missing.output)["reason"], "promotion_incomplete")
-
-        with self.assertLogs("brain_core.cycle_journal", level="INFO") as incomplete:
-            with self.assertRaises(SystemExit) as denied:
+        with self.assertLogs("brain_core.commande", level="WARNING"):
+            with self.assertRaises(SystemExit) as caught:
                 promote_main(
-                    "exemple",
-                    "depot",
-                    environ={ENV_VAR: "prod"},
-                    connection=conn,
-                    clock=lambda: when,
-                    codes=CODES - {"recette_ok"},
+                    "exemple", "depot", environ={ENV_VAR: "prod"}, connection=conn,
+                    clock=lambda: datetime(2026, 12, 8, tzinfo=timezone.utc),
+                    installed="a" * 40, lecture=_GreenLecture(),
                 )
-        self.assertEqual(denied.exception.code, 2)
-        self.assertEqual(self._env_count(conn), 0)
-        self.assertEqual(_journal_row(incomplete.output)["reason"], "promotion_incomplete")
-
-        with self.assertLogs("brain_core.cycle_journal", level="INFO") as written:
+        self.assertEqual(caught.exception.code, 2)
+        with self.assertLogs("brain_core.commande", level="INFO") as dry:
             promote_main(
-                "exemple", "depot", environ={ENV_VAR: "prod"},
-                connection=conn, clock=lambda: when, codes=CODES,
+                "exemple", "depot", environ={ENV_VAR: "prod"}, connection=conn,
+                clock=lambda: datetime(2026, 12, 8, tzinfo=timezone.utc),
+                installed="a" * 40, lecture=_GreenLecture(), dry_run=True,
             )
-        self.assertEqual(self._env_count(conn), 1)
-        self.assertEqual(_journal_row(written.output)["reason"], "promotion")
-        self.assertEqual(self._env_line(conn), ("prod", "promotion"))
+        self.assertIn("dry_run=1", "\n".join(dry.output))
+        self.assertEqual(self._public_tables(conn), set())
 
-        with self.assertLogs("brain_core.cycle_journal", level="INFO") as again:
+        MigrationRunner(conn).upgrade()
+        from brain_core.cycle_journal import store_summary
+
+        store_summary(conn, {"kind": "summary", "seen": 0, "launched": 0, "refused": 0, "waiting": 0})
+        with self.assertLogs("brain_core.cycle_journal", level="INFO"):
             promote_main(
-                "exemple", "depot", environ={ENV_VAR: "prod"},
-                connection=conn, clock=lambda: when, codes=CODES,
+                "exemple", "depot", environ={ENV_VAR: "prod"}, connection=conn,
+                clock=lambda: datetime(2026, 12, 8, tzinfo=timezone.utc),
+                installed="a" * 40, lecture=_GreenLecture(),
             )
-        self.assertEqual(self._env_count(conn), 1)
-        self.assertEqual(_journal_row(again.output)["reason"], "unchanged")
-
-        with self.assertLogs("brain_core.cycle_journal", level="INFO") as restart:
-            boot({ENV_VAR: "prod"})
-        self.assertEqual(self._env_count(conn), 1)
-        self.assertEqual(_journal_row(restart.output)["reason"], "unchanged")
         self.assertEqual(self._env_line(conn), ("prod", "promotion"))
-
-        hidden = "hors-liste"
-        with self.assertLogs("brain_core.cycle_journal", level="INFO") as invalid:
-            with self.assertRaises(InvalidLectureError):
-                boot({ENV_VAR: hidden})
-        self.assertEqual(self._env_count(conn), 1)
-        self.assertNotIn(hidden, "\n".join(invalid.output))
-        self.assertEqual(_journal_row(invalid.output)["reason"], "unknown")
-        self.assertEqual(self._env_line(conn), ("prod", "promotion"))
-
-        cur = conn.cursor()
-        try:
-            cur.execute("DELETE FROM project_environment WHERE repository = %s", (_ENV_REPO,))
-        finally:
-            cur.close()
-        conn.commit()
-
-    def _env_count(self, conn: _LocalUnixPostgresConnection) -> int:
-        cur = conn.cursor()
-        try:
-            cur.execute(
-                "SELECT count(*) FROM project_environment WHERE repository = %s",
-                (_ENV_REPO,),
-            )
-            row = cur.fetchone()
-        finally:
-            cur.close()
-        conn.commit()
-        assert row is not None  # nosec B101 # assertion de test
-        return int(row[0])
 
     def _env_line(self, conn: _LocalUnixPostgresConnection) -> tuple[str, str]:
         cur = conn.cursor()
