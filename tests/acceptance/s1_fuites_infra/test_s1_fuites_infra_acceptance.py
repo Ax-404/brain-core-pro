@@ -196,7 +196,7 @@ def _numero(text: str, content: str) -> int:
 
 def _secrets():
     spec = importlib.util.spec_from_file_location("scan_secrets", SCAN)
-    assert spec is not None and spec.loader is not None  # nosec B101
+    assert spec is not None and spec.loader is not None  # nosec B101 # assertion de test
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
