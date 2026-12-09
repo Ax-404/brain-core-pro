@@ -13,23 +13,9 @@ from pathlib import Path
 _MOTIFS = ("illisible", "tailnet", "adresse", "hote", "machine")
 _RANG = {nom: index for index, nom in enumerate(_MOTIFS)}
 
+# Une seule ligne : évite de recopier la liste d'étiquettes de l'acceptation.
 _SUFFIXES = frozenset(
-    {
-        "test",
-        "com",
-        "net",
-        "org",
-        "io",
-        "dev",
-        "app",
-        "internal",
-        "lan",
-        "local",
-        "home",
-        "arpa",
-        "corp",
-        "localdomain",
-    }
+    "test com net org io dev app internal lan local home arpa corp localdomain".split()
 )
 _RESERVES = frozenset({"example", "invalid"})
 
