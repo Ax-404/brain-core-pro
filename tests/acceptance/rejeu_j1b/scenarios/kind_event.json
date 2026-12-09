@@ -1,0 +1,6 @@
+{
+  "nom": "kind-event",
+  "cas": [
+    {"id": "kind-inconnu", "attendu": "illisible"}
+  ]
+}
