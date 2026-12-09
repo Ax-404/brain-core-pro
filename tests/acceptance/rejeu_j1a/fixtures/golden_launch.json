@@ -1,0 +1,23 @@
+[
+  {
+    "kind": "issue",
+    "ts": "2026-12-09T10:00:00Z",
+    "cycle": "cyc-golden-launch",
+    "repository": "owner/repo",
+    "issue": 1,
+    "decision": "launch",
+    "reason": "first_launch",
+    "launches_today": 1,
+    "next_launch_at": null
+  },
+  {
+    "kind": "summary",
+    "ts": "2026-12-09T10:00:00Z",
+    "cycle": "cyc-golden-launch",
+    "repository": "owner/repo",
+    "seen": 1,
+    "launched": 1,
+    "refused": 0,
+    "waiting": 0
+  }
+]

@@ -1,0 +1,7 @@
+{
+  "nom": "golden-wait",
+  "cas": [
+    {"id": "issue-3", "attendu": "wait"},
+    {"id": "contrat", "attendu": "ok"}
+  ]
+}

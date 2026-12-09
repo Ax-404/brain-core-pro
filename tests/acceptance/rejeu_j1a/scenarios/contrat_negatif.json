@@ -1,0 +1,6 @@
+{
+  "nom": "contrat-negatif",
+  "cas": [
+    {"id": "contrat", "attendu": "refus"}
+  ]
+}

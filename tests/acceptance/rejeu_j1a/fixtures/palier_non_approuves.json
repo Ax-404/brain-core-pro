@@ -1,0 +1,38 @@
+[
+  {
+    "kind": "axel",
+    "ts": "2026-12-01T10:00:00Z",
+    "repository": "owner/repo",
+    "decision": "start",
+    "reason": "solicitation",
+    "event": "j1a-m1-start",
+    "issue": 10
+  },
+  {
+    "kind": "axel",
+    "ts": "2026-12-01T10:30:00Z",
+    "repository": "owner/repo",
+    "decision": "end",
+    "reason": "solicitation",
+    "event": "j1a-m1-end",
+    "issue": 10
+  },
+  {
+    "kind": "axel",
+    "ts": "2026-12-01T11:00:00Z",
+    "repository": "owner/repo",
+    "decision": "start",
+    "reason": "solicitation",
+    "event": "j1a-m2-start",
+    "issue": 11
+  },
+  {
+    "kind": "axel",
+    "ts": "2026-12-01T11:30:00Z",
+    "repository": "owner/repo",
+    "decision": "end",
+    "reason": "solicitation",
+    "event": "j1a-m2-end",
+    "issue": 11
+  }
+]
