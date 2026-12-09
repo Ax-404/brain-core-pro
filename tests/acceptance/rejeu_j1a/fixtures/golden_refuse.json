@@ -1,0 +1,23 @@
+[
+  {
+    "kind": "issue",
+    "ts": "2026-12-09T10:05:00Z",
+    "cycle": "cyc-golden-refuse",
+    "repository": "owner/repo",
+    "issue": 2,
+    "decision": "refuse",
+    "reason": "policy",
+    "launches_today": 0,
+    "next_launch_at": null
+  },
+  {
+    "kind": "summary",
+    "ts": "2026-12-09T10:05:00Z",
+    "cycle": "cyc-golden-refuse",
+    "repository": "owner/repo",
+    "seen": 1,
+    "launched": 0,
+    "refused": 1,
+    "waiting": 0
+  }
+]

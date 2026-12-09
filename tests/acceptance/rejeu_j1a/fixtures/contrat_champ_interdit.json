@@ -1,0 +1,14 @@
+[
+  {
+    "kind": "issue",
+    "ts": "2026-12-09T10:20:00Z",
+    "cycle": "cyc-interdit",
+    "repository": "owner/repo",
+    "issue": 4,
+    "decision": "launch",
+    "reason": "first_launch",
+    "launches_today": 1,
+    "next_launch_at": null,
+    "title": "secret-title"
+  }
+]
