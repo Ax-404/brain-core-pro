@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Recuperer le depot
         uses: actions/checkout@v4
@@ -32,6 +32,11 @@ jobs:
       - name: Preparer le moteur ephemere
         run: |
           sudo apt-get update
+          if [ -z "$(apt-get indextargets --format '$(ORIGIN)' | grep -x Ubuntu)" ]; then
+            . /etc/os-release
+            printf 'Types: deb\nURIs: http://archive.ubuntu.com/ubuntu\nSuites: %s %s-updates %s-security\nComponents: main universe restricted multiverse\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' "$VERSION_CODENAME" "$VERSION_CODENAME" "$VERSION_CODENAME" | sudo tee /etc/apt/sources.list.d/ubuntu-fallback.sources > /dev/null
+            sudo apt-get update
+          fi
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y postgresql
           sudo service postgresql stop || true
           python - <<'PY'
@@ -153,7 +158,7 @@ jobs:
   revue-croisee:
     needs: test
     if: github.event_name == 'pull_request' && always()
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Recuperer le depot
         uses: actions/checkout@v4
