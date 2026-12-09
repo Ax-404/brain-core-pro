@@ -60,10 +60,10 @@ Ne pas toucher sans PR gouvernance séparée et oui Axel :
 
 ## 8. Preuves
 
-- Commits (SHA courts) : à renseigner après push (acceptation `rejeu_j1b` + commits codeur)
+- Commits (SHA courts) : `c692b3c` (acceptation `rejeu_j1b`) ; `1518890` (rejeu_j1a = main) ; `dacbc7e` (fiche chemin amendé)
 - Commandes locales : `pytest tests/acceptance/rejeu_j1a tests/acceptance/rejeu_j1b tests/test_rejeu.py`
-- Contrôles locaux : ruff / mypy / bandit / anti-slop / pytest ; verrou L1 contre `main` doit passer
-- CI job `test` : après push, tête exacte
+- Contrôles locaux : ruff / mypy / bandit / anti-slop / pytest ; verrou L1 contre `main` pass
+- CI job `test` : échec run 48334520380 = verrou vs `event.before` (`5c50473`) sur retraits `rejeu_j1a` ; arbre vs `main` intact ; push suivant sans toucher `rejeu_j1a`
 
 ## 9. Clés L3 — corps de la PR
 
