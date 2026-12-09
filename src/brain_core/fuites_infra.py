@@ -31,6 +31,7 @@ _HOTE = re.compile(
     r"(?:\.(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?))+?(?![\w.-])"
 )
 _MACHINE = re.compile(r"(?<![\w-])[A-Za-z0-9]+-\d{2,}(?![\w-])")
+_MACHINE_PREFIX = re.compile(r"(?<![\w])(?:lxc|ct|vps|srv)\d{2,}(?![\w])", re.IGNORECASE)
 
 _DIFF_HEAD = "diff --git "
 _BINARY_MARKERS = ("Binary files ", "GIT binary patch")
@@ -276,6 +277,9 @@ def _motifs_dans(texte: str) -> list[str]:
     for match in _MACHINE.finditer(texte):
         if _machine_retenue(match.group(0)):
             vus.add("machine")
+    for match in _MACHINE_PREFIX.finditer(texte):
+        if _machine_prefix_retenue(match.group(0)):
+            vus.add("machine")
     return [nom for nom in _MOTIFS if nom in vus]
 
 
@@ -336,6 +340,15 @@ def _etiquette_code(label: str) -> bool:
     if label.isupper() or label.islower():
         return False
     return any(car.isupper() for car in label[1:])
+
+
+def _machine_prefix_retenue(valeur: str) -> bool:
+    bas = valeur.lower()
+    for prefix in ("lxc", "ct", "vps", "srv"):
+        if bas.startswith(prefix):
+            suffix = bas[len(prefix) :]
+            return len(suffix) >= 2 and suffix.isdigit()
+    return False
 
 
 def _machine_retenue(valeur: str) -> bool:

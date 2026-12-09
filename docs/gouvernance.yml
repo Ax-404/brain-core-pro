@@ -13,6 +13,7 @@ chemins:
   - src/brain_core/ci_tete.py
   - src/brain_core/fuites_infra.py
   - src/brain_core/fusion_ci.py
+  - src/brain_core/eligibilite_gouvernance.py
   - src/brain_core/anti_slop.py
   - src/brain_core/qualification.py
   - src/brain_core/gouvernance_liste.py

@@ -980,6 +980,8 @@ class TestLectureCommand(unittest.TestCase):
                 posted_by_expected_app=True,
                 up_to_date=True,
                 verdict="PRÊT",
+                head_sha=head,
+                observed_sha=head,
             ),
             constraints=FusionConstraints(
                 destructive_migration=False,

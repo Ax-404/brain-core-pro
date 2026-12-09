@@ -86,7 +86,7 @@ def attempt_ci_merge(
     if place is None:
         return _close("", 0, "", "refuse", ("indeterminate",), moment)
     repo, pull, sha = place
-    blocked = _blocked(request, unknown)
+    blocked = _blocked(request, unknown, sha)
     if blocked:
         return _close(repo, pull, sha, "refuse", blocked, moment)
     return _apply(forge, repo, pull, sha, moment)
@@ -144,13 +144,28 @@ def _head_reason(current: str) -> str:
     return "indeterminate"
 
 
-def _blocked(request: FusionPolicyRequest, unknown: object) -> tuple[str, ...]:
+def _blocked(request: FusionPolicyRequest, unknown: object, head_sha: str = "") -> tuple[str, ...]:
     if not isinstance(unknown, tuple) or unknown:
         return ("indeterminate",)
+    tied = _observations_tied_to_head(request, head_sha)
+    if tied:
+        return tied
     decision = evaluate_fusion_policy(request)
     if decision.merges is not False:
         return ("indeterminate",)
     return decision.reasons
+
+
+def _observations_tied_to_head(
+    request: FusionPolicyRequest,
+    head_sha: str,
+) -> tuple[str, ...]:
+    if head_sha == "":
+        return ()
+    observed = request.observations
+    if observed.head_sha != head_sha or observed.observed_sha != head_sha:
+        return ("sha_mismatch",)
+    return ()
 
 
 def _read_head(forge: FusionNote, pull: int) -> str:
