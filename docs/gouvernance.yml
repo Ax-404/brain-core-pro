@@ -10,6 +10,14 @@ chemins:
   - docs/zones-diff.yml
   - src/brain_core/diff_control.py
   - src/brain_core/revue_croisee.py
+  - src/brain_core/ci_tete.py
+  - src/brain_core/fuites_infra.py
+  - src/brain_core/fusion_ci.py
+  - src/brain_core/anti_slop.py
+  - src/brain_core/qualification.py
+  - src/brain_core/gouvernance_liste.py
+  - src/brain_core/forge/github.py
+  - src/brain_core/autonomy/
   - docs/politique-autonomie.yml
   - docs/routage-runtime.yml
   - docs/regles-anti-slop.yml
@@ -26,6 +34,10 @@ chemins:
   - src/brain_core/politique-autonomie.yml
   - src/brain_core/gouvernance.yml
   - scripts/ci/
+  - scripts/ci/fuites_infra.py
+  - CODEOWNERS
+  - docs/forge.md
+  - docs/deploiement.md
   - .github/workflows/
   - .github/ISSUE_TEMPLATE/
   - .github/rulesets/

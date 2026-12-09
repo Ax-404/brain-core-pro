@@ -249,16 +249,9 @@ def main(argv: list[str] | None = None) -> int:
     preuve_sha = _option(args, "--preuve")
     if preuve_sha is None:
         preuve_sha = os.environ.get("L3_REVUE_PREUVE", tete)
-    job_nom = _option(args, "--job-nom")
-    if job_nom is None:
-        job_nom = os.environ.get("L3_REVUE_JOB_NOM", "test")
-    job_statut = _option(args, "--job-statut")
-    if job_statut is None:
-        job_statut = os.environ.get("L3_REVUE_JOB_STATUT", "completed")
-    job_conclusion = _option(args, "--job-conclusion")
-    if job_conclusion is None:
-        job_conclusion = os.environ.get("L3_REVUE_JOB_CONCLUSION", "success")
-    connus = _lire_connus(args, tete)
+    synthese = not _canal_env_sans_preuve(args)
+    job_nom, job_statut, job_conclusion = _jobs_declares(args, synthese=synthese)
+    connus = _lire_connus(args, tete, racine=synthese)
     preuve = PreuveCi(
         sha=preuve_sha,
         jobs=(JobCi(nom=job_nom, statut=job_statut, conclusion=job_conclusion),),
@@ -326,13 +319,42 @@ def _same_model(left: str, right: str) -> bool:
     return left.casefold() == right.casefold()
 
 
-def _lire_connus(args: list[str], tete: str) -> tuple[CommitConnu, ...]:
+def _canal_env_sans_preuve(args: list[str]) -> bool:
+    """Canal ``L3_REVUE_TETE`` sans drapeau ``--tete`` ni preuve explicite."""
+    if _has_option(args, "--tete") or "L3_REVUE_TETE" not in os.environ:
+        return False
+    if _has_option(args, "--preuve") or "L3_REVUE_PREUVE" in os.environ:
+        return False
+    return True
+
+
+def _champ_job(args: list[str], drapeau: str, variable: str, defaut: str) -> str:
+    """Drapeau, puis variable si elle est posée, puis défaut du canal."""
+    valeur = _option(args, drapeau)
+    if valeur is not None:
+        return valeur
+    if variable in os.environ:
+        return os.environ.get(variable, "")
+    return defaut
+
+
+def _jobs_declares(args: list[str], *, synthese: bool) -> tuple[str, str, str]:
+    """Triplet du job. Sans synthèse, une variable absente reste vide."""
+    defauts = ("test", "completed", "success") if synthese else ("", "", "")
+    return (
+        _champ_job(args, "--job-nom", "L3_REVUE_JOB_NOM", defauts[0]),
+        _champ_job(args, "--job-statut", "L3_REVUE_JOB_STATUT", defauts[1]),
+        _champ_job(args, "--job-conclusion", "L3_REVUE_JOB_CONCLUSION", defauts[2]),
+    )
+
+
+def _lire_connus(args: list[str], tete: str, *, racine: bool) -> tuple[CommitConnu, ...]:
     declares = _options(args, "--connu")
     if declares:
         return tuple(_parse_connu_flag(item) for item in declares)
     if "L3_REVUE_CONNUS" in os.environ:
         return _parse_connus_env(os.environ.get("L3_REVUE_CONNUS", ""))
-    if _HEX40.fullmatch(tete):
+    if racine and _HEX40.fullmatch(tete):
         return (CommitConnu(tete, ()),)
     return ()
 

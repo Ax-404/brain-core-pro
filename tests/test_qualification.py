@@ -60,6 +60,7 @@ class TestQualification(unittest.TestCase):
             "docs/grille-relecteur.md",
             "docs/glossaire.md",
             "docs/plan-securite-machine.md",
+            "src/brain_core/autonomy/mission.py",
         )
         for path in paths:
             self.assertTrue((ROOT / path).is_file(), msg=path)
@@ -72,7 +73,7 @@ class TestQualification(unittest.TestCase):
         self.assertEqual(together.kind, "gouvernance")
         self.assertIn("fichier_gouvernance", together.reasons)
         self.assertIs(together.auto_mergeable, False)
-        outside_path = "src/brain_core/autonomy/mission.py"
+        outside_path = "src/brain_core/commande.py"
         self.assertTrue((ROOT / outside_path).is_file())
         outside = qualify_demand((outside_path,), policy=policy)
         self.assertEqual(outside.kind, "standard")
