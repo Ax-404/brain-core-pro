@@ -339,6 +339,25 @@ class TestDiffParse(unittest.TestCase):
             self.fail("rapport absent")
         self.assertEqual(report.blocked, ("tests/acceptance/4/test_fini.py",))
 
+    def test_a_binary_hunk_stays_readable(self) -> None:
+        status = "A\ttests/acceptance/9/fiche.bin\n"
+        unified = (
+            "diff --git a/tests/acceptance/9/fiche.bin b/tests/acceptance/9/fiche.bin\n"
+            "--- /dev/null\n"
+            "+++ b/tests/acceptance/9/fiche.bin\n"
+            "@@ -0,0 +1 @@\n"
+            "+\ufffd\ufffd\n"
+        )
+        changes = assemble(status, unified)
+        if changes is None:
+            self.fail("diff illisible")
+        self.assertEqual(changes[0].path, "tests/acceptance/9/fiche.bin")
+        self.assertEqual(changes[0].kind, "added")
+        report = lock_report(changes, ("tests/acceptance/4/",), ())
+        if report is None:
+            self.fail("rapport absent")
+        self.assertEqual(report.blocked, ())
+
 
 class TestCommand(unittest.TestCase):
     def test_a_url_base_is_refused(self) -> None:

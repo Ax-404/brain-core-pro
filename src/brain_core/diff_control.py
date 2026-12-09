@@ -711,12 +711,12 @@ def _git(root: Path, args: list[str]) -> str:
         ["git", *args],
         cwd=root,
         capture_output=True,
-        text=True,
         check=False,
     )
     if result.returncode != 0:
         raise OSError("git a refusé la base du diff")
-    return result.stdout
+    # Un diff peut contenir un fichier binaire (hors UTF-8) : ne pas planter.
+    return result.stdout.decode("utf-8", errors="replace")
 
 
 def _public_motif(error: Exception) -> str:
