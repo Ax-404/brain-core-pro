@@ -29,9 +29,19 @@ Pas de TLA+, Lean ni Z3 à ce palier.
 
 Le seuil et les modules sont dans `docs/seuil-mutmut.yml`. Le score vaut `tués / (tués + survivants)` ; un timeout ou un mutant suspect compte comme non tué. Seuil retenu : `0.75`. Mesure locale sur la branche : environ `28` s pour `894` mutants (`701` tués, `193` survivants, score `0.784`). Le runtime et le seuil sont versionnés dans `docs/seuil-mutmut.yml`.
 
-## L3 — revue par un modèle distinct (à venir)
+## L3 — revue par un modèle distinct (en vigueur)
 
-Une revue est faite par un modèle différent de l'auteur, et cette séparation est vérifiée en intégration continue. L3 ne commence qu'après L2+.
+L0, L1, L2 et L2+ restent en vigueur. Une revue est faite par un modèle différent de l'auteur, et cette séparation est vérifiée dans le job `test` existant, sans nouveau check required et sans toucher au ruleset.
+
+Le corps de la pull request porte trois clés machine-lisibles :
+
+```text
+auteur-modele: <jeton>
+relecteur-modele: <jeton>
+revue: presente
+```
+
+L'étape `scripts/ci/revue_croisee.py` refuse le même modèle (insensible à la casse), un champ manquant ou falsifié (URL, espace, jeton illisible), et une revue absente. Hors `pull_request` sans corps, la sortie est calme. La CI prouve la cohérence de la déclaration, pas l'attestation que le modèle nommé a réellement écrit le diff ou la revue.
 
 ## L4 — mesures et paliers (à venir)
 

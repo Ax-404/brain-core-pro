@@ -78,6 +78,12 @@ jobs:
           DIFF_CONTROL_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: python scripts/ci/diff_control.py zones
 
+      - name: Controler la revue croisee
+        env:
+          L3_REVUE_DEMANDE: ${{ github.event.pull_request.body }}
+          L3_REVUE_EVENT: ${{ github.event_name }}
+        run: python scripts/ci/revue_croisee.py
+
       - name: Controler les frontieres d'import
         run: python scripts/ci/import_linter_check.py
 
