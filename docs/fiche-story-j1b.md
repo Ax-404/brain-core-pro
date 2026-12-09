@@ -60,9 +60,10 @@ Ne pas toucher sans PR gouvernance séparée et oui Axel :
 
 ## 8. Preuves
 
-- Commits (SHA courts) : à remplir après push (branche `cursor/rejeu-j1b`)
-- Commandes locales : `pytest tests/acceptance/rejeu_j1a tests/test_rejeu.py`
-- CI job `test` : à renseigner après push (tête exacte) ; verrou L1 attendu sur ajouts sous `tests/acceptance/rejeu_j1a/` (mission déjà sur `main`)
+- Commits (SHA courts) : `0a1aef6` (acceptation + docs) ; tête après preuves : à confirmer au push
+- Commandes locales : `pytest tests/acceptance/rejeu_j1a tests/test_rejeu.py` — 22 passed
+- Contrôles locaux (base `77f01b2`) : ruff / mypy / bandit / anti-slop / pytest verts ; verrou L1 **échoue** sur les ajouts sous `tests/acceptance/rejeu_j1a/` (mission déjà déclarée sur `main`) — attendu, à trancher par Axel (exception gouvernance ou fusion)
+- CI job `test` : après push, tête exacte ; verrou L1 non vert tant qu’Axel n’a pas tranché
 
 ## 9. Clés L3 — corps de la PR
 
