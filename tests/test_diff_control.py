@@ -339,26 +339,6 @@ class TestDiffParse(unittest.TestCase):
             self.fail("rapport absent")
         self.assertEqual(report.blocked, ("tests/acceptance/4/test_fini.py",))
 
-    def test_a_binary_hunk_stays_readable(self) -> None:
-        status = "A\ttests/acceptance/9/fiche.bin\n"
-        unified = (
-            "diff --git a/tests/acceptance/9/fiche.bin b/tests/acceptance/9/fiche.bin\n"
-            "--- /dev/null\n"
-            "+++ b/tests/acceptance/9/fiche.bin\n"
-            "@@ -0,0 +1 @@\n"
-            "+\ufffd\ufffd\n"
-        )
-        changes = assemble(status, unified)
-        if changes is None:
-            self.fail("diff illisible")
-        self.assertEqual(changes[0].path, "tests/acceptance/9/fiche.bin")
-        self.assertEqual(changes[0].kind, "added")
-        report = lock_report(changes, ("tests/acceptance/4/",), ())
-        if report is None:
-            self.fail("rapport absent")
-        self.assertEqual(report.blocked, ())
-
-
 class TestCommand(unittest.TestCase):
     def test_a_url_base_is_refused(self) -> None:
         code, output = _capture(["zones", "--base", "https://" + HOST + "/diff"], ROOT)
@@ -385,6 +365,73 @@ class TestCommand(unittest.TestCase):
                 os.environ["DIFF_CONTROL_BASE"] = previous
 
 
+    def test_binary_modified_under_existing_acceptance_is_blocked(self) -> None:
+        previous = os.environ.pop("DIFF_CONTROL_BASE", None)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp)
+                locked = _git_repo_with_binary(repo)
+                locked.write_bytes(b"\xff\xfe\x01")
+                _commit(repo, "modifier le binaire verrouillé", add=True)
+                code, output = _capture(["verrou"], repo)
+                self.assertEqual(code, 1, msg=output)
+                self.assertIn("tests verrouillés modifiés", output)
+                self.assertIn("tests/acceptance/3/fiche.bin", output)
+        finally:
+            if previous is not None:
+                os.environ["DIFF_CONTROL_BASE"] = previous
+
+    def test_binary_added_under_existing_acceptance_is_blocked(self) -> None:
+        previous = os.environ.pop("DIFF_CONTROL_BASE", None)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp)
+                locked = _git_repo_with_binary(repo)
+                (locked.parent / "autre.bin").write_bytes(b"\xff\xfe\xfa")
+                _commit(repo, "ajouter un binaire verrouillé", add=True)
+                code, output = _capture(["verrou"], repo)
+                self.assertEqual(code, 1, msg=output)
+                self.assertIn("tests verrouillés modifiés", output)
+                self.assertIn("tests/acceptance/3/autre.bin", output)
+        finally:
+            if previous is not None:
+                os.environ["DIFF_CONTROL_BASE"] = previous
+
+    def test_binary_deleted_under_existing_acceptance_is_blocked(self) -> None:
+        previous = os.environ.pop("DIFF_CONTROL_BASE", None)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp)
+                locked = _git_repo_with_binary(repo)
+                locked.unlink()
+                _commit(repo, "supprimer le binaire verrouillé", add=True)
+                code, output = _capture(["verrou"], repo)
+                self.assertEqual(code, 1, msg=output)
+                self.assertIn("tests verrouillés modifiés", output)
+                self.assertIn("tests/acceptance/3/fiche.bin", output)
+        finally:
+            if previous is not None:
+                os.environ["DIFF_CONTROL_BASE"] = previous
+
+    def test_binary_in_new_acceptance_directory_passes(self) -> None:
+        previous = os.environ.pop("DIFF_CONTROL_BASE", None)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp)
+                _git_repo_with_binary(repo)
+                fresh = repo / "tests" / "acceptance" / "j1cneuf"
+                fresh.mkdir(parents=True)
+                (fresh / "fiche.bin").write_bytes(b"\xff\xfe\xfa")
+                _commit(repo, "ajouter une mission neuve binaire", add=True)
+                code, output = _capture(["verrou"], repo)
+                self.assertEqual(code, 0, msg=output)
+                self.assertIn("tests verrouillés intacts", output)
+        finally:
+            if previous is not None:
+                os.environ["DIFF_CONTROL_BASE"] = previous
+
+
+
 def _capture(args: list[str], root: Path) -> tuple[int, str]:
     buffer = io.StringIO()
     with redirect_stdout(buffer):
@@ -393,6 +440,28 @@ def _capture(args: list[str], root: Path) -> tuple[int, str]:
 
 
 def _git_repo(repo: Path) -> None:
+    _init_repo(repo)
+    locked = repo / "tests" / "acceptance" / "3"
+    locked.mkdir(parents=True)
+    target = locked / "test_fini.py"
+    target.write_text("def test_fini() -> None:\n    valeur = 1\n", encoding="utf-8")
+    _commit(repo, "Ajouter un test d'acceptation", add=True)
+    target.write_text("def test_fini() -> None:\n    valeur = 2\n", encoding="utf-8")
+    _commit(repo, "Modifier un test d'acceptation", add=True)
+
+
+def _git_repo_with_binary(repo: Path) -> Path:
+    _init_repo(repo)
+    locked = repo / "tests" / "acceptance" / "3"
+    locked.mkdir(parents=True)
+    (locked / "test_fini.py").write_text("def test_fini() -> None:\n    pass\n", encoding="utf-8")
+    binary = locked / "fiche.bin"
+    binary.write_bytes(b"\xff\xfe\xfa")
+    _commit(repo, "base avec binaire d'acceptation", add=True)
+    return binary
+
+
+def _init_repo(repo: Path) -> None:
     subprocess.run(["git", "init", "-q", "-b", "main", repo.as_posix()], check=True)  # nosec B603, B607 # liste fixe
     subprocess.run(  # nosec B603, B607 # liste fixe
         ["git", "-C", repo, "config", "user.email", "bot@" + HOST],
@@ -405,20 +474,15 @@ def _git_repo(repo: Path) -> None:
         (ROOT / "docs" / "zones-diff.yml").read_text(encoding="utf-8"),
         encoding="utf-8",
     )
-    locked = repo / "tests" / "acceptance" / "3"
-    locked.mkdir(parents=True)
-    target = locked / "test_fini.py"
-    target.write_text("def test_fini() -> None:\n    valeur = 1\n", encoding="utf-8")
-    subprocess.run(["git", "-C", repo, "add", "."], check=True)  # nosec B603, B607 # liste fixe
-    subprocess.run(  # nosec B603, B607 # liste fixe
-        ["git", "-C", repo, "commit", "-q", "-m", "Ajouter un test d'acceptation"],
-        check=True,
-    )
-    target.write_text("def test_fini() -> None:\n    valeur = 2\n", encoding="utf-8")
-    subprocess.run(  # nosec B603, B607 # liste fixe
-        ["git", "-C", repo, "commit", "-q", "-am", "Modifier un test d'acceptation"],
-        check=True,
-    )
+
+
+def _commit(repo: Path, message: str, *, add: bool = False) -> None:
+    if add:
+        subprocess.run(["git", "-C", repo, "add", "-A"], check=True)  # nosec B603, B607 # liste fixe
+        command = ["git", "-C", repo, "commit", "-q", "-m", message]
+    else:
+        command = ["git", "-C", repo, "commit", "-q", "-am", message]
+    subprocess.run(command, check=True)  # nosec B603, B607 # liste fixe
 
 
 if __name__ == "__main__":

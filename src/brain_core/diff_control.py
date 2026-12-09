@@ -688,11 +688,26 @@ def _has_commit(root: Path, rev: str) -> bool:
 
 def _changes(root: Path, base: str) -> tuple[Change, ...]:
     status = _git(root, ["diff", "--name-status", "--find-renames", f"{base}...HEAD"])
-    unified = _git(root, ["diff", "-U0", "--find-renames", f"{base}...HEAD"])
+    rows = parse_name_status(status)
+    if rows is None:
+        raise ValueError("diff illisible")
+    try:
+        unified = _git(root, ["diff", "-U0", "--find-renames", f"{base}...HEAD"])
+    except UnicodeDecodeError:
+        # Contenu hors UTF-8 (souvent binaire) : le verrou L1 s'appuie sur
+        # name-status (A/M/D + chemins), pas sur les hunks.
+        return _changes_from_status(rows)
     changes = assemble(status, unified)
     if changes is None:
         raise ValueError("diff illisible")
     return changes
+
+
+def _changes_from_status(
+    rows: tuple[tuple[str, str, str | None], ...],
+) -> tuple[Change, ...]:
+    """Statut seul : le verrou L1 lit les chemins, pas le contenu des hunks."""
+    return tuple(Change(path, kind, (), previous) for kind, path, previous in rows)
 
 
 def _declared(root: Path, base: str) -> tuple[str, ...]:
@@ -715,8 +730,7 @@ def _git(root: Path, args: list[str]) -> str:
     )
     if result.returncode != 0:
         raise OSError("git a refusé la base du diff")
-    # Un diff peut contenir un fichier binaire (hors UTF-8) : ne pas planter.
-    return result.stdout.decode("utf-8", errors="replace")
+    return result.stdout.decode("utf-8")
 
 
 def _public_motif(error: Exception) -> str:
