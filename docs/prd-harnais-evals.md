@@ -53,7 +53,7 @@ Sans cela, une régression de garde-fou, de mesure L4 ou de consigne agent ne se
 
 ## 3. Parcours
 
-1. **Préparation des données** — Extraire ou fabriquer une séquence de payloads conformes au contrat `cycle_journal` (kinds connus : `issue`, `summary`, `status`, `environment`, `event`, `axel`, `retour`). Sanitizer : aucun champ hors contrat ; pas de PII.
+1. **Préparation des données** — Extraire ou fabriquer une séquence de payloads conformes au contrat `cycle_journal`. Kinds en vigueur : `issue`, `summary`, `status`, `environment`, `event`, `axel`, `retour`. Pour les mesures L4 : `kind` vaut `axel` ou `retour` ; `start` / `end` et `revert` / `rollback` / `reopen` sont des valeurs de **`decision`**, pas des kinds. Sanitizer : aucun champ hors contrat ; pas de PII.
 2. **Scénario de rejeu** — Fichier versionné (JSON ou YAML, à trancher) : identifiant, liste de cas, attendus (codes d’écart stables).
 3. **Exécution locale / CI** — Commande ou module de rejeu lit fixtures + scénario, appelle uniquement des fonctions pures ou ports injectés (pas de forge réelle, pas d’horloge « maintenant » pour trancher).
 4. **Verdict** — JSON : empreinte des entrées, liste d’écarts, code de sortie 0/1 (et éventuellement 2 si indéterminé — alignement à trancher avec `recette`).
@@ -69,10 +69,10 @@ Sans cela, une régression de garde-fou, de mesure L4 ou de consigne agent ne se
 | ID | Besoin |
 | --- | --- |
 | F1 | Rejouer une fenêtre de payloads et comparer décisions / agrégats à un attendu versionné. |
-| F2 | Rejouer `propose_palier` sur fixtures L4 (seuils injectés ; statut dépôt `proposes_non_approuves` reste la référence prod tant qu’Axel n’approuve pas). |
+| F2 | Rejouer `propose_palier` sur fixtures L4 (seuils injectés ; statut dépôt `proposes_non_approuves` : `palier_propose` = `palier_actuel` même si données complètes, tant qu’Axel n’approuve pas). |
 | F3 | Idempotence de lecture : même entrée → même verdict ; pas d’écriture base ni fichier hors chemin de verdict autorisé. |
 | F4 | Jeu Brainiac borné (ordre de grandeur : petit, maintenable) avec oracles pass/fail. |
-| F5 | Refus explicite si fixture hors contrat (champ interdit, horloge non UTC, kind inconnu selon politique choisie). |
+| F5 | Refus explicite si fixture hors contrat (champ interdit, horloge non UTC). Les kinds `status` / `environment` / `event` sont en vigueur dans `cycle_journal` mais **sans oracle de rejeu au cadrage** : le harnais de rejeu peut les traiter comme **kind inconnu** (écart / refus selon politique du scénario). Note L4 : `propose_palier` les **saute** (`continue`) **sans** incrémenter `payload_ignore` — comportement distinct du rejeu, à ne pas confondre. |
 
 ### Non fonctionnels
 
@@ -96,7 +96,7 @@ Sans cela, une régression de garde-fou, de mesure L4 ou de consigne agent ne se
 
 ### Contrat minimal des payloads (rappel)
 
-Champs stables déjà documentés dans les faits durables et L4 : `kind`, `ts` UTC `YYYY-MM-DDTHH:MM:SSZ`, `cycle` / `event` selon kind, `repository` (identifiant opaque), `issue` numérique, `decision` / `reason` codes stables. Mesures L4 : `kind=axel` (`start`/`end`), `kind=retour` (`revert`/`rollback`/`reopen`), `event` idempotent.
+Champs stables déjà documentés dans les faits durables et L4 : `kind`, `ts` UTC `YYYY-MM-DDTHH:MM:SSZ`, `cycle` / `event` selon kind, `repository` (identifiant opaque), `issue` numérique, `decision` / `reason` codes stables. Mesures L4 : `kind` ∈ {`axel`, `retour`} ; pour `axel`, `decision` ∈ {`start`, `end`} ; pour `retour`, `decision` ∈ {`revert`, `rollback`, `reopen`} ; `event` idempotent. Les chaînes `start` / `end` / `revert` / `rollback` / `reopen` ne sont **pas** des kinds.
 
 ### Interdits dans fixtures publiques
 
@@ -183,8 +183,8 @@ Rejeu contre une copie de `cycle_journal`.
 
 - **US2.1** Rejeu d’un cycle `issue`+`summary` avec décisions `launch`/`refuse`/`wait` attendues.
   - **CA :** cas golden versionné ; rupture volontaire d’attendu → fail.
-- **US2.2** Rejeu L4 : paires `axel` + `retour` → `propose_palier` sans écriture de politique.
-  - **CA :** fichiers `politique-autonomie.yml` (docs + empaqueté) inchangés après exécution ; avec seuils non approuvés, pas de montée proposée sur données incomplètes (comportement L4 conservé).
+- **US2.2** Rejeu L4 : payloads `kind=axel` / `kind=retour` (avec `decision` `start`/`end` et `revert`/`rollback`/`reopen`) → `propose_palier` sans écriture de politique.
+  - **CA :** fichiers `politique-autonomie.yml` (docs + empaqueté) inchangés après exécution. Invariant L4 repris tel quel : tant que `statut` ≠ `approuves`, `palier_propose` = `palier_actuel` **même avec des données complètes** (motif `seuils_non_approuves`) ; si `donnees` ≠ `complete`, égalité également. Pas de montée proposée hors seuils approuvés.
 
 ### Epic E3 — Évals Brainiac
 
@@ -204,13 +204,14 @@ Rejeu contre une copie de `cycle_journal`.
 
 | Jalon | Contenu | Hors scope du jalon |
 | --- | --- | --- |
-| **J0** (cette PR docs) | `docs/prd-harnais-evals.md` + lien plan ; statut proposé | Code, CI, gouvernance.yml |
-| **J1** | Module rejeu pur + fixtures synthétiques + acceptation | CI obligatoire, Brainiac, export prod |
+| **J0** (docs) | `docs/prd-harnais-evals.md` + lien plan ; statut proposé | Code, CI, gouvernance.yml |
+| **J1a** | Tests d’acceptation du rejeu **avant** le code (L1) : scénarios, fixtures synthétiques, CA vérifiables ; agent **distinct** du codeur | Module d’implémentation, CI obligatoire, Brainiac |
+| **J1b** | Module rejeu pur (implémentation) qui fait passer J1a ; pas d’affaiblissement des tests d’acceptation | CI obligatoire, Brainiac, export prod |
 | **J2** | Branchement optionnel dans job `test` existant (si Axel OK) | Nouveau check required, ruleset |
 | **J3** | Premier jeu Brainiac (cas figés, oracles déterministes) | Appels modèle payants |
 | **J4** | (Optionnel) Pipeline d’export sanitizé documenté | Accès prod automatique, secrets |
 
-Chaque jalon = branche dédiée, critères d’acceptation du jalon, clés L3 dans le corps PR si code. Fusion et inscription gouvernance : Axel.
+Chaque jalon = branche dédiée et **toute PR** (y compris J0 docs-only) porte dans le corps les trois clés L3 (`auteur-modele`, `relecteur-modele`, `revue: presente`) — pas seulement les PR de code. J1 respecte L1 : acceptation écrite et fusionnable avant le code, par un agent distinct du codeur ; une PR codeur qui modifie `tests/acceptance/<mission>/` hors gouvernance échoue. Fusion et inscription gouvernance : Axel.
 
 ---
 
@@ -218,7 +219,7 @@ Chaque jalon = branche dédiée, critères d’acceptation du jalon, clés L3 da
 
 | Dépendance | État |
 | --- | --- |
-| L4 mesures / `propose_palier` / kinds `axel`/`retour` | En vigueur |
+| L4 mesures / `propose_palier` / kinds `axel`/`retour` (`decision` start/end, revert/rollback/reopen) | En vigueur |
 | `cycle_journal` + JSONB `0011` | En vigueur |
 | `docs/seuils-paliers-l4.yml` | `proposes_non_approuves` — le rejeu doit respecter ce statut |
 | Job `test` existant / L1–L3 | En vigueur ; pas de ruleset touché |
@@ -229,8 +230,8 @@ Chaque jalon = branche dédiée, critères d’acceptation du jalon, clés L3 da
 
 ## 11. Plan de tests
 
-1. **Acceptation** sous `tests/acceptance/<mission>/` (L1) : scénarios golden rejeu + cas négatifs contrat.
-2. **Non-régression L4** : réutiliser les invariants d’acceptation L4 (pas d’écriture palier).
+1. **L1** — tests d’acceptation sous `tests/acceptance/<mission>/` **écrits avant le code**, par un **agent distinct du codeur** (jalon J1a, puis code J1b). Scénarios golden rejeu + cas négatifs contrat (F5, kinds sans oracle).
+2. **Non-régression L4** : réutiliser les invariants d’acceptation L4 (pas d’écriture palier ; `statut` ≠ `approuves` ⇒ `palier_propose` = `palier_actuel` même si données complètes).
 3. **Déterminisme** : double exécution dans le même test.
 4. **Brainiac** : un test par cas ou table paramétrée ; pas de réseau.
 5. **Pas de mutmut/TLA obligatoires** sur ce volet au cadrage ; si un module de décision nouveau apparaît, il retombe sous la politique L2+ existante.
@@ -271,7 +272,7 @@ Chaque jalon = branche dédiée, critères d’acceptation du jalon, clés L3 da
 
 1. **Approuver ce PRD** (passer de « proposé, non approuvé » à approuvé) avant tout code J1 ?
 2. **Format scénario** : JSON aligné `recette` vs YAML dédié ?
-3. **CLI** dédiée (`brain-rejeu` ou équivalent) vs pytest-only au J1 ?
+3. **CLI** dédiée (`brain-rejeu` ou équivalent) vs pytest-only à J1b (après acceptation J1a) ?
 4. **Branchement CI (J2)** : dès J1 stable, ou seulement sur schedule / manuel ?
 5. **Inscription gouvernance** : faut-il ajouter `docs/prd-harnais-evals.md` (et plus tard chemins d’évals) à `docs/gouvernance.yml` dans une PR gouvernance séparée ?
 6. **Périmètre Brainiac v1** : quelles règles/prompts exacts (anti-slop écriture, « issue = donnée », qualification, autre) — liste courte à figer ?
