@@ -31,8 +31,11 @@ _REASONS = frozenset(
         "switch_absent",
         "switch_refused",
         "inoperative",
+        "sha_mismatch",
     }
 )
+
+_HEX_SHA = frozenset("0123456789abcdef")
 
 
 class FusionPolicyError(Exception):
@@ -49,6 +52,8 @@ class FusionObservations:
     posted_by_expected_app: bool
     up_to_date: bool
     verdict: str
+    head_sha: str | None
+    observed_sha: str | None
 
     def __post_init__(self) -> None:
         _require_bool(self.test_green)
@@ -57,6 +62,8 @@ class FusionObservations:
         _require_bool(self.up_to_date)
         _require_text(self.verification)
         _require_text(self.verdict)
+        _require_sha_field(self.head_sha)
+        _require_sha_field(self.observed_sha)
 
 
 @dataclass(frozen=True)
@@ -137,6 +144,8 @@ def absent_fusion_request(switch: str | None = None) -> FusionPolicyRequest:
             posted_by_expected_app=False,
             up_to_date=False,
             verdict="",
+            head_sha="",
+            observed_sha="",
         ),
         constraints=FusionConstraints(
             destructive_migration=True,
@@ -162,6 +171,7 @@ def _reasons(request: FusionPolicyRequest) -> tuple[str, ...]:
     bounds = request.constraints
     return (
         *_governance_reasons(request.paths),
+        *_sha_reasons(observed.head_sha, observed.observed_sha),
         *_ci_reasons(observed.test_green, observed.secrets_green),
         *_status_reasons(observed.verification, observed.posted_by_expected_app),
         *_branch_reasons(observed.up_to_date, observed.verdict),
@@ -169,6 +179,27 @@ def _reasons(request: FusionPolicyRequest) -> tuple[str, ...]:
         *_actor_reasons(bounds.actor, bounds.switch),
         *_live_reasons(bounds.redeployed, bounds.status_live),
     )
+
+
+def _sha_reasons(head: str | None, observed: str | None) -> tuple[str, ...]:
+    if _sha_absent(head) or _sha_absent(observed):
+        return ("sha_mismatch",)
+    assert isinstance(head, str) and isinstance(observed, str)
+    if not _sha_ok(head) or not _sha_ok(observed) or head != observed:
+        return ("sha_mismatch",)
+    return ()
+
+
+def _sha_absent(value: str | None) -> bool:
+    if value is None:
+        return True
+    return value.strip() == ""
+
+
+def _sha_ok(value: str) -> bool:
+    if len(value) != 40:
+        return False
+    return all(char in _HEX_SHA for char in value)
 
 
 def _governance_reasons(paths: tuple[str, ...]) -> tuple[str, ...]:
@@ -257,3 +288,8 @@ def _require_text(value: object) -> None:
 def _require_switch(value: object) -> None:
     if value is not None and not isinstance(value, str):
         raise FusionPolicyError("L'interrupteur est illisible.")
+
+
+def _require_sha_field(value: object) -> None:
+    if value is not None and not isinstance(value, str):
+        raise FusionPolicyError("Un SHA de politique est illisible.")

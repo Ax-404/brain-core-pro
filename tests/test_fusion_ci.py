@@ -79,6 +79,8 @@ def _observations(**overrides: object) -> FusionObservations:
         "posted_by_expected_app": True,
         "up_to_date": True,
         "verdict": "PRÊT",
+        "head_sha": HEAD,
+        "observed_sha": HEAD,
     }
     values.update(overrides)
     return FusionObservations(**values)  # type: ignore[arg-type]
@@ -149,6 +151,10 @@ class TestAutoMerge(unittest.TestCase):
                 "verification_absent",
             ),
             (_request(observations=_observations(up_to_date=False)), "branch_behind"),
+            (
+                _request(observations=_observations(head_sha=HEAD, observed_sha="b" * 40)),
+                "sha_mismatch",
+            ),
             (_request(observations=_observations(verdict="")), "verdict_absent"),
             (_request(constraints=_constraints(destructive_migration=True)), "destructive_migration"),
             (_request(constraints=_constraints(rollback_possible=False)), "rollback_missing"),

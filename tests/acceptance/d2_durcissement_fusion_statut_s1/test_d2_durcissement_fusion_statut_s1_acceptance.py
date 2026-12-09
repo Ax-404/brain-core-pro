@@ -105,7 +105,7 @@ _PAS_SUCCESS = (
     "",
 )
 _CIBLE = "src/brain_core/eligibilite_gouvernance.py"
-_REPO = Path(__file__).resolve().parents[2]
+_REPO = Path(__file__).resolve().parent.parents[2]
 _LISTE = _REPO / "docs" / "gouvernance.yml"
 
 
