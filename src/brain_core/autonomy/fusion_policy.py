@@ -52,8 +52,8 @@ class FusionObservations:
     posted_by_expected_app: bool
     up_to_date: bool
     verdict: str
-    head_sha: str | None
-    observed_sha: str | None
+    head_sha: str | None = None
+    observed_sha: str | None = None
 
     def __post_init__(self) -> None:
         _require_bool(self.test_green)
