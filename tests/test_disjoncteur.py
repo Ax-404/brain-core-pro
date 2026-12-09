@@ -26,7 +26,13 @@ from brain_core.orchestrateur import Orchestrateur, TickOutcome
 REPO = "depot/public"
 WHEN = datetime(2026, 6, 1, 12, tzinfo=timezone.utc)
 DELAY = timedelta(seconds=30)
-_BODY = "### OBJECTIF\nDonnée.\n### FINI QUAND\ntermine\n### JAMAIS\nrien"
+_FICHE = (
+    "### CRITÈRES D'ACCEPTATION\nun critère\n"
+    "### FICHIERS CONCERNÉS\npaquet/exemple.py\n"
+    "### HORS PÉRIMÈTRE\nhors de ce lot\n"
+    "### TESTS ATTENDUS\npytest du lot"
+)
+_BODY = "### OBJECTIF\nDonnée.\n### FINI QUAND\ntermine\n### JAMAIS\nrien\n" + _FICHE
 
 
 class _Clock:

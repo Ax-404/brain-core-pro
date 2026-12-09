@@ -530,12 +530,12 @@ def _git(root: Path, args: list[str]) -> str:
         ["git", *args],
         cwd=root,
         capture_output=True,
-        text=True,
         check=False,
     )
     if result.returncode != 0:
         raise OSError("git a refusé la base du diff")
-    return result.stdout
+    # Un diff peut contenir un fichier binaire (octet hors UTF-8) : ne pas planter.
+    return result.stdout.decode("utf-8", errors="replace")
 def _read_changed_documents(root: Path, base: str) -> tuple[tuple[str, str], ...]:
     names = tuple(
         item
@@ -548,7 +548,10 @@ def _read_changed_documents(root: Path, base: str) -> tuple[tuple[str, str], ...
             continue
         full = root / path
         if full.is_file():
-            contents[path] = full.read_text(encoding="utf-8")
+            try:
+                contents[path] = full.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                continue
     return select_documents(names, contents)
 def _read_commits(root: Path, base: str) -> tuple[str, ...]:
     text = _git(root, ["log", "--no-merges", "--format=%s%n%b%x1e", f"{base}..HEAD"])
@@ -565,7 +568,10 @@ def _read_code(
         full = root / path
         if not full.is_file():
             continue
-        content_lines = full.read_text(encoding="utf-8").splitlines()
+        try:
+            content_lines = full.read_text(encoding="utf-8").splitlines()
+        except UnicodeDecodeError:
+            continue
         added = tuple(
             content_lines[number - 1]
             for number in sorted(lines)

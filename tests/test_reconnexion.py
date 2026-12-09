@@ -157,7 +157,14 @@ def _issue(number: int, labels: tuple[str, ...]) -> ForgeIssue:
     return ForgeIssue(
         number=number,
         title="Mission publique",
-        body="### OBJECTIF\nDescription publique.\n### FINI QUAND\ntermine\n### JAMAIS\nrien",
+        body=(
+            "### OBJECTIF\nDescription publique.\n"
+            "### FINI QUAND\ntermine\n### JAMAIS\nrien\n"
+            "### CRITÈRES D'ACCEPTATION\nun critère\n"
+            "### FICHIERS CONCERNÉS\npaquet/exemple.py\n"
+            "### HORS PÉRIMÈTRE\nhors de ce lot\n"
+            "### TESTS ATTENDUS\npytest du lot"
+        ),
         author=DEFAULT_AUTHORIZED_AUTHOR,
         state="open",
         labels=labels,

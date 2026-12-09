@@ -193,6 +193,24 @@ class TestAntiSlopCode(unittest.TestCase):
         self.assertEqual(status_for("a", sized), 1)
         self.assertEqual(status_for("b", sized), 0)
 
+    def test_a_binary_hunk_does_not_hide_python_lines(self) -> None:
+        sample = "\n".join(
+            [
+                "diff --git a/tests/f.bin b/tests/f.bin",
+                "--- /dev/null",
+                "+++ b/tests/f.bin",
+                "@@ -0,0 +1 @@",
+                "+\ufffd\ufffd",
+                "diff --git a/src/a.py b/src/a.py",
+                "--- /dev/null",
+                "+++ b/src/a.py",
+                "@@ -0,0 +1 @@",
+                "+x = 1",
+            ]
+        )
+        self.assertEqual(parse_added_python(sample), {"src/a.py": frozenset({1})})
+        self.assertEqual(diff_churn(sample), 2)
+
     def test_signals_narrative_notes_and_annotations(self) -> None:
         limit = int(RULES.code["lignes-fichier"].maximum or 0)
         self.assertEqual(check_code("a", (_py("src/long.py", ("x = 1",), limit),), RULES), ())

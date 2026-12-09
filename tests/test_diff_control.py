@@ -339,7 +339,6 @@ class TestDiffParse(unittest.TestCase):
             self.fail("rapport absent")
         self.assertEqual(report.blocked, ("tests/acceptance/4/test_fini.py",))
 
-
 class TestCommand(unittest.TestCase):
     def test_a_url_base_is_refused(self) -> None:
         code, output = _capture(["zones", "--base", "https://" + HOST + "/diff"], ROOT)
@@ -366,6 +365,109 @@ class TestCommand(unittest.TestCase):
                 os.environ["DIFF_CONTROL_BASE"] = previous
 
 
+    def test_binary_modified_under_existing_acceptance_is_blocked(self) -> None:
+        previous = os.environ.pop("DIFF_CONTROL_BASE", None)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp)
+                locked = _git_repo_with_binary(repo)
+                locked.write_bytes(b"\xff\xfe\x01")
+                _commit(repo, "modifier le binaire verrouillé", add=True)
+                code, output = _capture(["verrou"], repo)
+                self.assertEqual(code, 1, msg=output)
+                self.assertIn("tests verrouillés modifiés", output)
+                self.assertIn("tests/acceptance/3/fiche.bin", output)
+        finally:
+            if previous is not None:
+                os.environ["DIFF_CONTROL_BASE"] = previous
+
+    def test_binary_added_under_existing_acceptance_is_blocked(self) -> None:
+        previous = os.environ.pop("DIFF_CONTROL_BASE", None)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp)
+                locked = _git_repo_with_binary(repo)
+                (locked.parent / "autre.bin").write_bytes(b"\xff\xfe\xfa")
+                _commit(repo, "ajouter un binaire verrouillé", add=True)
+                code, output = _capture(["verrou"], repo)
+                self.assertEqual(code, 1, msg=output)
+                self.assertIn("tests verrouillés modifiés", output)
+                self.assertIn("tests/acceptance/3/autre.bin", output)
+        finally:
+            if previous is not None:
+                os.environ["DIFF_CONTROL_BASE"] = previous
+
+    def test_binary_deleted_under_existing_acceptance_is_blocked(self) -> None:
+        previous = os.environ.pop("DIFF_CONTROL_BASE", None)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp)
+                locked = _git_repo_with_binary(repo)
+                locked.unlink()
+                _commit(repo, "supprimer le binaire verrouillé", add=True)
+                code, output = _capture(["verrou"], repo)
+                self.assertEqual(code, 1, msg=output)
+                self.assertIn("tests verrouillés modifiés", output)
+                self.assertIn("tests/acceptance/3/fiche.bin", output)
+        finally:
+            if previous is not None:
+                os.environ["DIFF_CONTROL_BASE"] = previous
+
+    def test_binary_in_new_acceptance_directory_passes(self) -> None:
+        previous = os.environ.pop("DIFF_CONTROL_BASE", None)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp)
+                _git_repo_with_binary(repo)
+                fresh = repo / "tests" / "acceptance" / "j1cneuf"
+                fresh.mkdir(parents=True)
+                (fresh / "fiche.bin").write_bytes(b"\xff\xfe\xfa")
+                _commit(repo, "ajouter une mission neuve binaire", add=True)
+                code, output = _capture(["verrou"], repo)
+                self.assertEqual(code, 0, msg=output)
+                self.assertIn("tests verrouillés intacts", output)
+        finally:
+            if previous is not None:
+                os.environ["DIFF_CONTROL_BASE"] = previous
+
+    def test_zones_keeps_hunk_motifs_when_a_binary_is_present(self) -> None:
+        previous = os.environ.pop("DIFF_CONTROL_BASE", None)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp)
+                _init_repo(repo)
+                (repo / "docs" / "zones-diff.yml").write_text(
+                    "zones:\n"
+                    "  argent:\n"
+                    "    - hunk:montant_centimes\n"
+                    "  donnees_perso:\n"
+                    "    - src/brain_core/donnees_perso/\n"
+                    "  secu_auth:\n"
+                    "    - src/brain_core/garde.py\n"
+                    "  migrations:\n"
+                    "    - src/brain_core/persistence/sql/\n"
+                    "  publication_externe:\n"
+                    "    - src/brain_core/recette.py\n",
+                    encoding="utf-8",
+                )
+                note = repo / "src" / "note.py"
+                note.parent.mkdir(parents=True)
+                note.write_text("valeur = 1\n", encoding="utf-8")
+                _commit(repo, "base texte", add=True)
+                (repo / "binary.bin").write_bytes(b"\xff\xfe\xfa")
+                note.write_text("valeur = montant_centimes\n", encoding="utf-8")
+                _commit(repo, "binaire et motif hunk", add=True)
+                code, output = _capture(["zones"], repo)
+                self.assertEqual(code, 0, msg=output)
+                self.assertIn(REVIEW_MARK, output)
+                self.assertIn("argent", output)
+                self.assertIn("src/note.py", output)
+        finally:
+            if previous is not None:
+                os.environ["DIFF_CONTROL_BASE"] = previous
+
+
+
 def _capture(args: list[str], root: Path) -> tuple[int, str]:
     buffer = io.StringIO()
     with redirect_stdout(buffer):
@@ -374,6 +476,28 @@ def _capture(args: list[str], root: Path) -> tuple[int, str]:
 
 
 def _git_repo(repo: Path) -> None:
+    _init_repo(repo)
+    locked = repo / "tests" / "acceptance" / "3"
+    locked.mkdir(parents=True)
+    target = locked / "test_fini.py"
+    target.write_text("def test_fini() -> None:\n    valeur = 1\n", encoding="utf-8")
+    _commit(repo, "Ajouter un test d'acceptation", add=True)
+    target.write_text("def test_fini() -> None:\n    valeur = 2\n", encoding="utf-8")
+    _commit(repo, "Modifier un test d'acceptation", add=True)
+
+
+def _git_repo_with_binary(repo: Path) -> Path:
+    _init_repo(repo)
+    locked = repo / "tests" / "acceptance" / "3"
+    locked.mkdir(parents=True)
+    (locked / "test_fini.py").write_text("def test_fini() -> None:\n    pass\n", encoding="utf-8")
+    binary = locked / "fiche.bin"
+    binary.write_bytes(b"\xff\xfe\xfa")
+    _commit(repo, "base avec binaire d'acceptation", add=True)
+    return binary
+
+
+def _init_repo(repo: Path) -> None:
     subprocess.run(["git", "init", "-q", "-b", "main", repo.as_posix()], check=True)  # nosec B603, B607 # liste fixe
     subprocess.run(  # nosec B603, B607 # liste fixe
         ["git", "-C", repo, "config", "user.email", "bot@" + HOST],
@@ -386,20 +510,15 @@ def _git_repo(repo: Path) -> None:
         (ROOT / "docs" / "zones-diff.yml").read_text(encoding="utf-8"),
         encoding="utf-8",
     )
-    locked = repo / "tests" / "acceptance" / "3"
-    locked.mkdir(parents=True)
-    target = locked / "test_fini.py"
-    target.write_text("def test_fini() -> None:\n    valeur = 1\n", encoding="utf-8")
-    subprocess.run(["git", "-C", repo, "add", "."], check=True)  # nosec B603, B607 # liste fixe
-    subprocess.run(  # nosec B603, B607 # liste fixe
-        ["git", "-C", repo, "commit", "-q", "-m", "Ajouter un test d'acceptation"],
-        check=True,
-    )
-    target.write_text("def test_fini() -> None:\n    valeur = 2\n", encoding="utf-8")
-    subprocess.run(  # nosec B603, B607 # liste fixe
-        ["git", "-C", repo, "commit", "-q", "-am", "Modifier un test d'acceptation"],
-        check=True,
-    )
+
+
+def _commit(repo: Path, message: str, *, add: bool = False) -> None:
+    if add:
+        subprocess.run(["git", "-C", repo, "add", "-A"], check=True)  # nosec B603, B607 # liste fixe
+        command = ["git", "-C", repo, "commit", "-q", "-m", message]
+    else:
+        command = ["git", "-C", repo, "commit", "-q", "-am", message]
+    subprocess.run(command, check=True)  # nosec B603, B607 # liste fixe
 
 
 if __name__ == "__main__":

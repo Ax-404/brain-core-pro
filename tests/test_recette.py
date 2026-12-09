@@ -283,7 +283,13 @@ class _Router:
         return {"status": 500, "body": SECRET}
 
 
-_VALID_BRIEF = "### OBJECTIF\nfaire\n### FINI QUAND\ntermine\n### JAMAIS\nrien"
+_FICHE = (
+    "### CRITÈRES D'ACCEPTATION\nun critère\n"
+    "### FICHIERS CONCERNÉS\npaquet/exemple.py\n"
+    "### HORS PÉRIMÈTRE\nhors de ce lot\n"
+    "### TESTS ATTENDUS\npytest du lot"
+)
+_VALID_BRIEF = "### OBJECTIF\nfaire\n### FINI QUAND\ntermine\n### JAMAIS\nrien\n" + _FICHE
 
 
 class _BriefTransport:

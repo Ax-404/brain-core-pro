@@ -688,6 +688,8 @@ def _has_commit(root: Path, rev: str) -> bool:
 
 def _changes(root: Path, base: str) -> tuple[Change, ...]:
     status = _git(root, ["diff", "--name-status", "--find-renames", f"{base}...HEAD"])
+    if parse_name_status(status) is None:
+        raise ValueError("diff illisible")
     unified = _git(root, ["diff", "-U0", "--find-renames", f"{base}...HEAD"])
     changes = assemble(status, unified)
     if changes is None:
@@ -711,12 +713,12 @@ def _git(root: Path, args: list[str]) -> str:
         ["git", *args],
         cwd=root,
         capture_output=True,
-        text=True,
         check=False,
     )
     if result.returncode != 0:
         raise OSError("git a refusé la base du diff")
-    return result.stdout
+    # Octets hors UTF-8 (fichier binaire) → U+FFFD ; les hunks texte restent lisibles.
+    return result.stdout.decode("utf-8", errors="replace")
 
 
 def _public_motif(error: Exception) -> str:
