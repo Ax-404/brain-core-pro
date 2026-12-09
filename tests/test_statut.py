@@ -184,6 +184,20 @@ def _lines(captured: object) -> list[dict[str, object]]:
 
 
 class TestStatusDecisions(unittest.TestCase):
+    def test_duplicate_foreign_check_name_is_fail_closed(self) -> None:
+        port = _Port()
+        port.pulls = (_pull(7, SHA_A, head="mission/2"),)
+        port.checks = {
+            SHA_A: (
+                ForeignCheck("test", "failure"),
+                ForeignCheck("test", "success"),
+                ForeignCheck("revue-croisee", "success"),
+            )
+        }
+        decisions = publish(port)
+        self.assertEqual([(item.decision, item.reason) for item in decisions], [("echec", "failure")])
+        self.assertEqual(port.puts, [(SHA_A, "failure")])
+
     def test_success_is_idempotent_until_a_new_push(self) -> None:
         port = _Port()
         port.pulls = (_pull(7, SHA_A, head="mission/2"),)

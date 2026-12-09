@@ -177,19 +177,21 @@ def _verdict_main(checks: Sequence[ForeignCheck]) -> str:
 
 
 def _verdict_named(checks: Sequence[ForeignCheck], required: tuple[str, ...]) -> str:
-    by_name = {item.name: item.conclusion for item in checks}
     if not required:
         return "failure"
+    par_nom: dict[str, list[str]] = {}
+    for item in checks:
+        par_nom.setdefault(item.name, []).append(item.conclusion)
     pending = False
     for name in required:
-        if name not in by_name:
+        conclusions = par_nom.get(name)
+        if not conclusions:
             return "failure"
-        conclusion = by_name[name]
-        if conclusion == "pending":
-            pending = True
-            continue
-        if conclusion != "success":
-            return "failure"
+        for conclusion in conclusions:
+            if conclusion == "pending":
+                pending = True
+            elif conclusion != "success":
+                return "failure"
     if pending:
         return "pending"
     return "success"

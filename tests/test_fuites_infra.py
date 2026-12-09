@@ -29,6 +29,16 @@ class TestFuitesInfraNegatifs(unittest.TestCase):
         self.assertEqual(result.marques, (Marque("chemin", 1, "adresse"),))
         self.assertNotIn(ip, rendre(result))
 
+    def test_sha40_n_est_pas_machine_prefix(self) -> None:
+        sha = "a" * 40
+        text = (
+            "diff --git a/note.md b/note.md\n--- a/note.md\n+++ b/note.md\n"
+            "@@ -0,0 +1 @@\n+"
+            + sha
+            + "\n"
+        )
+        self.assertIs(controler_diff(text).accepte, True)
+
 
 if __name__ == "__main__":
     unittest.main()
