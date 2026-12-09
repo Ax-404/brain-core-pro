@@ -340,9 +340,11 @@ class TestAntiSlopBoundaries(unittest.TestCase):
             self.assertIn(f"{name}: A0", policy)
         source = (ROOT / "src" / "brain_core" / "anti_slop.py").read_text(encoding="utf-8")
         workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-        for needle in ("vulture", "gitea", "webhook", "github.com", "://"):
+        for needle in ("gitea", "webhook", "github.com", "://"):
             self.assertNotIn(needle, source)
             self.assertNotIn(needle, workflow)
+        self.assertNotIn("vulture", source)
+        self.assertIn("vulture_check.py", workflow)
         self.assertIn("anti_slop_ecriture.py", workflow)
         self.assertIn("anti_slop_code.py", workflow)
         self.assertIn("ruff check .", workflow)

@@ -18,7 +18,18 @@ recette = "brain_core.recette:console"
 recette-publier = "brain_core.recette:publier"
 
 [project.optional-dependencies]
-dev = ["pytest==9.2.0", "ruff==0.17.6", "mypy==2.4.1", "PyYAML==6.0.1", "pip-audit==2.10.1", "bandit==1.9.4"]
+dev = [
+  "pytest==9.2.0",
+  "ruff==0.17.6",
+  "mypy==2.4.1",
+  "PyYAML==6.0.1",
+  "pip-audit==2.10.1",
+  "bandit==1.9.4",
+  "import-linter==2.17",
+  "vulture==2.16",
+  "hypothesis==6.148.7",
+  "mutmut==3.10.0",
+]
 
 [tool.setuptools]
 package-dir = { "" = "src" }
@@ -45,3 +56,75 @@ python_version = "3.12"
 mypy_path = "src"
 files = ["src", "scripts"]
 warn_unused_ignores = true
+
+[tool.importlinter]
+root_package = "brain_core"
+
+[[tool.importlinter.contracts]]
+name = "Zones argent et donnees perso independantes"
+id = "zones-independance"
+type = "independence"
+modules = [
+  "brain_core.paiement",
+  "brain_core.donnees_perso",
+]
+
+[[tool.importlinter.contracts]]
+name = "Zone publication externe : modules independants entre eux"
+id = "zones-publication"
+type = "independence"
+modules = [
+  "brain_core.recette",
+  "brain_core.promotion_gates",
+]
+
+[[tool.importlinter.contracts]]
+name = "Zones argent et donnees perso n importent pas les autres zones"
+id = "zones-sortantes"
+type = "forbidden"
+source_modules = [
+  "brain_core.paiement",
+  "brain_core.donnees_perso",
+]
+forbidden_modules = [
+  "brain_core.forge.app_token",
+  "brain_core.forge.author",
+  "brain_core.garde",
+  "brain_core.diff_control",
+  "brain_core.contracts.mission",
+  "brain_core.persistence.migrations",
+  "brain_core.recette",
+  "brain_core.promotion_gates",
+]
+as_packages = false
+
+[[tool.importlinter.contracts]]
+name = "Zones argent et donnees perso protegees"
+id = "zones-protegees"
+type = "protected"
+protected_modules = [
+  "brain_core.paiement",
+  "brain_core.donnees_perso",
+]
+allowed_importers = [
+  "brain_core.paiement",
+  "brain_core.donnees_perso",
+]
+
+[tool.mutmut]
+source_paths = ["src/brain_core"]
+also_copy = ["docs/", "scripts/"]
+only_mutate = [
+  "src/brain_core/environnement.py",
+  "src/brain_core/promotion_gates.py",
+  "src/brain_core/autonomy/fusion_policy.py",
+  "src/brain_core/qualification.py",
+]
+pytest_add_cli_args_test_selection = [
+  "tests/test_environnement.py",
+  "tests/test_politique_fusion.py",
+  "tests/test_qualification.py",
+]
+use_git_change_detection = false
+mutate_only_covered_lines = true
+

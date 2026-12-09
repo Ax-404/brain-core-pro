@@ -78,6 +78,18 @@ jobs:
           DIFF_CONTROL_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: python scripts/ci/diff_control.py zones
 
+      - name: Controler les frontieres d'import
+        run: python scripts/ci/import_linter_check.py
+
+      - name: Detecter le code mort
+        run: python scripts/ci/vulture_check.py
+
+      - name: Muter les modules de decision du diff
+        env:
+          MUTMUT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          DIFF_CONTROL_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python scripts/ci/mutmut_decision.py
+
       - name: Auditer les dependances
         run: python scripts/ci/audit_dependances.py
 
