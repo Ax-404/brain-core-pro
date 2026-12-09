@@ -1,0 +1,7 @@
+# Seuils L4 — proposition de palier à partir des mesures cycle_journal.
+# Marqués « proposés, non approuvés » : aucune valeur numérique n'est décidée.
+# Les candidats éventuels seront fixés par une PR de gouvernance. Axel décide.
+# Tant que statut n'est pas approuves, palier_propose reste égal à palier_actuel.
+statut: proposes_non_approuves
+# Clés numériques (absentes ici à dessein) : missions_min, temps_axel_median_max_s,
+# retours_arriere_max. Présentes seulement après approbation explicite.

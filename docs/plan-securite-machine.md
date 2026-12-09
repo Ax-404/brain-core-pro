@@ -43,9 +43,9 @@ revue: presente
 
 L'étape `scripts/ci/revue_croisee.py` refuse le même modèle (insensible à la casse), un champ manquant ou falsifié (URL, espace, jeton illisible), et une revue absente. Hors `pull_request` sans corps, la sortie est calme. La CI prouve la cohérence de la déclaration, pas l'attestation que le modèle nommé a réellement écrit le diff ou la revue.
 
-## L4 — mesures et paliers (à venir)
+## L4 — mesures et paliers (en vigueur)
 
-Le temps Axel par mission et les retours arrière sont mesurés dans `cycle_journal` pour décider des paliers `A0` à `A3`.
+L0 à L3 restent en vigueur. Le temps Axel par mission et les retours arrière (`revert`, `rollback`, `reopen`) sont mesurés dans `cycle_journal` (payloads JSONB, kinds `axel` / `retour`). Les sollicitations Axel passent par un point d'entrée explicite (`write_axel_solicitation`) : pas d'estimation. Un rapport propose un palier ; il n'écrit jamais `AutonomyLevel` ni `docs/politique-autonomie.yml`. Les seuils vivent dans `docs/seuils-paliers-l4.yml` (liste de gouvernance), marqués `proposes_non_approuves` tant qu'Axel ne les a pas approuvés. Données partielles ou insuffisantes : `palier_propose` = `palier_actuel`. Aucune migration nouvelle : JSONB `0011` suffit. Aucun déploiement.
 
 ## Plus tard — harnais et Brainiac
 
