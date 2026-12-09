@@ -73,25 +73,25 @@ Fiche : `docs/fiche-story-j1b.md` — **PROPOSÉE**, pas approuvée. Motivée pa
 
 Ordre imposé : S1 → S2 → S3 → S4 → S5 → S6. Chaque jalon = **une PR de gouvernance** ; **fusion Axel seule**. Pas de modification ruleset ni settings dépôt sans accord explicite d’Axel. Pas d’implémentation dans ce document : fiches story ci-dessous (statut PROPOSÉ).
 
-#### S1 — fuites dans les diffs
+#### S1 — fuites host / IP / tailnet / machines dans les diffs
 
-**Objectif :** renforcer la détection de fuites (marqueurs secret / jeton / DSN) sur le diff d’une PR, au-delà du scan déjà présent sur l’arbre.
+**Objectif :** détecter et refuser l’introduction dans un diff de fuites d’infrastructure (noms d’hôte, adresses IP, identifiants de tailnet, noms de machines), en plus des marqueurs secret déjà couverts ailleurs. Dépôt public : aucune valeur réelle dans les fixtures.
 
 **Nominaux**
 
-- [ ] Un diff qui introduit un marqueur connu échoue le contrôle avec un motif stable, sans réafficher la valeur.
-- [ ] Un diff sans marqueur passe ce contrôle.
+- [ ] Un diff qui introduit un motif host / IP / tailnet / machine échoue avec un motif stable, sans réafficher la valeur.
+- [ ] Un diff sans ces motifs (ni secret) passe ce contrôle.
 
 **Négatifs**
 
-- [ ] Faux positif sur un commentaire de test qui cite seulement le *nom* d’une règle (sans valeur) : documenté ou exclu explicitement.
-- [ ] Aucune écriture hors rapport de contrôle ; pas d’appel réseau.
+- [ ] Faux positif sur un placeholder documenté (ex. `owner/repo`, `example.invalid`) : exclu explicitement.
+- [ ] Aucune écriture hors rapport ; pas d’appel réseau ; pas de fuite dans les logs de contrôle.
 
-**Fichiers / modules (prévus) :** `scripts/ci/scan_secrets.py`, éventuelle extension sous `scripts/ci/`, tests sous `tests/` ou `tests/acceptance/` dédiés au contrôle ; job `test` existant.
+**Fichiers / modules (prévus) :** extension sous `scripts/ci/` (évent. à côté de `scan_secrets.py`), tests déterministes ; job `test` existant.
 
-**Hors périmètre :** ruleset, settings, nouveau check required, inscription `docs/gouvernance.yml` hors PR gouvernance Axel.
+**Hors périmètre :** ruleset, settings, nouveau check required ; inventaire d’infra réelle.
 
-**Tests :** unitaires sur motifs ; acceptation positive/négative déterministe ; CI sans modèle.
+**Tests :** unitaires sur motifs ; acceptation positive/négative ; CI sans modèle.
 
 #### S2 — pas de réseau ni modèle en CI
 
@@ -113,45 +113,45 @@ Ordre imposé : S1 → S2 → S3 → S4 → S5 → S6. Chaque jalon = **une PR d
 
 **Tests :** acceptation « pas de réseau / pas de modèle » ; CI job `test` uniquement.
 
-#### S3 — identité de commit cursor-agent
+#### S3 — identité de commit agent (décision ouverte)
 
-**Objectif :** les commits poussés par l’agent sur ce dépôt portent l’identité `cursor-agent <cursor-agent@agents.invalid>` ; un écart est détectable.
+**Objectif :** contrôler l’identité auteur/committer des commits agent sur ce dépôt. **Décision ouverte (non tranchée) :** identité bot de forge vs `cursor-agent <cursor-agent@agents.invalid>`. Ne pas trancher dans ce document.
 
 **Nominaux**
 
-- [ ] Commits de la tête agent : auteur et committer = `cursor-agent` / `cursor-agent@agents.invalid`.
-- [ ] Contrôle machine (script CI ou recette) confirme l’identité sur la plage de commits du lot.
+- [ ] Une fois l’identité choisie par Axel : contrôle machine confirme auteur et committer sur la plage de commits du lot.
+- [ ] Écart d’identité → refus avec motif stable.
 
 **Négatifs**
 
-- [ ] Auteur ou committer différent → refus avec motif stable.
-- [ ] Email hors `cursor-agent@agents.invalid` → refus.
+- [ ] Identité hors ensemble autorisé (après décision) → refus.
+- [ ] Pas de ruleset forcé tant qu’Axel n’a pas tranché et accordé.
 
-**Fichiers / modules (prévus) :** script sous `scripts/ci/` ou contrôle documenté dans la grille / recette ; tests déterministes associés.
+**Fichiers / modules (prévus) :** script sous `scripts/ci/` ou contrôle documenté ; tests déterministes.
 
-**Hors périmètre :** ruleset d’identité forcée côté forge, settings, nommage d’application tierce.
+**Hors périmètre :** trancher bot vs `cursor-agent` ici ; ruleset / settings sans accord ; nommage d’application tierce.
 
-**Tests :** unitaires sur parsing identité ; cas négatifs auteur/email ; CI sans réseau.
+**Tests :** parsing identité ; cas négatifs ; CI sans réseau.
 
-#### S4 — zones gouvernance
+#### S4 — signaler / bloquer PR touchant les chemins gouvernance
 
-**Objectif :** toute touche à un chemin de `docs/gouvernance.yml` (ou copie empaquetée) surface `revue d'Axel requise` et ne se fusionne que par Axel.
+**Objectif :** une PR dont le diff touche un chemin listé dans `docs/gouvernance.yml` (ou la copie empaquetée) est **signalée** (`revue d'Axel requise`) et **bloquée** pour fusion agent — fusion Axel seule. Ce jalon n’est **pas** un contrôle d’intégrité / schéma YAML de `gouvernance.yml`.
 
 **Nominaux**
 
-- [ ] Diff touchant un chemin listé → résultat `revue d'Axel requise` avec zones/fichiers.
+- [ ] Diff touchant un chemin listé → signal gouvernance + refus de fusion agent.
 - [ ] Diff hors liste → pas d’exigence gouvernance via ce contrôle.
 
 **Négatifs**
 
 - [ ] Contournement par renommage hors liste non synchronisé → détecté ou interdit par la politique de fusion.
-- [ ] Modification de `docs/gouvernance.yml` elle-même hors PR gouvernance Axel → hors périmètre agent.
+- [ ] Validation « YAML bien formé » / schéma de `gouvernance.yml` : hors scope de S4.
 
-**Fichiers / modules (prévus) :** `docs/zones-diff.yml`, `src/brain_core/diff_control.py`, `scripts/ci/diff_control.py`, liste `docs/gouvernance.yml` (lecture ; écriture = PR Axel).
+**Fichiers / modules (prévus) :** `docs/zones-diff.yml`, `src/brain_core/diff_control.py`, `scripts/ci/diff_control.py`, lecture de `docs/gouvernance.yml` (écriture liste = PR Axel).
 
-**Hors périmètre :** élargir la liste sans oui Axel ; ruleset ; settings.
+**Hors périmètre :** intégrité YAML ; élargir la liste sans oui Axel ; ruleset ; settings.
 
-**Tests :** acceptation zones déjà en place + cas nominaux/négatifs complémentaires si trou ; CI job `test`.
+**Tests :** acceptation zones + cas nominaux/négatifs complémentaires ; CI job `test`.
 
 #### S5 — CI verte sur la tête exacte
 
@@ -173,22 +173,87 @@ Ordre imposé : S1 → S2 → S3 → S4 → S5 → S6. Chaque jalon = **une PR d
 
 **Tests :** cas déterministes de comparaison SHA ; pas d’appel forge obligatoire dans l’oracle unitaire.
 
-#### S6 — preuve revue L3
+#### S6 — preuve revue L3 liée au SHA de tête
 
-**Objectif :** toute PR (y compris docs) porte et satisfait les clés L3 ; la CI prouve la cohérence déclarative.
+**Objectif :** la preuve de revue L3 (clés `auteur-modele` / `relecteur-modele` / `revue: presente` + passage CI) est **explicitement liée au SHA de tête** de la PR (même exigence de tête exacte que S5), pas seulement à la branche.
 
 **Nominaux**
 
-- [ ] Corps PR avec `auteur-modele`, `relecteur-modele` distincts, `revue: presente` → passage `scripts/ci/revue_croisee.py`.
-- [ ] Preuve de lot : sortie CI L3 liée à la tête exacte (S5).
+- [ ] Corps PR avec clés L3 distinctes et valides → passage `scripts/ci/revue_croisee.py` sur le job de la tête.
+- [ ] Preuve de lot : sortie CI L3 + SHA tête (court et long) coïncident avec `git rev-parse HEAD`.
 
 **Négatifs**
 
-- [ ] Même modèle (casse ignorée), champ manquant, jeton falsifié (URL, espace), `revue` absente → refus.
+- [ ] Même modèle, champ manquant, jeton falsifié, `revue` absente → refus.
+- [ ] Preuve L3 d’un ancêtre / autre SHA présentée comme preuve de la tête → refus.
 - [ ] Hors `pull_request` sans corps : sortie calme (comportement actuel conservé).
 
-**Fichiers / modules (prévus) :** `src/brain_core/revue_croisee.py`, `scripts/ci/revue_croisee.py`, `tests/acceptance/l3-revue-croisee/`.
+**Fichiers / modules (prévus) :** `src/brain_core/revue_croisee.py`, `scripts/ci/revue_croisee.py`, `tests/acceptance/l3-revue-croisee/`, éventuellement liaison preuve/SHA.
 
 **Hors périmètre :** attestation que le modèle nommé a réellement écrit le diff ; ruleset ; settings ; nouveau check required.
 
-**Tests :** acceptation L3 existante + compléments si trou ; CI job `test` ; aucun appel modèle.
+**Tests :** acceptation L3 + lien SHA ; CI job `test` ; aucun appel modèle.
+
+### Jalons proposés (non approuvés) — fiches courtes
+
+Statut **PROPOSÉ** partout. Pas d’implémentation ici. Pas de ruleset / settings sans accord Axel.
+
+#### Registre harnais / relais quota (fail-closed)
+
+**Objectif :** registre versionné des harnais / relais de quota (Antigravity, Claude Code, Cursor, modèle maison) ; hors registre ou illisible → **fail-closed** (refus de lancement).
+
+**Nominaux :** entrée connue + quota admissible → passage ; registre lu de façon déterministe.  
+**Négatifs :** entrée absente / illisible / quota épuisé → refus ; pas d’appel modèle en CI pour ce contrôle.  
+**Fichiers (prévus) :** doc + évent. YAML sous `docs/` ; adaptateur harnais.  
+**Hors périmètre :** installer les outils (décision ouverte) ; secrets dans le registre public.
+
+#### Correctif dry-run promotion exit ≠ 0
+
+**Objectif :** `brain-lecture promouvoir --dry-run` sort **code ≠ 0** si une des cinq conditions est fausse (limitation actuelle documentée §8.4 de `docs/promotion.md` : exit 0 même si condition à 0).
+
+**Nominaux :** dry-run avec cinq conditions à 1 → exit 0, rien écrit ; dry-run avec au moins une à 0 → exit ≠ 0, rien écrit.  
+**Négatifs :** dry-run n’écrit ni DDL ni DML ; message sans secret.  
+**Fichiers (prévus) :** `src/brain_core/` promotion / commande ; tests `tests/test_environnement.py` (ou équivalent) ; `docs/promotion.md`.  
+**Hors périmètre :** changer les cinq conditions ; ruleset.
+
+#### Investigation « ignore duplicate » CI prod
+
+**Objectif :** cadrer une investigation (docs + critères) du comportement « ignore duplicate » observé en CI / prod — sans données réelles ni secrets dans le dépôt public.
+
+**Nominaux :** note d’investigation avec hypothèses, oracles reproductibles sur fixtures synthétiques, conclusion proposée à Axel.  
+**Négatifs :** pas d’export prod ; pas d’IP / hostname / secret dans la note.  
+**Fichiers (prévus) :** note sous `docs/` ou lot dédié ; tests synthétiques si trou confirmé.  
+**Hors périmètre :** correctif code avant conclusion ; toucher la prod.
+
+#### Paliers A0–A3 pro à cadrer
+
+**Objectif :** cadrer (PRD / politique) le sens opérationnel des paliers `A0`–`A3` pour le Brain pro, sans écrire `docs/politique-autonomie.yml` ici.
+
+**Nominaux :** document de cadrage proposé ; décisions listées pour Axel.  
+**Négatifs :** aucune montée de palier automatique ; pas d’écriture politique sans PR gouvernance.  
+**Fichiers (prévus) :** doc de cadrage ; liens `docs/autonomie.md` / `docs/politique.md`.  
+**Hors périmètre :** fusion de politique ; L4 `propose_palier` déjà en vigueur (ne pas confondre).
+
+#### Ajouts crew Lauren Tan à cadrer
+
+**Objectif :** cadrer d’éventuels ajouts « crew » inspirés des pratiques Lauren Tan (rôles, relais, revue) — **proposition seulement**.
+
+**Nominaux :** brief de cadrage avec périmètre, non-objectifs, critères d’acceptation futurs.  
+**Négatifs :** pas d’installation d’outil ; pas de changement de gouvernance sans oui Axel.  
+**Fichiers (prévus) :** doc de cadrage sous `docs/`.  
+**Hors périmètre :** implémentation crew ; règles forge.
+
+#### Grille revue OWASP
+
+**Objectif :** étendre ou compléter la grille de relecture avec des points OWASP applicables (ASVS / Top 10) au périmètre de ce dépôt, sans checklist générique hors sujet.
+
+**Nominaux :** grille proposée liée à `docs/grille-relecteur.md` ; items vérifiables.  
+**Négatifs :** pas d’exigence de scan externe payant en CI sans accord ; pas de secret dans la grille.  
+**Fichiers (prévus) :** `docs/grille-relecteur.md` (ou annexe) ; évent. acceptation docs.  
+**Hors périmètre :** ruleset ; nouveau check required sans oui Axel.
+
+### Décisions ouvertes (Axel)
+
+1. **Ordre J3 vs S1–S6** — Brainiac (J3) avant, après, ou entrelacé avec les jalons gouvernance S1–S6 ?
+2. **Identité S3** — bot de forge vs `cursor-agent <cursor-agent@agents.invalid>` (ne pas trancher ici).
+3. **Installer Antigravity / Claude Code / modèle maison** — oui/non, lesquels, et sous quelles frontières (registre fail-closed ci-dessus).
