@@ -85,15 +85,16 @@ Ordre imposé : S1 → S2 → S3 → S4 → S5 → S6. Chaque jalon = **une PR d
 
 **Nominaux**
 
-- [ ] Un diff qui introduit un motif host / IP / tailnet / machine échoue avec un motif stable, sans réafficher la valeur.
-- [ ] Un diff sans ces motifs (ni secret) passe ce contrôle.
+- [x] Un diff qui introduit un motif host / IP / tailnet / machine échoue avec un motif stable, sans réafficher la valeur. *(implémenté sur branche ; en vigueur à la fusion Axel)*
+- [x] Un diff sans ces motifs (ni secret) passe ce contrôle. *(implémenté sur branche ; en vigueur à la fusion Axel)*
 
 **Négatifs**
 
-- [ ] Faux positif sur un placeholder documenté (ex. `owner/repo`, `example.invalid`) : exclu explicitement.
-- [ ] Aucune écriture hors rapport ; pas d’appel réseau ; pas de fuite dans les logs de contrôle.
+- [x] Faux positif sur un placeholder documenté (ex. `owner/repo`, `example.invalid`) : exclu explicitement. *(implémenté sur branche ; en vigueur à la fusion Axel)*
+- [x] Aucune écriture hors rapport ; pas d’appel réseau ; pas de fuite dans les logs de contrôle. *(implémenté sur branche ; en vigueur à la fusion Axel)*
+- [x] Entrée illisible / non UTF-8 : `errors="replace"` par section, sans repli global. *(implémenté sur branche ; en vigueur à la fusion Axel)*
 
-**Fichiers / modules (prévus) :** extension sous `scripts/ci/` (évent. à côté de `scan_secrets.py`), `tests/acceptance/s1_fuites_infra/` ; job `test` existant.
+**Fichiers / modules :** `src/brain_core/fuites_infra.py` (`controler_diff` / `rendre`), entrée CI `scripts/ci/fuites_infra.py`, `tests/test_fuites_infra.py`, `tests/test_fuites_infra_ci.py`, `tests/acceptance/s1_fuites_infra/`, fiche `docs/fiche-story-s1.md` ; `scripts/ci/scan_secrets.py` intact ; étape dans le job `test` de `.github/workflows/ci.yml` (commit gouvernance séparé) ; `docs/gouvernance.yml` inchangé (`scripts/ci/` déjà préfixe).
 
 **Hors périmètre :** ruleset, settings, nouveau check required ; inventaire d’infra réelle.
 

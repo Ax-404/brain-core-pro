@@ -1,0 +1,22 @@
+diff --git a/note.md b/note.md
+--- a/note.md
++++ b/note.md
+@@ -0,0 +1,18 @@
++owner/repo
++voir https://example.invalid/owner/repo
++db.example.invalid
++notes.example
++notexample.invalid
++192.0.2.0
++192.0.2.1
++192.0.2.255
++198.51.100.0
++198.51.100.255
++203.0.113.0
++203.0.113.255
++2001:db8::
++2001:db8::1
++2001:DB8:abcd::2
++2001:0db8:0000:0000:0000:0000:0000:0001
++2001:db8:ffff:ffff:ffff:ffff:ffff:ffff
++192.0.2.256

@@ -57,6 +57,11 @@ jobs:
       - name: Analyser les secrets
         run: python scripts/ci/scan_secrets.py
 
+      - name: Controler les fuites d'infrastructure
+        env:
+          DIFF_CONTROL_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python scripts/ci/fuites_infra.py
+
       - name: Controler l'ecriture
         env:
           ANTI_SLOP_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
