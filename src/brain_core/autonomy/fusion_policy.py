@@ -184,7 +184,8 @@ def _reasons(request: FusionPolicyRequest) -> tuple[str, ...]:
 def _sha_reasons(head: str | None, observed: str | None) -> tuple[str, ...]:
     if _sha_absent(head) or _sha_absent(observed):
         return ("sha_mismatch",)
-    assert isinstance(head, str) and isinstance(observed, str)
+    if not isinstance(head, str) or not isinstance(observed, str):
+        return ("sha_mismatch",)
     if not _sha_ok(head) or not _sha_ok(observed) or head != observed:
         return ("sha_mismatch",)
     return ()

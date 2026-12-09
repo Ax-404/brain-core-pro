@@ -120,7 +120,7 @@ class TestFusionPolicy(unittest.TestCase):
         self.assertTrue((ROOT / path).is_file())
         listed = load_governance_paths()
         self.assertIsInstance(listed, tuple)
-        assert listed is not None
+        self.assertIsNotNone(listed)
         self.assertIn(path, listed)
         for form in (path, "./" + path, path.replace("/", "\\")):
             with self.subTest(form=form.count("/")):
