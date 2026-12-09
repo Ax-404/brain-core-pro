@@ -45,8 +45,10 @@ L'étape `scripts/ci/revue_croisee.py` refuse le même modèle (insensible à la
 
 ## L4 — mesures et paliers (en vigueur)
 
-L0 à L3 restent en vigueur. Le temps Axel par mission et les retours arrière (`revert`, `rollback`, `reopen`) sont mesurés dans `cycle_journal` (payloads JSONB, kinds `axel` / `retour`). Les sollicitations Axel passent par un point d'entrée explicite (`write_axel_solicitation`) : pas d'estimation. Un rapport propose un palier ; il n'écrit jamais `AutonomyLevel` ni `docs/politique-autonomie.yml`. Les seuils vivent dans `docs/seuils-paliers-l4.yml` (liste de gouvernance), marqués `proposes_non_approuves` tant qu'Axel ne les a pas approuvés. Données partielles ou insuffisantes : `palier_propose` = `palier_actuel`. Aucune migration nouvelle : JSONB `0011` suffit. Aucun déploiement.
+L0 à L3 restent en vigueur. Le temps Axel par mission et les retours arrière sont mesurés dans `cycle_journal` (payloads JSONB, kinds `axel` / `retour` ; `start` / `end` et `revert` / `rollback` / `reopen` sont des `decision`, pas des kinds). Les sollicitations Axel passent par un point d'entrée explicite (`write_axel_solicitation`) : pas d'estimation. Un rapport propose un palier ; il n'écrit jamais `AutonomyLevel` ni `docs/politique-autonomie.yml`. Les seuils vivent dans `docs/seuils-paliers-l4.yml` (liste de gouvernance), marqués `proposes_non_approuves` tant qu'Axel ne les a pas approuvés : tant que le statut n'est pas `approuves`, `palier_propose` = `palier_actuel` même avec des données complètes. Données partielles ou insuffisantes : `palier_propose` = `palier_actuel`. Aucune migration nouvelle : JSONB `0011` suffit. Aucun déploiement.
 
 ## Plus tard — harnais et Brainiac
 
 Après L4, un harnais de rejeu déterministe des cycles `cycle_journal` et un petit jeu d'évals pour les règles et prompts encore liés au jugement agent. Toujours sans TLA+, Lean ni Z3.
+
+Cadrage (proposé, non approuvé) : `docs/prd-harnais-evals.md`.
