@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     steps:
       - name: Recuperer le depot
         uses: actions/checkout@v4
@@ -153,7 +153,7 @@ jobs:
   revue-croisee:
     needs: test
     if: github.event_name == 'pull_request' && always()
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     steps:
       - name: Recuperer le depot
         uses: actions/checkout@v4
