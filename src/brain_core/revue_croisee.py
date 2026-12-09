@@ -319,6 +319,27 @@ def _same_model(left: str, right: str) -> bool:
     return left.casefold() == right.casefold()
 
 
+def mapper_resultat_job(resultat: object, *, nom: str = "test") -> tuple[str, str, str]:
+    """Mappe ``needs.<job>.result`` vers ``(nom, statut, conclusion)``.
+
+    ``success`` / ``failure`` / ``cancelled`` / ``skipped`` deviennent un job
+    ``completed`` avec la même conclusion. Tout autre résultat (y compris une
+    valeur non texte) reste ``in_progress`` à conclusion vide : fail-closed.
+    """
+    libelle = nom if isinstance(nom, str) else "test"
+    if not isinstance(resultat, str):
+        return (libelle, "in_progress", "")
+    if resultat == "success":
+        return (libelle, "completed", "success")
+    if resultat == "failure":
+        return (libelle, "completed", "failure")
+    if resultat == "cancelled":
+        return (libelle, "completed", "cancelled")
+    if resultat == "skipped":
+        return (libelle, "completed", "skipped")
+    return (libelle, "in_progress", "")
+
+
 def _canal_env_sans_preuve(args: list[str]) -> bool:
     """Canal ``L3_REVUE_TETE`` sans drapeau ``--tete`` ni preuve explicite."""
     if _has_option(args, "--tete") or "L3_REVUE_TETE" not in os.environ:
