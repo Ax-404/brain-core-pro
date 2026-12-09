@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any
 
 _HEX40 = re.compile(r"^[0-9a-f]{40}$")
 _HEX = re.compile(r"^[0-9a-f]+$")
@@ -68,12 +67,12 @@ class ControleTete:
     sha: str
 
 
-def controler_tete(tete: Any, preuve: Any, connus: Any) -> ControleTete:
+def controler_tete(tete: object, preuve: object, connus: object) -> ControleTete:
     """Contrôle preuve + lien vers la tête, puis issue du job ``test``."""
     index = _index_connus(tete, connus)
-    if index is None or not _preuve_ok(preuve):
+    if index is None or not _preuve_ok(preuve) or type(preuve) is not PreuveCi:
         return _refus("illisible")
-    if tete not in index:
+    if type(tete) is not str or tete not in index:
         return _refus("invente")
     motif, resolu = _resoudre(preuve.sha, index)
     if motif is not None:
@@ -83,14 +82,14 @@ def controler_tete(tete: Any, preuve: Any, connus: Any) -> ControleTete:
     return _jobs_tete(tete, preuve.jobs)
 
 
-def rejouer_tete(declare: Any, tete: Any, connus: Any) -> ControleTete:
+def rejouer_tete(declare: object, tete: object, connus: object) -> ControleTete:
     """Rejoue forme, identité et lien, sans regarder les jobs."""
     if type(declare) is not str:
         return _refus("illisible")
     index = _index_connus(tete, connus)
     if index is None:
         return _refus("illisible")
-    if tete not in index:
+    if type(tete) is not str or tete not in index:
         return _refus("invente")
     motif, resolu = _resoudre(declare, index)
     if motif is not None:
@@ -100,7 +99,7 @@ def rejouer_tete(declare: Any, tete: Any, connus: Any) -> ControleTete:
     return ControleTete(True, "", tete)
 
 
-def rendre(resultat: Any) -> str:
+def rendre(resultat: object) -> str:
     """Rapport texte : succès avec court+long, ou refus sans SHA."""
     if type(resultat) is not ControleTete:
         return "refus illisible\n"
@@ -121,7 +120,7 @@ def _refus(motif: str) -> ControleTete:
     return ControleTete(False, motif, "")
 
 
-def _index_connus(tete: Any, connus: Any) -> dict[str, CommitConnu] | None:
+def _index_connus(tete: object, connus: object) -> dict[str, CommitConnu] | None:
     if type(tete) is not str or not _HEX40.fullmatch(tete):
         return None
     if type(connus) is not tuple:
@@ -147,7 +146,7 @@ def _index_connus(tete: Any, connus: Any) -> dict[str, CommitConnu] | None:
     return index
 
 
-def _preuve_ok(preuve: Any) -> bool:
+def _preuve_ok(preuve: object) -> bool:
     if type(preuve) is not PreuveCi or type(preuve.sha) is not str:
         return False
     if type(preuve.jobs) is not tuple:
