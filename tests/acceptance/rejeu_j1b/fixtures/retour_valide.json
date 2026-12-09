@@ -1,0 +1,13 @@
+[
+  {
+    "kind": "retour",
+    "ts": "2026-12-09T12:05:00Z",
+    "repository": "owner/repo",
+    "decision": "reopen",
+    "reason": "mesure",
+    "event": "j1b-retour-reopen",
+    "issue": 32,
+    "pull": 8,
+    "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  }
+]

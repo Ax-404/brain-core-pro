@@ -1,0 +1,11 @@
+[
+  {
+    "kind": "event",
+    "ts": "2026-12-09T12:00:00Z",
+    "repository": "owner/repo",
+    "decision": "comment",
+    "reason": "forge_event",
+    "event": "j1b-evt-l1",
+    "issue": 31
+  }
+]

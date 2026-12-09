@@ -57,9 +57,9 @@ Cadrage approuvé (2026-12-09) : `docs/prd-harnais-evals.md`. J1a : module + fix
 
 Modèle de fiche story et checklist de lancement de jalon : `docs/modele-fiche-story.md`, `docs/checklist-lancement-jalon.md`.
 
-### Jalon J1b — renforcements rejeu (PROPOSÉ)
+### Jalon J1b — renforcements rejeu (livré / en vigueur)
 
-Fiche : `docs/fiche-story-j1b.md` — **PROPOSÉE**, pas approuvée. Motivée par les trous d’acceptation J1a (kind `event` → `illisible` ; contrats négatifs `retour` / `halt_cause`). Go code seulement après oui Axel.
+Fiche : `docs/fiche-story-j1b.md` — **APPROUVÉE** puis **livrée** (chemin amendé par Axel le 2026-12-09 ; fusion pull request #76 sur `main`). Acceptation sous `tests/acceptance/rejeu_j1b/` : `kind: event` → `illisible` ; contrats négatifs `retour` / `halt_cause` ; `retour` valide déterministe. Ne pas muter `tests/acceptance/rejeu_j1a/`. Module `brain_core.rejeu` inchangé. Fixtures synthétiques ; pas d’appel modèle en CI. Hors scope : Brainiac, CLI, export prod, gouvernance.yml, ruleset, settings.
 
 ### Jalon code (après J1b) — contrôle fiche story par le Brain (J1c)
 
