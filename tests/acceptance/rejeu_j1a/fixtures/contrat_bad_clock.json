@@ -1,0 +1,13 @@
+[
+  {
+    "kind": "issue",
+    "ts": "2026-12-09 10:25:00",
+    "cycle": "cyc-bad-clock",
+    "repository": "owner/repo",
+    "issue": 5,
+    "decision": "launch",
+    "reason": "first_launch",
+    "launches_today": 1,
+    "next_launch_at": null
+  }
+]

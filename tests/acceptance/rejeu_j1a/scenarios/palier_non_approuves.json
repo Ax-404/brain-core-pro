@@ -1,0 +1,7 @@
+{
+  "nom": "palier-non-approuves",
+  "cas": [
+    {"id": "palier", "attendu": "ok"},
+    {"id": "contrat", "attendu": "ok"}
+  ]
+}

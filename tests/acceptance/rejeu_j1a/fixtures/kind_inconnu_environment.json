@@ -1,0 +1,10 @@
+[
+  {
+    "kind": "environment",
+    "ts": "2026-12-09T10:35:00Z",
+    "repository": "owner/repo",
+    "decision": "unchanged",
+    "reason": "unchanged",
+    "environment": "staging"
+  }
+]

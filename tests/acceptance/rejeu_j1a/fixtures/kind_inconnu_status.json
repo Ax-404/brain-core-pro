@@ -1,0 +1,11 @@
+[
+  {
+    "kind": "status",
+    "ts": "2026-12-09T10:30:00Z",
+    "cycle": "cyc-status",
+    "repository": "owner/repo",
+    "decision": "success",
+    "reason": "controles_passes",
+    "context": "brain-pro-ci/verification"
+  }
+]
