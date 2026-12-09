@@ -1,6 +1,6 @@
 # Fiche story — J1b (renforcements rejeu)
 
-**Statut :** APPROUVÉE (2026-12-09). Go code accordé.
+**Statut :** APPROUVÉE (2026-12-09, chemin amendé par Axel le 2026-12-09). Go code accordé.
 
 ## 1. Jalon et PRD
 
@@ -34,15 +34,15 @@ Compléter l’acceptation J1a là où le module couvre déjà le contrat mais l
 
 ## 4. Fichiers / modules
 
-- Chemins ou paquets touchés : `src/brain_core/rejeu.py` (seulement si un trou de contrat apparaît ; sinon fixtures/tests seuls), `tests/test_rejeu.py`, `tests/acceptance/rejeu_j1a/` (ajouts sous `fixtures/` et `scenarios/` + cas d’acceptation).
-- Chemins d’acceptation : `tests/acceptance/rejeu_j1a/` (même mission ; pas de nouveau chemin mission).
+- Chemins ou paquets touchés : `src/brain_core/rejeu.py` (seulement si un trou de contrat apparaît ; sinon fixtures/tests seuls), `tests/test_rejeu.py`, `tests/acceptance/rejeu_j1b/` (fixtures, scénarios et cas d’acceptation).
+- Chemins d’acceptation : `tests/acceptance/rejeu_j1b/` (mission distincte ; ne pas muter `tests/acceptance/rejeu_j1a/`).
 
 ## 5. Hors périmètre
 
 - Brainiac (J3), CLI `brain-rejeu`, export prod, oracles pour `status`/`environment`/`event` au-delà de `illisible`.
 - J1c (contrôle fiche story par le Brain) — lot distinct après J1b.
 - `docs/gouvernance.yml`, ruleset, settings dépôt.
-- Mutation des tests d’acceptation J1a existants (ajout seulement).
+- Mutation des tests d’acceptation J1a existants.
 
 ## 6. Zones interdites (gouvernance)
 
@@ -55,15 +55,15 @@ Ne pas toucher sans PR gouvernance séparée et oui Axel :
 ## 7. Tests attendus
 
 - **Unitaires :** cas `event` / `retour` / `halt_cause` dans `tests/test_rejeu.py` si logique touchée.
-- **Acceptation :** ajouts sous `tests/acceptance/rejeu_j1a/` (écrits avant le code si code nouveau, agent distinct du codeur — L1).
+- **Acceptation :** `tests/acceptance/rejeu_j1b/` (écrits avant le code si code nouveau, agent distinct du codeur — L1).
 - **CI :** aucun appel modèle ; oracles déterministes seulement ; job `test` existant.
 
 ## 8. Preuves
 
-- Commits (SHA courts) : `0a1aef6` (acceptation + docs) ; tête après preuves : à confirmer au push
-- Commandes locales : `pytest tests/acceptance/rejeu_j1a tests/test_rejeu.py` — 22 passed
-- Contrôles locaux (base `77f01b2`) : ruff / mypy / bandit / anti-slop / pytest verts ; verrou L1 **échoue** sur les ajouts sous `tests/acceptance/rejeu_j1a/` (mission déjà déclarée sur `main`) — attendu, à trancher par Axel (exception gouvernance ou fusion)
-- CI job `test` : après push, tête exacte ; verrou L1 non vert tant qu’Axel n’a pas tranché
+- Commits (SHA courts) : à renseigner après push (acceptation `rejeu_j1b` + commits codeur)
+- Commandes locales : `pytest tests/acceptance/rejeu_j1a tests/acceptance/rejeu_j1b tests/test_rejeu.py`
+- Contrôles locaux : ruff / mypy / bandit / anti-slop / pytest ; verrou L1 contre `main` doit passer
+- CI job `test` : après push, tête exacte
 
 ## 9. Clés L3 — corps de la PR
 
