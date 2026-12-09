@@ -1,0 +1,13 @@
+[
+  {
+    "kind": "summary",
+    "ts": "2026-12-09T12:20:00Z",
+    "cycle": "cyc-j1b-halt",
+    "repository": "owner/repo",
+    "seen": 1,
+    "launched": 0,
+    "refused": 0,
+    "waiting": 0,
+    "halt_cause": "NOT_A_CODE"
+  }
+]

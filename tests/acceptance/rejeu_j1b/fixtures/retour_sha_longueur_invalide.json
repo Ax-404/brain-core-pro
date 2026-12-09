@@ -1,0 +1,12 @@
+[
+  {
+    "kind": "retour",
+    "ts": "2026-12-09T12:15:00Z",
+    "repository": "owner/repo",
+    "decision": "rollback",
+    "reason": "mesure",
+    "event": "j1b-retour-sha",
+    "issue": 34,
+    "sha": "abc123"
+  }
+]
