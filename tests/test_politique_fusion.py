@@ -13,6 +13,7 @@ from brain_core.autonomy import (
     evaluate_merge_guard,
     parse_policy,
 )
+from brain_core.gouvernance_liste import load_governance_paths, path_is_governance
 from brain_core.politique_fusion import (
     ACTOR,
     SWITCH_NAME,
@@ -28,6 +29,7 @@ from brain_core.politique_fusion import (
 
 
 ROOT = Path(__file__).resolve().parents[1]
+_SHA = "a" * 40
 
 
 def _observations(**overrides: object) -> FusionObservations:
@@ -38,6 +40,8 @@ def _observations(**overrides: object) -> FusionObservations:
         "posted_by_expected_app": True,
         "up_to_date": True,
         "verdict": "PRÊT",
+        "head_sha": _SHA,
+        "observed_sha": _SHA,
     }
     values.update(overrides)
     return FusionObservations(**values)  # type: ignore[arg-type]
@@ -106,9 +110,25 @@ class TestFusionPolicy(unittest.TestCase):
         self.assertIs(policy.level_for("deploy"), AutonomyLevel.A0)
         self.assertIs(policy.merges, False)
         self.assertIn("switch_absent", policy.automation_reasons)
+        self.assertIn("sha_mismatch", policy.automation_reasons)
         self.assertIn("ci_red", policy.automation_reasons)
         self.assertIn("verdict_absent", policy.automation_reasons)
         self.assertIn("branch_behind", policy.automation_reasons)
+
+    def test_eligibilite_gouvernance_est_listee(self) -> None:
+        path = "src/brain_core/eligibilite_gouvernance.py"
+        self.assertTrue((ROOT / path).is_file())
+        listed = load_governance_paths()
+        self.assertIsInstance(listed, tuple)
+        self.assertIsNotNone(listed)
+        self.assertIn(path, listed)
+        for form in (path, "./" + path, path.replace("/", "\\")):
+            with self.subTest(form=form.count("/")):
+                self.assertIs(path_is_governance(form, listed), True)
+                self.assertIs(path_is_governance(form), True)
+        decision = evaluate_fusion_policy(_request(paths=(path,)))
+        self.assertIn("governance_touched", decision.reasons)
+        self.assertIs(decision.merges, False)
 
     def test_governance_file_refuses(self) -> None:
         paths = (

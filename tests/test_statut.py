@@ -164,16 +164,44 @@ def _pull(number: int, sha: str, *, head: str, merged: bool = False) -> AgentPul
     return AgentPull(number=number, sha=sha, head=head, merged=merged)
 
 
+_PR_OK = (ForeignCheck("test", "success"), ForeignCheck("revue-croisee", "success"))
+_PR_PENDING = (ForeignCheck("test", "pending"), ForeignCheck("revue-croisee", "success"))
+
+
+def _gh_runs(test: str, revue: str = "success") -> dict[str, object]:
+    done = "completed"
+    return {
+        "check_runs": [
+            {"name": "test", "status": done, "conclusion": test},
+            {"name": "revue-croisee", "status": done, "conclusion": revue},
+        ]
+    }
+
+
 def _lines(captured: object) -> list[dict[str, object]]:
     output = getattr(captured, "output")
     return [json.loads(line[line.index("{") :]) for line in output]
 
 
 class TestStatusDecisions(unittest.TestCase):
+    def test_duplicate_foreign_check_name_is_fail_closed(self) -> None:
+        port = _Port()
+        port.pulls = (_pull(7, SHA_A, head="mission/2"),)
+        port.checks = {
+            SHA_A: (
+                ForeignCheck("test", "failure"),
+                ForeignCheck("test", "success"),
+                ForeignCheck("revue-croisee", "success"),
+            )
+        }
+        decisions = publish(port)
+        self.assertEqual([(item.decision, item.reason) for item in decisions], [("echec", "failure")])
+        self.assertEqual(port.puts, [(SHA_A, "failure")])
+
     def test_success_is_idempotent_until_a_new_push(self) -> None:
         port = _Port()
         port.pulls = (_pull(7, SHA_A, head="mission/2"),)
-        port.checks = {SHA_A: (ForeignCheck("test", "success"),), SHA_B: (ForeignCheck("test", "success"),)}
+        port.checks = {SHA_A: _PR_OK, SHA_B: _PR_OK}
         first = publish(port)
         self.assertEqual([(item.decision, item.reason) for item in first], [("pose", "success")])
         self.assertEqual(port.puts, [(SHA_A, "success")])
@@ -197,7 +225,7 @@ class TestStatusDecisions(unittest.TestCase):
         port.puts.clear()
         port.statuses.clear()
         port.answers = ["permission"]
-        port.checks = {SHA_A: (ForeignCheck("test", "success"),)}
+        port.checks = {SHA_A: _PR_OK}
         refused = publish(port)
         self.assertEqual((refused[0].decision, refused[0].reason), ("refus", "permission"))
         self.assertEqual(len(port.puts), 1)
@@ -213,7 +241,7 @@ class TestStatusDecisions(unittest.TestCase):
         self.assertEqual((exhausted[0].decision, exhausted[0].reason), ("echec", "retry"))
         self.assertEqual(len(port.puts), 3)
         self.assertNotIn(SHA_A, port.statuses)
-        port.checks = {SHA_A: (ForeignCheck("test", "pending"),)}
+        port.checks = {SHA_A: _PR_PENDING}
         waiting = publish(port)
         self.assertEqual((waiting[0].decision, waiting[0].reason), ("attente", "pending"))
         text = repr(waiting)
@@ -224,7 +252,7 @@ class TestStatusDecisions(unittest.TestCase):
     def test_a_merged_unverified_head_is_not_posted_and_closes_the_loop(self) -> None:
         port = _Port()
         port.pulls = (_pull(9, SHA_A, head="mission/2", merged=True), _pull(3, SHA_B, head="main"))
-        port.checks = {SHA_A: (ForeignCheck("test", "pending"),)}
+        port.checks = {SHA_A: _PR_PENDING}
         decisions = publish(port)
         self.assertEqual([(item.pull, item.decision) for item in decisions], [(9, "attente")])
         self.assertEqual(port.puts, [])
@@ -318,7 +346,7 @@ class TestMainHead(unittest.TestCase):
         port = _Main()
         port.heads = [SHA_B]
         port.pulls = (_pull(7, SHA_A, head="mission/2"),)
-        port.checks = {SHA_A: (ForeignCheck("test", "success"),)}
+        port.checks = {SHA_A: _PR_OK}
         decisions = publish(port)
         self.assertEqual([(item.sha, item.reason) for item in decisions], [(SHA_A, "success")])
         self.assertEqual(port.puts, [(SHA_A, "success")])
@@ -365,7 +393,7 @@ class TestGitHubClient(unittest.TestCase):
                         "head": {"ref": "main", "sha": SHA_B},
                     },
                 ],
-                {"check_runs": [{"name": "test", "status": "completed", "conclusion": "success"}]},
+                _gh_runs("success"),
                 [],
                 {"status": 500, "body": TOKEN},
                 {"status": 500, "body": TOKEN},
@@ -386,7 +414,7 @@ class TestGitHubClient(unittest.TestCase):
         self.assertNotIn(URL, repr(posts))
         transport.answers = [
             [{"number": 8, "merged": False, "head": {"ref": "mission/2", "sha": sha}}],
-            {"check_runs": [{"name": "test", "status": "completed", "conclusion": "failure"}]},
+            _gh_runs("failure", "success"),
             [],
             {"status": 403, "body": TOKEN},
         ]
@@ -398,11 +426,11 @@ class TestGitHubClient(unittest.TestCase):
         transport = _Transport(
             [
                 [{"number": 8, "merged_at": None, "head": {"ref": "cursor/demande", "sha": SHA_A}}],
-                {"check_runs": [{"name": "test", "status": "completed", "conclusion": "success"}]},
+                _gh_runs("success"),
                 [],
                 {"state": "success", "context": CONTEXT},
                 [{"number": 8, "merged_at": None, "head": {"ref": "cursor/demande", "sha": SHA_B}}],
-                {"check_runs": [{"name": "test", "status": "completed", "conclusion": "success"}]},
+                _gh_runs("success"),
                 [],
                 {"state": "success", "context": CONTEXT},
             ]
@@ -423,7 +451,7 @@ class TestLoopClosure(unittest.TestCase):
         self.assertIs(opened.ticks[0].phase.value, "authorization")
         merged = _Forge([[_issue(2, (MISSION_GO_LABEL,))], [_issue(1, (STOP_LABEL,))]])
         merged.pulls = (_pull(9, SHA_A, head="mission/2", merged=True),)
-        merged.checks = {SHA_A: (ForeignCheck("test", "pending"),)}
+        merged.checks = {SHA_A: _PR_PENDING}
         with self.assertLogs("brain_core.cycle_journal", level="INFO") as captured:
             result = self._run(merged)
         self.assertIsNone(result.ticks[0].phase)
@@ -442,7 +470,7 @@ class TestLoopClosure(unittest.TestCase):
     def test_a_verified_pull_is_not_relaunched(self) -> None:
         forge = _Forge([[_issue(2, (MISSION_GO_LABEL,))], [_issue(1, (STOP_LABEL,))]])
         forge.pulls = (_pull(9, SHA_A, head="mission/2"),)
-        forge.checks = {SHA_A: (ForeignCheck("test", "success"),)}
+        forge.checks = {SHA_A: _PR_OK}
         forge.statuses = {SHA_A: "success"}
         result = self._run(forge)
         self.assertIsNone(result.ticks[0].phase)

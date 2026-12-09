@@ -84,7 +84,7 @@ def publish_main(forge: object) -> tuple[StatusDecision, ...]:
         _warn("unavailable")
         return (_tip("", "echec", "unavailable"),)
     try:
-        verdict = _verdict(_checks(forge, sha))
+        verdict = _verdict_main(_checks(forge, sha))
     except ForgeError:
         _warn("unavailable")
         return (_tip(sha, "echec", "unavailable"),)
@@ -156,12 +156,45 @@ def _remember(forge: object, pull: AgentPull, closed: dict[int, str]) -> None:
 def _one(forge: object, pull: AgentPull) -> StatusDecision:
     issue = issue_of(pull.head)
     try:
-        verdict = _verdict(_checks(forge, pull.sha))
+        checks = _checks(forge, pull.sha)
+        if pull.number > 0:
+            verdict = _verdict_pull(checks)
+        else:
+            verdict = _verdict(checks)
     except ForgeError:
         return _decision(pull, issue, "echec", "unavailable")
     if verdict == "pending":
         return _decision(pull, issue, "attente", "pending")
     return _post(forge, pull, issue, verdict)
+
+
+def _verdict_pull(checks: Sequence[ForeignCheck]) -> str:
+    return _verdict_named(checks, ("test", "revue-croisee"))
+
+
+def _verdict_main(checks: Sequence[ForeignCheck]) -> str:
+    return _verdict_named(checks, ("test",))
+
+
+def _verdict_named(checks: Sequence[ForeignCheck], required: tuple[str, ...]) -> str:
+    if not required:
+        return "failure"
+    par_nom: dict[str, list[str]] = {}
+    for item in checks:
+        par_nom.setdefault(item.name, []).append(item.conclusion)
+    pending = False
+    for name in required:
+        conclusions = par_nom.get(name)
+        if not conclusions:
+            return "failure"
+        for conclusion in conclusions:
+            if conclusion == "pending":
+                pending = True
+            elif conclusion != "success":
+                return "failure"
+    if pending:
+        return "pending"
+    return "success"
 
 
 def _post(forge: object, pull: AgentPull, issue: int | None, verdict: str) -> StatusDecision:
@@ -252,6 +285,8 @@ def sha_ok(value: str) -> bool:
 def conclusion_of(status: object, conclusion: object) -> str:
     """Traduit un contrôle étranger en success, failure ou pending."""
     if status != "completed":
+        return "pending"
+    if conclusion in {"skipped", "unknown"}:
         return "pending"
     if conclusion == "success":
         return "success"
