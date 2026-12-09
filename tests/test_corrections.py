@@ -325,7 +325,13 @@ class TestCeiling(unittest.TestCase):
         issue = ForgeIssue(
             4,
             "Titre",
-            "### OBJECTIF\ndonnée\n### FINI QUAND\ntermine\n### JAMAIS\nrien",
+            (
+                "### OBJECTIF\ndonnée\n### FINI QUAND\ntermine\n### JAMAIS\nrien\n"
+                "### CRITÈRES D'ACCEPTATION\nun critère\n"
+                "### FICHIERS CONCERNÉS\npaquet/exemple.py\n"
+                "### HORS PÉRIMÈTRE\nhors de ce lot\n"
+                "### TESTS ATTENDUS\npytest du lot"
+            ),
             DEFAULT_AUTHORIZED_AUTHOR,
             labels=(MISSION_GO_LABEL,),
         )

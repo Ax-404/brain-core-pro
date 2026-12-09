@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
-from brain_core.harnais.brief import agent_text, read_brief
+from brain_core.harnais.brief import ControleFiche, agent_text, controler_fiche, read_brief
 from brain_core.contracts import DEFAULT_AUTHORIZED_AUTHOR, MISSION_GO_LABEL
 from brain_core.cycle_journal import write_cycle
 from brain_core.forge.ports import ForgeIssue
@@ -20,12 +22,36 @@ WHEN = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
 TITLE = "TITRE-NE-DOIT-PAS-FUIR"
 SECRET = "corps-secret"  # nosec B105 # valeur factice
 HOST = "https://example.invalid/secret"
-READY = "### OBJECTIF\nfaire\n### FINI QUAND\ntermine\n### JAMAIS\nrien"
+_STORY = (
+    "### CRITÈRES D'ACCEPTATION\nun critère\n"
+    "### FICHIERS CONCERNÉS\npaquet/exemple.py\n"
+    "### HORS PÉRIMÈTRE\nhors de ce lot\n"
+    "### TESTS ATTENDUS\npytest du lot"
+)
+READY = "### OBJECTIF\nfaire\n### FINI QUAND\ntermine\n### JAMAIS\nrien\n" + _STORY
+_TITLES = (
+    "### OBJECTIF",
+    "### FINI QUAND",
+    "### JAMAIS",
+    "### CRITÈRES D'ACCEPTATION",
+    "### FICHIERS CONCERNÉS",
+    "### HORS PÉRIMÈTRE",
+    "### TESTS ATTENDUS",
+)
+_TEXTS = (
+    "faire",
+    "termine",
+    "rien",
+    "un critère",
+    "paquet/exemple.py",
+    "hors de ce lot",
+    "pytest du lot",
+)
 
 
 def _body(*titles: str, texts: tuple[str, ...] | None = None) -> str:
     chunks: list[str] = []
-    values = ("faire", "termine", "rien") if texts is None else texts
+    values = _TEXTS if texts is None else texts
     for index, title in enumerate(titles):
         chunks.append(title)
         if index < len(values):
@@ -35,26 +61,35 @@ def _body(*titles: str, texts: tuple[str, ...] | None = None) -> str:
 
 class TestReadBrief(unittest.TestCase):
     def test_a_complete_brief_keeps_the_three_texts(self) -> None:
-        body = "avant\n### OBJECTIF\n  faire  \n\n### FINI QUAND\ntermine\n### JAMAIS\nrien\napres"
+        body = (
+            "avant\n### OBJECTIF\n  faire  \n\n### FINI QUAND\ntermine\n"
+            "### JAMAIS\nrien\napres\n"
+            f"{_STORY}"
+        )
         self.assertEqual(read_brief(body), ("faire", "termine", "rien\napres"))
 
     def test_each_missing_title_is_incomplete(self) -> None:
-        titles = ("### OBJECTIF", "### FINI QUAND", "### JAMAIS")
-        for skipped in range(3):
-            kept = tuple(title for index, title in enumerate(titles) if index != skipped)
+        for skipped in range(len(_TITLES)):
+            kept = tuple(title for index, title in enumerate(_TITLES) if index != skipped)
             with self.subTest(skipped=skipped):
                 self.assertIsNone(read_brief(_body(*kept)))
 
     def test_an_empty_field_a_wrong_case_a_duplicate_and_no_body_are_incomplete(self) -> None:
+        empty_objectif = list(_TEXTS)
+        empty_objectif[0] = ""
+        blank_fini = list(_TEXTS)
+        blank_fini[1] = "  "
+        empty_jamais = list(_TEXTS)
+        empty_jamais[2] = ""
         cases = (
-            _body("### OBJECTIF", "### FINI QUAND", "### JAMAIS", texts=("", "termine", "rien")),
-            _body("### OBJECTIF", "### FINI QUAND", "### JAMAIS", texts=("faire", "  ", "rien")),
-            _body("### OBJECTIF", "### FINI QUAND", "### JAMAIS", texts=("faire", "termine", "")),
-            _body("### objectif", "### FINI QUAND", "### JAMAIS"),
-            _body("### OBJECTIF", "### Fini quand", "### JAMAIS"),
-            _body("### OBJECTIF ", "### FINI QUAND", "### JAMAIS"),
-            _body("### JAMAIS", "### OBJECTIF", "### FINI QUAND"),
-            _body("### OBJECTIF", "### OBJECTIF", "### FINI QUAND", "### JAMAIS"),
+            _body(*_TITLES, texts=tuple(empty_objectif)),
+            _body(*_TITLES, texts=tuple(blank_fini)),
+            _body(*_TITLES, texts=tuple(empty_jamais)),
+            _body("### objectif", *_TITLES[1:]),
+            _body(_TITLES[0], "### Fini quand", *_TITLES[2:]),
+            _body("### OBJECTIF ", *_TITLES[1:]),
+            _body(_TITLES[2], _TITLES[0], _TITLES[1], *_TITLES[3:]),
+            _body(_TITLES[0], _TITLES[0], *_TITLES[1:]),
             "",
             "   ",
         )
@@ -73,6 +108,71 @@ class TestReadBrief(unittest.TestCase):
         self.assertIn("### FINI QUAND\ntermine\n", text)
         self.assertIn("### JAMAIS\nrien", text)
         self.assertNotIn(TITLE, text)
+
+
+class TestControlerFiche(unittest.TestCase):
+    def test_nominal_and_replay(self) -> None:
+        first = controler_fiche(READY)
+        second = controler_fiche(READY)
+        self.assertIsInstance(first, ControleFiche)
+        self.assertEqual((first.accepte, first.motif, first.champ), (True, "", ""))
+        self.assertEqual((first.accepte, first.motif, first.champ), (second.accepte, second.motif, second.champ))
+
+    def test_missing_story_field_names_the_gap(self) -> None:
+        body = "### OBJECTIF\nfaire\n### FINI QUAND\ntermine\n### JAMAIS\nrien\n"
+        result = controler_fiche(body)
+        self.assertEqual(
+            (result.accepte, result.motif, result.champ),
+            (False, "brief_incomplet", "critères d'acceptation"),
+        )
+        self.assertIsNone(read_brief(body))
+
+    def test_typographic_titles_pass(self) -> None:
+        body = (
+            "### OBJECTIF\nfaire\n### FINI QUAND\ntermine\n### JAMAIS\nrien\n"
+            "### \u201cCRIT\u00c8RES D\u2019ACCEPTATION\u201d\nun critère\n"
+            "### \u2018FICHIERS CONCERN\u00c9S\u2019\npaquet/exemple.py\n"
+            "### \u201cHORS P\u00c9RIM\u00c8TRE\u201d\nhors de ce lot\n"
+            "### \u201cTESTS ATTENDUS\u201d\npytest du lot"
+        )
+        result = controler_fiche(body)
+        self.assertEqual((result.accepte, result.motif, result.champ), (True, "", ""))
+        self.assertEqual(read_brief(body), ("faire", "termine", "rien"))
+
+    def test_guillemets_are_not_normalized(self) -> None:
+        body = (
+            "### OBJECTIF\nfaire\n### FINI QUAND\ntermine\n### JAMAIS\nrien\n"
+            "### \u00abCRIT\u00c8RES D'ACCEPTATION\u00bb\nun critère\n"
+            "### FICHIERS CONCERN\u00c9S\npaquet/exemple.py\n"
+            "### HORS P\u00c9RIM\u00c8TRE\nhors de ce lot\n"
+            "### TESTS ATTENDUS\npytest du lot"
+        )
+        result = controler_fiche(body)
+        self.assertEqual(
+            (result.accepte, result.motif, result.champ),
+            (False, "brief_incomplet", "critères d'acceptation"),
+        )
+
+    def test_absent_and_unreadable_paths(self) -> None:
+        missing = Path(tempfile.gettempdir()) / "j1c-fiche-absente-unit.md"
+        self.assertFalse(missing.exists())
+        absent = controler_fiche(missing)
+        self.assertEqual((absent.accepte, absent.motif, absent.champ), (False, "fiche_absente", ""))
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            unreadable = controler_fiche(directory)
+            self.assertEqual(
+                (unreadable.accepte, unreadable.motif, unreadable.champ),
+                (False, "fiche_illisible", ""),
+            )
+        with tempfile.NamedTemporaryFile(suffix=".bin", delete=False) as handle:
+            handle.write(b"\xff\xfe")
+            path = Path(handle.name)
+        try:
+            broken = controler_fiche(path)
+            self.assertEqual((broken.accepte, broken.motif, broken.champ), (False, "fiche_illisible", ""))
+        finally:
+            path.unlink(missing_ok=True)
 
 
 class TestRefusal(unittest.TestCase):

@@ -32,7 +32,18 @@ REPO = "exemple/projet"
 WHEN = datetime(2026, 1, 1, tzinfo=timezone.utc)
 TITLE = "TITRE-NE-DOIT-PAS-FUIR"
 URL = "https://example.invalid/secret-chemin"
-BODY = "### OBJECTIF\nvoir " + URL + " jeton-factice\n### FINI QUAND\ntermine\n### JAMAIS\nrien"
+_FICHE = (
+    "### CRITÈRES D'ACCEPTATION\nun critère\n"
+    "### FICHIERS CONCERNÉS\npaquet/exemple.py\n"
+    "### HORS PÉRIMÈTRE\nhors de ce lot\n"
+    "### TESTS ATTENDUS\npytest du lot"
+)
+BODY = (
+    "### OBJECTIF\nvoir "
+    + URL
+    + " jeton-factice\n### FINI QUAND\ntermine\n### JAMAIS\nrien\n"
+    + _FICHE
+)
 
 
 class _Clock:
