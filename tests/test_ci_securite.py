@@ -135,6 +135,7 @@ class TestBlockingWorkflow(unittest.TestCase):
         self.assertIn("\n        run: python scripts/ci/audit_dependances.py\n", text)
         self.assertIn("\n        run: bandit -r src scripts tests -q\n", text)
         self.assertIn("\n        run: python scripts/ci/scan_secrets.py --historique\n", text)
+        self.assertIn("\n        run: python scripts/ci/fuites_infra.py\n", text)
         self.assertIn("\n        run: python scripts/ci/import_linter_check.py\n", text)
         self.assertIn("\n        run: python scripts/ci/vulture_check.py\n", text)
         self.assertIn("\n        run: python scripts/ci/mutmut_decision.py\n", text)
