@@ -14,6 +14,8 @@ Remplir une fiche par lot. Garder court. Citer le PRD, ne pas le recopier.
 
 Une ou deux phrases. Ce que ce lot livre, rien d’autre.
 
+Les libellés « livré » et « en vigueur » ne sont posés qu’à la **fusion Axel**, jamais à l’initiative du codeur.
+
 ## 3. Critères d’acceptation (vérifiables)
 
 **Nominaux**
@@ -29,7 +31,7 @@ Une ou deux phrases. Ce que ce lot livre, rien d’autre.
 ## 4. Fichiers / modules
 
 - Chemins ou paquets touchés : …
-- Chemins d’acceptation : `tests/acceptance/<mission>/`
+- Chemins d’acceptation : `tests/acceptance/<mission>/` — **nouveau** dossier mission, absent de la base ; jamais d’ajout sous une mission déjà présente sur `main` (verrou L1)
 
 ## 5. Hors périmètre
 
@@ -47,7 +49,7 @@ Ne pas toucher sans PR gouvernance séparée et oui Axel :
 ## 7. Tests attendus
 
 - **Unitaires :** …
-- **Acceptation :** `tests/acceptance/<mission>/` (écrits avant le code, agent distinct du codeur — L1)
+- **Acceptation :** `tests/acceptance/<mission>/` (écrits avant le code, agent distinct du codeur — L1 ; dossier **nouveau**, pas un ajout sous une mission déjà sur la base)
 - **CI :** aucun appel modèle ; oracles déterministes seulement
 
 ## 8. Preuves
@@ -67,3 +69,4 @@ revue: presente
 ```
 
 Même modèle, champ manquant ou falsifié, revue absente → refus CI (`scripts/ci/revue_croisee.py`).
+Cible S6 (perso) : NFKC des clés, refus des clés répétées divergentes, `pull_request` y compris `edited`, preuve liée au SHA de tête.
