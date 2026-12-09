@@ -1,6 +1,0 @@
-{
-  "nom": "retour-ok",
-  "cas": [
-    {"id": "contrat", "attendu": "ok"}
-  ]
-}

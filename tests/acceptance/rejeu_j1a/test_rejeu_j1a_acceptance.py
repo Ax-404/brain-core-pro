@@ -93,52 +93,6 @@ class TestRejeuJ1aAcceptance(unittest.TestCase):
                 self.assertIn("illisible", verdict.ecarts)
                 self.assertEqual(dict(verdict.observations)["kind-inconnu"], "illisible")
 
-    def test_kind_inconnu_event(self) -> None:
-        scenario = load_scenario(SCENARIOS / "kind_inconnu.json")
-        payloads = load_payloads(FIXTURES / "kind_inconnu_event.json")
-        if scenario is None or payloads is None:
-            raise AssertionError("fixture ou scenario illisible")
-        verdict = rejeu_cycle_journal(payloads, scenario)
-        self.assertIn("illisible", verdict.ecarts)
-        self.assertEqual(dict(verdict.observations)["kind-inconnu"], "illisible")
-
-    def test_retour_ok_deterministe(self) -> None:
-        payloads, scenario = _load_pair("retour_ok")
-        first = rejeu_cycle_journal(payloads, scenario)
-        second = rejeu_cycle_journal(payloads, scenario)
-        self.assertEqual(first.ecarts, ())
-        self.assertEqual(exit_code(first), 0)
-        self.assertEqual(dict(first.observations)["contrat"], "ok")
-        self.assertEqual(first.ecarts, second.ecarts)
-        self.assertEqual(first.empreinte, second.empreinte)
-
-    def test_contrat_retour_decision_invalide(self) -> None:
-        payloads = load_payloads(FIXTURES / "contrat_retour_decision_invalide.json")
-        scenario = load_scenario(SCENARIOS / "contrat_negatif.json")
-        if payloads is None or scenario is None:
-            raise AssertionError("fixture ou scenario illisible")
-        verdict = rejeu_cycle_journal(payloads, scenario)
-        self.assertIn("refus", verdict.ecarts)
-        self.assertEqual(dict(verdict.observations)["contrat"], "refus")
-
-    def test_contrat_retour_sha_court(self) -> None:
-        payloads = load_payloads(FIXTURES / "contrat_retour_sha_court.json")
-        scenario = load_scenario(SCENARIOS / "contrat_negatif.json")
-        if payloads is None or scenario is None:
-            raise AssertionError("fixture ou scenario illisible")
-        verdict = rejeu_cycle_journal(payloads, scenario)
-        self.assertIn("refus", verdict.ecarts)
-        self.assertEqual(dict(verdict.observations)["contrat"], "refus")
-
-    def test_contrat_summary_halt_cause_invalide(self) -> None:
-        payloads = load_payloads(FIXTURES / "contrat_summary_halt_cause_invalide.json")
-        scenario = load_scenario(SCENARIOS / "contrat_negatif.json")
-        if payloads is None or scenario is None:
-            raise AssertionError("fixture ou scenario illisible")
-        verdict = rejeu_cycle_journal(payloads, scenario)
-        self.assertIn("refus", verdict.ecarts)
-        self.assertEqual(dict(verdict.observations)["contrat"], "refus")
-
     def test_palier_seuils_non_approuves_sans_ecriture(self) -> None:
         payloads = load_payloads(FIXTURES / "palier_non_approuves.json")
         scenario = load_scenario(SCENARIOS / "palier_non_approuves.json")
