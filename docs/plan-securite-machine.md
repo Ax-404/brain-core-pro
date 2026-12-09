@@ -50,3 +50,5 @@ L0 à L3 restent en vigueur. Le temps Axel par mission et les retours arrière (
 ## Plus tard — harnais et Brainiac
 
 Après L4, un harnais de rejeu déterministe des cycles `cycle_journal` et un petit jeu d'évals pour les règles et prompts encore liés au jugement agent. Toujours sans TLA+, Lean ni Z3.
+
+Cadrage (proposé, non approuvé) : `docs/prd-harnais-evals.md`.
