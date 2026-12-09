@@ -328,3 +328,138 @@ def write_events(
         if len(sha) == 40 and all(char in "0123456789abcdef" for char in sha):
             payload["sha"] = sha
         _emit(payload)
+
+
+_AXEL_PHASE = frozenset({"start", "end"})
+_RETOUR_KIND = frozenset({"revert", "rollback", "reopen"})
+
+
+def write_axel_solicitation(
+    *,
+    phase: str,
+    event_id: str,
+    repository: str,
+    read_at: datetime,
+    issue: int = 0,
+    mission: str = "",
+    connection: object | None = None,
+) -> Mapping[str, object] | None:
+    """Point d'entrée explicite : début/fin de sollicitation Axel.
+
+    Pas d'estimation. L'appelant trace une sollicitation réelle. ``read_at``
+    est injecté (horloge de test ou horodatage source).
+    """
+    if phase not in _AXEL_PHASE or _EVENT_ID.fullmatch(event_id) is None:
+        return None
+    payload: dict[str, object] = {
+        "kind": "axel",
+        "ts": _stamp(read_at),
+        "repository": _repository(repository),
+        "decision": phase,
+        "reason": "solicitation",
+        "event": event_id,
+    }
+    if type(issue) is int and issue > 0:
+        payload["issue"] = issue
+    if (
+        isinstance(mission, str)
+        and mission.strip()
+        and "://" not in mission
+        and "@" not in mission
+        and " " not in mission
+    ):
+        payload["mission"] = mission.strip()
+    if "issue" not in payload and "mission" not in payload:
+        return None
+    _emit(payload)
+    target = _persistable(connection)
+    if target is not None:
+        store_payload(target, payload)
+    return payload
+
+
+def write_retour_arriere(
+    *,
+    kind: str,
+    event_id: str,
+    repository: str,
+    read_at: datetime,
+    issue: int = 0,
+    mission: str = "",
+    pull: int = 0,
+    sha: str = "",
+    connection: object | None = None,
+) -> Mapping[str, object] | None:
+    """Enregistre un revert, rollback ou reopen de mission (mesure L4)."""
+    if kind not in _RETOUR_KIND or _EVENT_ID.fullmatch(event_id) is None:
+        return None
+    payload: dict[str, object] = {
+        "kind": "retour",
+        "ts": _stamp(read_at),
+        "repository": _repository(repository),
+        "decision": kind,
+        "reason": "mesure",
+        "event": event_id,
+    }
+    if type(issue) is int and issue > 0:
+        payload["issue"] = issue
+    if (
+        isinstance(mission, str)
+        and mission.strip()
+        and "://" not in mission
+        and "@" not in mission
+        and " " not in mission
+    ):
+        payload["mission"] = mission.strip()
+    if type(pull) is int and pull > 0:
+        payload["pull"] = pull
+    if len(sha) == 40 and all(char in "0123456789abcdef" for char in sha):
+        payload["sha"] = sha
+    if "issue" not in payload and "mission" not in payload:
+        return None
+    _emit(payload)
+    target = _persistable(connection)
+    if target is not None:
+        store_payload(target, payload)
+    return payload
+
+
+def store_payload(connection: object, payload: Mapping[str, object]) -> None:
+    """Insère un payload JSONB si la table existe. Pas de CREATE (JSONB 0011)."""
+    try:
+        if not _table(connection, "cycle_journal"):
+            return
+        from brain_core.persistence.connection import transaction
+
+        with transaction(connection):  # type: ignore[arg-type]
+            cursor = connection.cursor()  # type: ignore[attr-defined]
+            try:
+                cursor.execute(
+                    "INSERT INTO cycle_journal (payload) VALUES (%s::jsonb)",
+                    (json.dumps(payload, ensure_ascii=True, sort_keys=True),),
+                )
+            finally:
+                cursor.close()
+    except Exception:
+        _rollback(connection)
+
+
+def read_payloads(connection: object) -> tuple[Mapping[str, object], ...]:
+    """Tous les payloads ``cycle_journal`` par ``id``. Aucune écriture."""
+    if not _table(connection, "cycle_journal"):
+        return ()
+    cursor = connection.cursor()  # type: ignore[attr-defined]
+    try:
+        cursor.execute("SELECT payload FROM cycle_journal ORDER BY id ASC")
+        rows = cursor.fetchall()
+    finally:
+        cursor.close()
+    _rollback(connection)
+    found: list[Mapping[str, object]] = []
+    for row in rows:
+        if not isinstance(row, tuple) or not row:
+            continue
+        payload = _payload(row[0])
+        if payload is not None:
+            found.append(payload)
+    return tuple(found)

@@ -6,6 +6,7 @@ chemins:
   - docs/gouvernance.yml
   - docs/glossaire.md
   - docs/plan-securite-machine.md
+  - docs/seuils-paliers-l4.yml
   - docs/zones-diff.yml
   - src/brain_core/diff_control.py
   - src/brain_core/revue_croisee.py
