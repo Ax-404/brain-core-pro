@@ -7,6 +7,22 @@ import unittest
 from brain_core.fuites_infra import ControleFuites, Marque, controler_diff, rendre
 
 
+def _hote() -> str:
+    return "poste" + "." + "lab" + "." + "test"
+
+
+def _ipv4() -> str:
+    return "10" + "." + "8" + "." + "8" + "." + "8"
+
+
+def _cgnat() -> str:
+    return "100" + "." + "64" + "." + "0" + "." + "1"
+
+
+def _machine() -> str:
+    return "poste" + "-" + "01"
+
+
 def _diff(path: str, line: str) -> str:
     return (
         f"diff --git a/{path} b/{path}\n"
@@ -24,7 +40,9 @@ class TestFuitesInfra(unittest.TestCase):
         self.assertEqual(rendre(result), "")
 
     def test_hote_et_adresse(self) -> None:
-        text = _diff("note.md", "poste.lab.test 10.8.8.8")
+        host = _hote()
+        ip = _ipv4()
+        text = _diff("note.md", host + " " + ip)
         result = controler_diff(text)
         self.assertEqual(
             [(item.motif, item.chemin, item.ligne) for item in result.marques],
@@ -32,30 +50,39 @@ class TestFuitesInfra(unittest.TestCase):
         )
         self.assertEqual(result.motif, "adresse")
         self.assertEqual(rendre(result), "adresse note.md:5\nhote note.md:5\n")
+        self.assertNotIn(host, rendre(result))
+        self.assertNotIn(ip, rendre(result))
 
     def test_placeholders(self) -> None:
         text = _diff("note.md", "192.0.2.1 example.invalid owner/repo")
         self.assertTrue(controler_diff(text).accepte)
 
     def test_tailnet_cgnat(self) -> None:
-        result = controler_diff(_diff("note.md", "100.64.0.1"))
+        value = _cgnat()
+        result = controler_diff(_diff("note.md", value))
         self.assertEqual(result.marques[0].motif, "tailnet")
+        self.assertNotIn(value, rendre(result))
 
     def test_machine(self) -> None:
-        result = controler_diff(_diff("note.md", "poste-01"))
+        value = _machine()
+        result = controler_diff(_diff("note.md", value))
         self.assertEqual(result.marques[0].motif, "machine")
+        self.assertNotIn(value, rendre(result))
 
     def test_chemin_masque(self) -> None:
-        result = controler_diff(_diff("10.8.8.8", "rien"))
+        ip = _ipv4()
+        result = controler_diff(_diff(ip, "rien"))
         self.assertEqual(result.marques, (Marque("chemin", 1, "adresse"),))
+        self.assertNotIn(ip, result.marques[0].chemin)
 
     def test_octets_section(self) -> None:
+        host = _hote()
         brut = (
             b"diff --git a/note.md b/note.md\n"
             b"--- a/note.md\n"
             b"+++ b/note.md\n"
             b"@@ -0,0 +1 @@\n"
-            b"+\xffposte.lab.test\n"
+            b"+\xff" + host.encode("ascii") + b"\n"
         )
         result = controler_diff(brut)
         motifs = [item.motif for item in result.marques]

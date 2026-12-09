@@ -94,7 +94,7 @@ Ordre imposé : S1 → S2 → S3 → S4 → S5 → S6. Chaque jalon = **une PR d
 - [x] Aucune écriture hors rapport ; pas d’appel réseau ; pas de fuite dans les logs de contrôle. *(implémenté sur branche ; en vigueur à la fusion Axel)*
 - [x] Entrée illisible / non UTF-8 : `errors="replace"` par section, sans repli global. *(implémenté sur branche ; en vigueur à la fusion Axel)*
 
-**Fichiers / modules :** `src/brain_core/fuites_infra.py` (`controler_diff` / `rendre`), `tests/test_fuites_infra.py`, `tests/acceptance/s1_fuites_infra/`, fiche `docs/fiche-story-s1.md` ; `scripts/ci/scan_secrets.py` intact ; pas de branchement sous `scripts/ci/` ni `docs/gouvernance.yml` dans ce lot ; job `test` existant.
+**Fichiers / modules :** `src/brain_core/fuites_infra.py` (`controler_diff` / `rendre`), entrée CI `scripts/ci/fuites_infra.py`, `tests/test_fuites_infra.py`, `tests/test_fuites_infra_ci.py`, `tests/acceptance/s1_fuites_infra/`, fiche `docs/fiche-story-s1.md` ; `scripts/ci/scan_secrets.py` intact ; étape dans le job `test` de `.github/workflows/ci.yml` (commit gouvernance séparé) ; `docs/gouvernance.yml` inchangé (`scripts/ci/` déjà préfixe).
 
 **Hors périmètre :** ruleset, settings, nouveau check required ; inventaire d’infra réelle.
 

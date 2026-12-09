@@ -30,7 +30,7 @@ Contrôle machine `brain_core.fuites_infra` refusant tout diff qui introduit une
 
 ## 4. Fichiers / modules
 
-- Chemins : `src/brain_core/fuites_infra.py`, `tests/test_fuites_infra.py`, `docs/fiche-story-s1.md`, `docs/plan-securite-machine.md`, `docs/faits-durables.md`.
+- Chemins : `src/brain_core/fuites_infra.py`, `scripts/ci/fuites_infra.py` (entrée CI), `tests/test_fuites_infra.py`, `tests/test_fuites_infra_ci.py`, `docs/fiche-story-s1.md`, `docs/plan-securite-machine.md`, `docs/faits-durables.md` ; étape job `test` dans `.github/workflows/ci.yml` (commit gouvernance séparé).
 - Acceptation : `tests/acceptance/s1_fuites_infra/` (écrit avant le code, fil distinct — L1 ; ne pas retoucher).
 
 ## 5. Hors périmètre
@@ -53,7 +53,7 @@ Ne pas toucher sans PR gouvernance séparée et oui Axel :
 
 - **Unitaires :** `tests/test_fuites_infra.py`
 - **Acceptation :** `tests/acceptance/s1_fuites_infra/`
-- **CI :** job `test` existant ; aucun appel modèle ; pas de branchement gouvernance dans ce lot
+- **CI :** job `test` existant — étape `python scripts/ci/fuites_infra.py` (même base `DIFF_CONTROL_BASE` que `diff_control`) ; aucun appel modèle
 
 ## 8. Preuves
 
