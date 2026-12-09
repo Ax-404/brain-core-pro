@@ -88,12 +88,44 @@ jobs:
           DIFF_CONTROL_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: python scripts/ci/diff_control.py zones
 
+      - name: Lire l'etat du job
+        id: etat_job
+        if: always()
+        env:
+          JOB_NOM: ${{ github.job }}
+          JOB_ETAT: ${{ job.status }}
+        run: |
+          python - <<'PY'
+          import os
+
+          nom = os.environ.get("JOB_NOM", "")
+          etat = os.environ.get("JOB_ETAT", "")
+          if etat == "success":
+              statut, conclusion = "in_progress", ""
+          else:
+              statut, conclusion = etat, etat
+          destination = os.environ.get("GITHUB_OUTPUT", "")
+          if destination:
+              with open(destination, "a", encoding="utf-8") as handle:
+                  handle.write(f"nom={nom}\nstatut={statut}\nconclusion={conclusion}\n")
+          PY
+          if [ -n "${GITHUB_ENV:-}" ] && git rev-parse --verify HEAD >/dev/null 2>&1; then
+            {
+              echo "L3_REVUE_CONNUS<<__L3_CONNUS__"
+              git rev-list --parents HEAD
+              echo "__L3_CONNUS__"
+            } >> "$GITHUB_ENV"
+          fi
+
       - name: Controler la revue croisee
         env:
           L3_REVUE_DEMANDE: ${{ github.event.pull_request.body }}
           L3_REVUE_EVENT: ${{ github.event_name }}
           L3_REVUE_ACTION: ${{ github.event.action }}
           L3_REVUE_TETE: ${{ github.event.pull_request.head.sha }}
+          L3_REVUE_JOB_NOM: ${{ steps.etat_job.outputs.nom }}
+          L3_REVUE_JOB_STATUT: ${{ steps.etat_job.outputs.statut }}
+          L3_REVUE_JOB_CONCLUSION: ${{ steps.etat_job.outputs.conclusion }}
         run: python scripts/ci/revue_croisee.py
 
       - name: Controler les frontieres d'import
