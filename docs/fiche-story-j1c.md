@@ -58,9 +58,9 @@ Ne pas toucher sans PR gouvernance séparée et oui Axel :
 
 ## 8. Preuves
 
-- Commits (SHA courts) : à compléter après push
-- Commandes locales : `pytest tests/test_brief.py tests/acceptance/j1c_fiche_story`
-- CI job `test` : à compléter après push
+- Commits (SHA courts) : `7a15b8f` (acceptation L1) ; `ae7a883` (contrôle brief + fiche) ; merge `main` `#77`
+- Commandes locales : `pytest tests/test_brief.py tests/acceptance/j1c_fiche_story` ; suite `tests/` verte
+- CI job `test` : voir tête de branche après push
 
 ## 9. Clés L3 — corps de la PR
 
