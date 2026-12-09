@@ -430,6 +430,42 @@ class TestCommand(unittest.TestCase):
             if previous is not None:
                 os.environ["DIFF_CONTROL_BASE"] = previous
 
+    def test_zones_keeps_hunk_motifs_when_a_binary_is_present(self) -> None:
+        previous = os.environ.pop("DIFF_CONTROL_BASE", None)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                repo = Path(tmp)
+                _init_repo(repo)
+                (repo / "docs" / "zones-diff.yml").write_text(
+                    "zones:\n"
+                    "  argent:\n"
+                    "    - hunk:montant_centimes\n"
+                    "  donnees_perso:\n"
+                    "    - src/brain_core/donnees_perso/\n"
+                    "  secu_auth:\n"
+                    "    - src/brain_core/garde.py\n"
+                    "  migrations:\n"
+                    "    - src/brain_core/persistence/sql/\n"
+                    "  publication_externe:\n"
+                    "    - src/brain_core/recette.py\n",
+                    encoding="utf-8",
+                )
+                note = repo / "src" / "note.py"
+                note.parent.mkdir(parents=True)
+                note.write_text("valeur = 1\n", encoding="utf-8")
+                _commit(repo, "base texte", add=True)
+                (repo / "binary.bin").write_bytes(b"\xff\xfe\xfa")
+                note.write_text("valeur = montant_centimes\n", encoding="utf-8")
+                _commit(repo, "binaire et motif hunk", add=True)
+                code, output = _capture(["zones"], repo)
+                self.assertEqual(code, 0, msg=output)
+                self.assertIn(REVIEW_MARK, output)
+                self.assertIn("argent", output)
+                self.assertIn("src/note.py", output)
+        finally:
+            if previous is not None:
+                os.environ["DIFF_CONTROL_BASE"] = previous
+
 
 
 def _capture(args: list[str], root: Path) -> tuple[int, str]:
