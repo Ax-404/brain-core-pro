@@ -2,6 +2,11 @@ name: CI
 
 on:
   pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - edited
   push:
     branches:
       - main
@@ -87,6 +92,8 @@ jobs:
         env:
           L3_REVUE_DEMANDE: ${{ github.event.pull_request.body }}
           L3_REVUE_EVENT: ${{ github.event_name }}
+          L3_REVUE_ACTION: ${{ github.event.action }}
+          L3_REVUE_TETE: ${{ github.event.pull_request.head.sha }}
         run: python scripts/ci/revue_croisee.py
 
       - name: Controler les frontieres d'import

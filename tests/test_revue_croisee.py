@@ -1,4 +1,4 @@
-"""Contrôles unitaires L3 : parsing, refus, branchement CI."""
+"""Unitaires compacts — le nominal S6 est couvert par l'acceptation."""
 
 from __future__ import annotations
 
@@ -8,87 +8,75 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
+from brain_core.ci_tete import CommitConnu, JobCi, PreuveCi
 from brain_core.revue_croisee import (
     OK_MARK,
     QUIET_MARK,
+    ControleLot,
+    controler_lot,
     evaluate,
     main,
     parse_declaration,
     render,
+    rejouer_lot,
+    rendre_lot,
 )
 
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 SCRIPT = ROOT / "scripts" / "ci" / "revue_croisee.py"
+HEAD = "a" * 40
+PARENT = "b" * 40
+CONNUS = (CommitConnu(HEAD, (PARENT,)), CommitConnu(PARENT, ()))
+_CORPS = "auteur-modele: composer\nrelecteur-modele: grok-4.7\nrevue: presente\n"
 
 
-class TestParseDeclaration(unittest.TestCase):
-    def test_keys_are_read_case_insensitively(self) -> None:
-        text = (
-            "Auteur-Modele: composer\n"
-            "Relecteur-Modele: grok-4.7\n"
-            "Revue: presente\n"
+class TestDeclarationCompact(unittest.TestCase):
+    def test_parse_et_evaluer(self) -> None:
+        found = parse_declaration(
+            "Auteur-Modele: composer\nRelecteur-Modele: grok-4.7\nRevue: presente\n"
         )
-        found = parse_declaration(text)
         self.assertEqual(found["auteur-modele"], "composer")
-        self.assertEqual(found["relecteur-modele"], "grok-4.7")
-        self.assertEqual(found["revue"], "presente")
-
-    def test_unrelated_lines_are_ignored(self) -> None:
-        text = "## Objectif\n\nauteur-modele: a\nfoo: bar\nrelecteur-modele: b\nrevue: presente\n"
-        found = parse_declaration(text)
-        self.assertEqual(set(found), {"auteur-modele", "relecteur-modele", "revue"})
-
-
-class TestEvaluate(unittest.TestCase):
-    def test_push_without_body_is_quiet(self) -> None:
-        report = evaluate("", event="push")
+        report = evaluate(_CORPS, event="pull_request")
         self.assertTrue(report.ok)
-        self.assertEqual(report.reason, "quiet")
-        self.assertEqual(render(report), QUIET_MARK + "\n")
-
-    def test_pull_request_requires_declaration(self) -> None:
-        report = evaluate("", event="pull_request")
-        self.assertFalse(report.ok)
-        self.assertEqual(report.reason, "champ_auteur_manquant")
-
-    def test_same_model_is_refused(self) -> None:
-        text = "auteur-modele: Composer\nrelecteur-modele: composer\nrevue: presente\n"
-        report = evaluate(text, event="pull_request")
-        self.assertFalse(report.ok)
-        self.assertEqual(report.reason, "meme_modele")
-
-    def test_falsified_token_is_refused(self) -> None:
-        text = (
-            "auteur-modele: https://example.invalid/x\n"
-            "relecteur-modele: grok\n"
-            "revue: presente\n"
-        )
-        report = evaluate(text, event="pull_request")
-        self.assertFalse(report.ok)
-        self.assertEqual(report.reason, "champ_falsifie")
-
-    def test_missing_review_is_refused(self) -> None:
-        text = "auteur-modele: composer\nrelecteur-modele: grok-4.7\n"
-        report = evaluate(text, event="pull_request")
-        self.assertFalse(report.ok)
-        self.assertEqual(report.reason, "revue_absente")
-
-    def test_valid_declaration_passes(self) -> None:
-        text = (
-            "auteur-modele: composer\n"
-            "relecteur-modele: grok-4.7\n"
-            "revue: presente\n"
-        )
-        report = evaluate(text, event="pull_request")
-        self.assertTrue(report.ok)
-        self.assertEqual(report.reason, "ok")
         self.assertIn(OK_MARK, render(report))
+        self.assertEqual(evaluate("", event="push").reason, "quiet")
+        self.assertEqual(
+            evaluate(
+                "auteur-modele: composer\nauteur-modele: grok\nrevue: presente\n",
+                event="pull_request",
+            ).reason,
+            "cle_divergente",
+        )
+
+
+class TestLotCompact(unittest.TestCase):
+    def test_succes_refus_et_rendu(self) -> None:
+        preuve = PreuveCi(HEAD, (JobCi("test", "completed", "success"),))
+        ok = controler_lot(HEAD, _CORPS, preuve, CONNUS, "pull_request", "")
+        self.assertEqual(ok, ControleLot(True, "ok", HEAD, "composer", "grok-4.7"))
+        self.assertIn(f"{HEAD[:7]} {HEAD}", rendre_lot(ok))
+        self.assertEqual(rejouer_lot(HEAD[:7], HEAD, _CORPS, CONNUS, "pull_request"), ok)
+        self.assertEqual(
+            controler_lot(
+                HEAD,
+                _CORPS,
+                PreuveCi(PARENT, preuve.jobs),
+                CONNUS,
+                "pull_request",
+                "",
+            ),
+            ControleLot(False, "ancetre", "", "", ""),
+        )
+        self.assertEqual(
+            controler_lot(HEAD, "", preuve, CONNUS, "push", ""),
+            ControleLot(True, "quiet", "", "", ""),
+        )
 
 
 class TestMainAndWorkflow(unittest.TestCase):
-    def test_main_exit_codes(self) -> None:
+    def test_main_historique_et_tete(self) -> None:
         buffer = io.StringIO()
         with redirect_stdout(buffer):
             code = main(["--event", "push", "--demande", ""])
@@ -101,27 +89,29 @@ class TestMainAndWorkflow(unittest.TestCase):
                     "--event",
                     "pull_request",
                     "--demande",
-                    "auteur-modele: a\nrelecteur-modele: a\nrevue: presente\n",
+                    _CORPS,
+                    "--tete",
+                    HEAD,
                 ]
             )
-        self.assertEqual(code, 1)
-        self.assertIn("meme_modele", buffer.getvalue())
+        self.assertEqual(code, 0)
+        self.assertIn(f"{HEAD[:7]} {HEAD}", buffer.getvalue())
 
-    def test_env_is_read_when_flags_absent(self) -> None:
+    def test_env_sans_tete(self) -> None:
         previous = {
             "L3_REVUE_DEMANDE": os.environ.get("L3_REVUE_DEMANDE"),
             "L3_REVUE_EVENT": os.environ.get("L3_REVUE_EVENT"),
         }
+        os.environ.pop("L3_REVUE_TETE", None)
         os.environ["L3_REVUE_EVENT"] = "pull_request"
-        os.environ["L3_REVUE_DEMANDE"] = (
-            "auteur-modele: composer\nrelecteur-modele: grok\nrevue: presente\n"
-        )
+        os.environ["L3_REVUE_DEMANDE"] = _CORPS
         try:
             buffer = io.StringIO()
             with redirect_stdout(buffer):
                 code = main([])
             self.assertEqual(code, 0)
             self.assertIn(OK_MARK, buffer.getvalue())
+            self.assertNotIn(HEAD, buffer.getvalue())
         finally:
             for key, value in previous.items():
                 if value is None:

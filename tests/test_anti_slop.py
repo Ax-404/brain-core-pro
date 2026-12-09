@@ -367,7 +367,17 @@ class TestAntiSlopBoundaries(unittest.TestCase):
         self.assertIn("anti_slop_code.py", workflow)
         self.assertIn("ruff check .", workflow)
         self.assertIn(
-            'on:\n  pull_request:\n  push:\n    branches:\n      - main\n      - "**"\n',
+            "on:\n"
+            "  pull_request:\n"
+            "    types:\n"
+            "      - opened\n"
+            "      - synchronize\n"
+            "      - reopened\n"
+            "      - edited\n"
+            "  push:\n"
+            "    branches:\n"
+            '      - main\n'
+            '      - "**"\n',
             workflow,
         )
         self.assertNotIn("branches-ignore:", workflow)
