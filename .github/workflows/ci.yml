@@ -59,7 +59,7 @@ jobs:
 
       - name: Controler les fuites d'infrastructure
         env:
-          DIFF_CONTROL_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          DIFF_CONTROL_BASE: ${{ github.event.pull_request.base.sha || 'origin/main' }}
         run: python scripts/ci/fuites_infra.py
 
       - name: Controler l'ecriture
@@ -75,12 +75,12 @@ jobs:
 
       - name: Verrouiller les tests d'acceptation
         env:
-          DIFF_CONTROL_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          DIFF_CONTROL_BASE: ${{ github.event.pull_request.base.sha || 'origin/main' }}
         run: python scripts/ci/diff_control.py verrou
 
       - name: Classer les zones du diff
         env:
-          DIFF_CONTROL_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          DIFF_CONTROL_BASE: ${{ github.event.pull_request.base.sha || 'origin/main' }}
         run: python scripts/ci/diff_control.py zones
 
       - name: Controler la revue croisee
@@ -98,7 +98,7 @@ jobs:
       - name: Muter les modules de decision du diff
         env:
           MUTMUT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-          DIFF_CONTROL_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          DIFF_CONTROL_BASE: ${{ github.event.pull_request.base.sha || 'origin/main' }}
         run: python scripts/ci/mutmut_decision.py
 
       - name: Auditer les dependances
