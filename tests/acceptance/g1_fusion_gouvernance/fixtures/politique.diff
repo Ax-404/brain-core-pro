@@ -1,0 +1,6 @@
+diff --git a/docs/politique.md b/docs/politique.md
+--- a/docs/politique.md
++++ b/docs/politique.md
+@@ -1 +1,2 @@
+ ligne
++note locale
