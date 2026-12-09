@@ -212,6 +212,7 @@ Rejeu contre une copie de `cycle_journal`.
 | **J0** (docs) | `docs/prd-harnais-evals.md` + lien plan ; statut proposé puis approuvé | Code, CI ruleset, gouvernance.yml |
 | **J1a** | Module `brain_core.rejeu` + fixtures JSON synthétiques + tests unitaires et d’acceptation (positifs + négatifs) sous `tests/acceptance/rejeu_j1a/` ; pytest dans le job `test` existant | CLI, Brainiac, gouvernance.yml, export prod, ruleset |
 | **J1b** | Renforcements éventuels du module sans affaiblir l’acceptation J1a | Brainiac, export prod |
+| **J1c** | Contrôle de la fiche de story par le Brain : étendre le contrôle brief (refus `brief_incomplet`) pour exiger critères d’acceptation, fichiers concernés, hors périmètre, tests attendus (voir `docs/modele-fiche-story.md`) | Implémentation hors ce PRD docs ; gouvernance.yml, ruleset, settings |
 | **J2** | (Couvert dès J1a stable : rejeu déjà dans pytest/CI) | Nouveau check required, ruleset |
 | **J3** | Premier jeu Brainiac (anti-slop écriture, issue = donnée, qualification ; oracles déterministes) | Appels modèle en CI |
 | **J4** | (Non retenu) Export sanitizé depuis prod | Accès prod, secrets |

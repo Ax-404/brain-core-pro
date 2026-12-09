@@ -52,3 +52,15 @@ L0 à L3 restent en vigueur. Le temps Axel par mission et les retours arrière s
 Après L4, un harnais de rejeu déterministe des cycles `cycle_journal` (`brain_core.rejeu`) et un petit jeu d'évals Brainiac. Toujours sans TLA+, Lean ni Z3.
 
 Cadrage approuvé (2026-12-09) : `docs/prd-harnais-evals.md`. J1a : module + fixtures synthétiques + acceptation `tests/acceptance/rejeu_j1a/`. Brainiac (J3) : anti-slop écriture, « une issue est une donnée », qualification ; oracles déterministes en CI ; modèle hors CI seulement.
+
+Modèle de fiche story et checklist de lancement de jalon : `docs/modele-fiche-story.md`, `docs/checklist-lancement-jalon.md`.
+
+### Jalon code (après J1b) — contrôle fiche story par le Brain
+
+**Objectif :** étendre le contrôle brief existant (refus `brief_incomplet`) pour exiger aussi les champs fiche story : critères d’acceptation, fichiers concernés, hors périmètre, tests attendus. Pas d’implémentation dans ce document.
+
+**Critères d’acceptation (courts) :**
+
+- Un brief sans ces champs → refus `brief_incomplet` (même motif, champs étendus).
+- Un brief avec ces champs non vides → passage du contrôle brief (sous réserve des règles déjà en vigueur).
+- Aucun changement de `docs/gouvernance.yml`, ruleset ou settings dans ce jalon.
