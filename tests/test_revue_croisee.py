@@ -8,6 +8,8 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
+import yaml
+
 from brain_core.ci_tete import CommitConnu, JobCi, PreuveCi
 from brain_core.revue_croisee import (
     OK_MARK,
@@ -127,6 +129,13 @@ class TestMainAndWorkflow(unittest.TestCase):
         self.assertIn("jobs:\n  test:\n", text)
         self.assertTrue(SCRIPT.is_file())
         self.assertNotIn("continue-on-error", text)
+        doc = yaml.safe_load(text)
+        self.assertIn("revue-croisee", doc["jobs"])
+        job = doc["jobs"]["revue-croisee"]
+        self.assertEqual(job.get("needs"), "test")
+        self.assertIn("pull_request", str(job.get("if", "")))
+        self.assertIn("always()", str(job.get("if", "")))
+        self.assertIn("needs.test.result", text)
 
 
 if __name__ == "__main__":

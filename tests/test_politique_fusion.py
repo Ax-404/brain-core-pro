@@ -143,6 +143,7 @@ class TestFusionPolicy(unittest.TestCase):
             "src/brain_core/forge/author.py",
             "docs/promotion.md",
             "docs/grille-relecteur.md",
+            "src/brain_core/autonomy/mission.py",
         )
         for path in paths:
             with self.subTest(path=path):
@@ -155,7 +156,7 @@ class TestFusionPolicy(unittest.TestCase):
         self.assertIn("governance_touched", together.reasons)
         self.assertIs(together.conditions_met, False)
         self.assertIs(together.merges, False)
-        outside_path = "src/brain_core/autonomy/mission.py"
+        outside_path = "src/brain_core/commande.py"
         self.assertTrue((ROOT / outside_path).is_file())
         outside = evaluate_fusion_policy(_request(paths=(outside_path,)))
         self.assertNotIn("governance_touched", outside.reasons)

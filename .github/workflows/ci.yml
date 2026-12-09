@@ -31,7 +31,7 @@ jobs:
 
       - name: Preparer le moteur ephemere
         run: |
-          sudo apt-get update
+          sudo apt-get update || sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y postgresql
           sudo service postgresql stop || true
           python - <<'PY'
@@ -88,12 +88,45 @@ jobs:
           DIFF_CONTROL_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: python scripts/ci/diff_control.py zones
 
+      - name: Lire l'etat du job
+        id: etat_job
+        if: github.event_name != 'pull_request'
+        env:
+          JOB_NOM: ${{ github.job }}
+          JOB_ETAT: ${{ job.status }}
+        run: |
+          python - <<'PY'
+          import os
+
+          from brain_core.revue_croisee import mapper_resultat_job
+
+          nom, statut, conclusion = mapper_resultat_job(
+              os.environ.get("JOB_ETAT", ""),
+              nom=os.environ.get("JOB_NOM", "test"),
+          )
+          destination = os.environ.get("GITHUB_OUTPUT", "")
+          if destination:
+              with open(destination, "a", encoding="utf-8") as handle:
+                  handle.write(f"nom={nom}\nstatut={statut}\nconclusion={conclusion}\n")
+          PY
+          if [ -n "${GITHUB_ENV:-}" ] && git rev-parse --verify HEAD >/dev/null 2>&1; then
+            {
+              echo "L3_REVUE_CONNUS<<__L3_CONNUS__"
+              git rev-list --parents HEAD
+              echo "__L3_CONNUS__"
+            } >> "$GITHUB_ENV"
+          fi
+
       - name: Controler la revue croisee
+        if: github.event_name != 'pull_request'
         env:
           L3_REVUE_DEMANDE: ${{ github.event.pull_request.body }}
           L3_REVUE_EVENT: ${{ github.event_name }}
           L3_REVUE_ACTION: ${{ github.event.action }}
           L3_REVUE_TETE: ${{ github.event.pull_request.head.sha }}
+          L3_REVUE_JOB_NOM: ${{ steps.etat_job.outputs.nom }}
+          L3_REVUE_JOB_STATUT: ${{ steps.etat_job.outputs.statut }}
+          L3_REVUE_JOB_CONCLUSION: ${{ steps.etat_job.outputs.conclusion }}
         run: python scripts/ci/revue_croisee.py
 
       - name: Controler les frontieres d'import
@@ -116,3 +149,58 @@ jobs:
 
       - name: Analyser l'historique des secrets
         run: python scripts/ci/scan_secrets.py --historique
+
+  revue-croisee:
+    needs: test
+    if: github.event_name == 'pull_request' && always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Recuperer le depot
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Installer Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Installer le paquet
+        run: python -m pip install --upgrade pip && pip install -e ".[dev]"
+
+      - name: Mapper le resultat du job test
+        id: etat_job
+        env:
+          TEST_RESULT: ${{ needs.test.result }}
+        run: |
+          python - <<'PY'
+          import os
+
+          from brain_core.revue_croisee import mapper_resultat_job
+
+          nom, statut, conclusion = mapper_resultat_job(
+              os.environ.get("TEST_RESULT", "")
+          )
+          destination = os.environ.get("GITHUB_OUTPUT", "")
+          if destination:
+              with open(destination, "a", encoding="utf-8") as handle:
+                  handle.write(f"nom={nom}\nstatut={statut}\nconclusion={conclusion}\n")
+          PY
+          if [ -n "${GITHUB_ENV:-}" ] && git rev-parse --verify HEAD >/dev/null 2>&1; then
+            {
+              echo "L3_REVUE_CONNUS<<__L3_CONNUS__"
+              git rev-list --parents HEAD
+              echo "__L3_CONNUS__"
+            } >> "$GITHUB_ENV"
+          fi
+
+      - name: Controler la revue croisee
+        env:
+          L3_REVUE_DEMANDE: ${{ github.event.pull_request.body }}
+          L3_REVUE_EVENT: ${{ github.event_name }}
+          L3_REVUE_ACTION: ${{ github.event.action }}
+          L3_REVUE_TETE: ${{ github.event.pull_request.head.sha }}
+          L3_REVUE_JOB_NOM: ${{ steps.etat_job.outputs.nom }}
+          L3_REVUE_JOB_STATUT: ${{ steps.etat_job.outputs.statut }}
+          L3_REVUE_JOB_CONCLUSION: ${{ steps.etat_job.outputs.conclusion }}
+        run: python scripts/ci/revue_croisee.py
