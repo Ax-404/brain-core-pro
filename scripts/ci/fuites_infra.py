@@ -29,7 +29,9 @@ def main(argv: list[str] | None = None, root: Path | None = None) -> int:
     repo = root if root is not None else Path(__file__).resolve().parents[2]
     try:
         base = _choose_base(repo, _requested_base(args))
-        brut = _git(repo, ["diff", "-U0", "--find-renames", f"{base}...HEAD"])
+        # Octets bruts : le module marque ``illisible`` section par section.
+        # Un décodage global ``errors=replace`` avant l'appel masquerait l'échec.
+        brut = _git_octets(repo, ["diff", "-U0", "--find-renames", f"{base}...HEAD"])
     except (OSError, ValueError) as error:
         sys.stdout.write(_public_motif(error) + "\n")
         return 2
@@ -62,7 +64,7 @@ def _choose_base(root: Path, requested: str | None) -> str:
 
 def _parent(root: Path) -> str:
     try:
-        text = _git(root, ["rev-parse", "HEAD^"]).strip()
+        text = _git_texte(root, ["rev-parse", "HEAD^"]).strip()
     except OSError:
         return "HEAD"
     if _rev_ok(text):
@@ -87,7 +89,7 @@ def _has_commit(root: Path, rev: str) -> bool:
     return probe.returncode == 0
 
 
-def _git(root: Path, args: list[str]) -> str:
+def _git_octets(root: Path, args: list[str]) -> bytes:
     result = subprocess.run(  # nosec B603, B607 # liste fixe
         ["git", *args],
         cwd=root,
@@ -96,7 +98,15 @@ def _git(root: Path, args: list[str]) -> str:
     )
     if result.returncode != 0:
         raise OSError("git a refusé la base du diff")
-    return result.stdout.decode("utf-8", errors="replace")
+    return result.stdout
+
+
+def _git_texte(root: Path, args: list[str]) -> str:
+    brut = _git_octets(root, args)
+    try:
+        return brut.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise OSError("git a refusé la base du diff") from error
 
 
 def _public_motif(error: Exception) -> str:

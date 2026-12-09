@@ -75,6 +75,36 @@ class TestFuitesInfraCi(unittest.TestCase):
         self.assertTrue(output.strip())
         self.assertNotIn("/home", output)
 
+    def test_section_non_utf8_refuse(self) -> None:
+        """Le chemin CI doit refuser une section à octet invalide (fail-closed)."""
+        mauvais = (
+            b"diff --git a/mauvais.bin b/mauvais.bin\n"
+            b"--- a/mauvais.bin\n"
+            b"+++ b/mauvais.bin\n"
+            b"@@ -0,0 +1 @@\n"
+            b"+zz\xff\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            self._init(repo)
+            (repo / "note.md").write_text("propre\n", encoding="utf-8")
+            self._commit(repo, "base", add=True)
+            reel = self.mod._git_octets
+
+            def _inject(root: Path, args: list[str]) -> bytes:
+                if args and args[0] == "diff":
+                    return mauvais
+                return reel(root, args)
+
+            self.mod._git_octets = _inject  # type: ignore[method-assign]
+            try:
+                code, output = self._run(repo)
+            finally:
+                self.mod._git_octets = reel  # type: ignore[method-assign]
+        self.assertEqual(code, 1, msg=output)
+        self.assertIn("illisible", output)
+        self.assertNotIn("\ufffd", output)
+
     def _run(self, repo: Path, args: list[str] | None = None) -> tuple[int, str]:
         previous = os.environ.pop("DIFF_CONTROL_BASE", None)
         buffer = io.StringIO()
