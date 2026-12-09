@@ -115,8 +115,6 @@ class TestDecisionProperties(unittest.TestCase):
                 posted_by_expected_app=posted,
                 up_to_date=up_to_date,
                 verdict=verdict,
-                head_sha="a" * 40,
-                observed_sha="a" * 40,
             ),
             constraints=FusionConstraints(
                 destructive_migration=destructive,
