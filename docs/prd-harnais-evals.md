@@ -207,6 +207,7 @@ Rejeu contre une copie de `cycle_journal`.
 | **J0** (docs) | `docs/prd-harnais-evals.md` + lien plan ; statut proposé | Code, CI, gouvernance.yml |
 | **J1a** | Tests d’acceptation du rejeu **avant** le code (L1) : scénarios, fixtures synthétiques, CA vérifiables ; agent **distinct** du codeur | Module d’implémentation, CI obligatoire, Brainiac |
 | **J1b** | Module rejeu pur (implémentation) qui fait passer J1a ; pas d’affaiblissement des tests d’acceptation | CI obligatoire, Brainiac, export prod |
+| **J1c** | Contrôle de la fiche de story par le Brain : étendre le contrôle brief (refus `brief_incomplet`) pour exiger critères d’acceptation, fichiers concernés, hors périmètre, tests attendus (voir `docs/modele-fiche-story.md`) | Implémentation hors ce PRD docs ; gouvernance.yml, ruleset, settings |
 | **J2** | Branchement optionnel dans job `test` existant (si Axel OK) | Nouveau check required, ruleset |
 | **J3** | Premier jeu Brainiac (cas figés, oracles déterministes) | Appels modèle payants |
 | **J4** | (Optionnel) Pipeline d’export sanitizé documenté | Accès prod automatique, secrets |

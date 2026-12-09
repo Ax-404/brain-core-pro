@@ -54,3 +54,13 @@ Après L4, un harnais de rejeu déterministe des cycles `cycle_journal` et un pe
 Cadrage (proposé, non approuvé) : `docs/prd-harnais-evals.md`.
 
 Modèle de fiche story et checklist de lancement de jalon : `docs/modele-fiche-story.md`, `docs/checklist-lancement-jalon.md`.
+
+### Jalon code (après J1b) — contrôle fiche story par le Brain
+
+**Objectif :** étendre le contrôle brief existant (refus `brief_incomplet`) pour exiger aussi les champs fiche story : critères d’acceptation, fichiers concernés, hors périmètre, tests attendus. Pas d’implémentation dans ce document.
+
+**Critères d’acceptation (courts) :**
+
+- Un brief sans ces champs → refus `brief_incomplet` (même motif, champs étendus).
+- Un brief avec ces champs non vides → passage du contrôle brief (sous réserve des règles déjà en vigueur).
+- Aucun changement de `docs/gouvernance.yml`, ruleset ou settings dans ce jalon.
