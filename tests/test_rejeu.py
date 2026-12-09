@@ -72,6 +72,67 @@ class TestRejeuUnit(unittest.TestCase):
         self.assertIn("refus", verdict.ecarts)
         self.assertIn("contrat", verdict.ecarts)
 
+    def test_kind_event_illisible(self) -> None:
+        payloads = (
+            {
+                "kind": "event",
+                "ts": "2026-12-09T12:00:00Z",
+                "repository": "owner/repo",
+                "decision": "comment",
+                "reason": "forge_event",
+                "event": "unit-evt-1",
+                "issue": 8,
+            },
+        )
+        scenario = Scenario("unit-event", (Cas("kind-inconnu", "illisible"),))
+        verdict = rejeu_cycle_journal(payloads, scenario)
+        self.assertIn("illisible", verdict.ecarts)
+        self.assertEqual(dict(verdict.observations)["kind-inconnu"], "illisible")
+
+    def test_retour_valide_et_negatifs(self) -> None:
+        ok = (
+            {
+                "kind": "retour",
+                "ts": "2026-12-09T12:00:00Z",
+                "repository": "owner/repo",
+                "decision": "reopen",
+                "reason": "mesure",
+                "event": "unit-retour-ok",
+                "issue": 30,
+                "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            },
+        )
+        scenario = Scenario("unit-retour", (Cas("contrat", "ok"),))
+        first = rejeu_cycle_journal(ok, scenario)
+        second = rejeu_cycle_journal(ok, scenario)
+        self.assertEqual(first.ecarts, ())
+        self.assertEqual(first.empreinte, second.empreinte)
+
+        bad_decision = ({**ok[0], "decision": "cancel"},)
+        self.assertIn("refus", rejeu_cycle_journal(bad_decision, scenario).ecarts)
+
+        bad_sha = ({**ok[0], "sha": "trop-court"},)
+        self.assertIn("refus", rejeu_cycle_journal(bad_sha, scenario).ecarts)
+
+    def test_summary_halt_cause_hors_motif(self) -> None:
+        payloads = (
+            {
+                "kind": "summary",
+                "ts": "2026-12-09T12:00:00Z",
+                "cycle": "cyc-unit-halt",
+                "repository": "owner/repo",
+                "seen": 1,
+                "launched": 0,
+                "refused": 0,
+                "waiting": 0,
+                "halt_cause": "NOT_A_CODE",
+            },
+        )
+        scenario = Scenario("unit-halt", (Cas("contrat", "ok"),))
+        verdict = rejeu_cycle_journal(payloads, scenario)
+        self.assertIn("refus", verdict.ecarts)
+        self.assertEqual(dict(verdict.observations)["contrat"], "refus")
+
     def test_lecture_ne_depend_pas_de_rejeu(self) -> None:
         source = (ROOT / "src" / "brain_core" / "commande.py").read_text(encoding="utf-8")
         self.assertNotIn("brain_core.rejeu", source)

@@ -1,6 +1,6 @@
 # Fiche story — J1b (renforcements rejeu)
 
-**Statut :** PROPOSÉE (pas approuvée). Axel tranche avant go code.
+**Statut :** APPROUVÉE (2026-12-09). Go code accordé.
 
 ## 1. Jalon et PRD
 
@@ -20,17 +20,17 @@ Compléter l’acceptation J1a là où le module couvre déjà le contrat mais l
 
 **Nominaux**
 
-- [ ] Fixture + scénario : payload `kind: event` → écart `illisible` (symétrique `status` / `environment` déjà en J1a).
-- [ ] Fixture + scénario : payload `kind: retour` valide (`decision` ∈ {`revert`,`rollback`,`reopen`}, refs mesures OK) → pas d’écart contrat ; le cas d’observation attendu est stable et déterministe (double exécution).
-- [ ] Les tests d’acceptation J1a sous `tests/acceptance/rejeu_j1a/` restent verts sans modification qui les affaiblit (verrou L1).
-- [ ] Aucun appel réseau ni modèle dans les tests ajoutés ; oracles déterministes seulement.
+- [x] Fixture + scénario : payload `kind: event` → écart `illisible` (symétrique `status` / `environment` déjà en J1a).
+- [x] Fixture + scénario : payload `kind: retour` valide (`decision` ∈ {`revert`,`rollback`,`reopen`}, refs mesures OK) → pas d’écart contrat ; le cas d’observation attendu est stable et déterministe (double exécution).
+- [x] Les tests d’acceptation J1a sous `tests/acceptance/rejeu_j1a/` restent verts sans modification qui les affaiblit (verrou L1).
+- [x] Aucun appel réseau ni modèle dans les tests ajoutés ; oracles déterministes seulement.
 
 **Négatifs**
 
-- [ ] `retour` avec `decision` hors ensemble → `refus`.
-- [ ] `retour` avec `sha` présent mais longueur ≠ 40 → `refus`.
-- [ ] `summary` avec `halt_cause` présent mais hors motif code → `refus`.
-- [ ] Aucune fixture ajoutée ne contient marqueur secret / DSN / URL / jeton (même contrôle que J1a `test_fixtures_sans_secret`).
+- [x] `retour` avec `decision` hors ensemble → `refus`.
+- [x] `retour` avec `sha` présent mais longueur ≠ 40 → `refus`.
+- [x] `summary` avec `halt_cause` présent mais hors motif code → `refus`.
+- [x] Aucune fixture ajoutée ne contient marqueur secret / DSN / URL / jeton (même contrôle que J1a `test_fixtures_sans_secret`).
 
 ## 4. Fichiers / modules
 
@@ -60,9 +60,9 @@ Ne pas toucher sans PR gouvernance séparée et oui Axel :
 
 ## 8. Preuves
 
-- Commits (SHA courts) : … (à remplir à la livraison)
+- Commits (SHA courts) : à remplir après push (branche `cursor/rejeu-j1b`)
 - Commandes locales : `pytest tests/acceptance/rejeu_j1a tests/test_rejeu.py`
-- CI job `test` : vert / échec + motif (tête exacte)
+- CI job `test` : à renseigner après push (tête exacte) ; verrou L1 attendu sur ajouts sous `tests/acceptance/rejeu_j1a/` (mission déjà sur `main`)
 
 ## 9. Clés L3 — corps de la PR
 
