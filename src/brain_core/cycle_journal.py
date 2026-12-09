@@ -334,6 +334,64 @@ _AXEL_PHASE = frozenset({"start", "end"})
 _RETOUR_KIND = frozenset({"revert", "rollback", "reopen"})
 
 
+def _mission_ref(issue: int, mission: str) -> dict[str, object] | None:
+    """Référence issue/mission opaque. Absent si aucune n'est utilisable."""
+    fields: dict[str, object] = {}
+    if type(issue) is int and issue > 0:
+        fields["issue"] = issue
+    if (
+        isinstance(mission, str)
+        and mission.strip()
+        and "://" not in mission
+        and "@" not in mission
+        and " " not in mission
+    ):
+        fields["mission"] = mission.strip()
+    if not fields:
+        return None
+    return fields
+
+
+def _write_measure(
+    *,
+    kind: str,
+    decision: str,
+    reason: str,
+    event_id: str,
+    repository: str,
+    read_at: datetime,
+    issue: int = 0,
+    mission: str = "",
+    pull: int = 0,
+    sha: str = "",
+    connection: object | None = None,
+) -> Mapping[str, object] | None:
+    """Construit, émet et persiste une ligne de mesure L4."""
+    if _EVENT_ID.fullmatch(event_id) is None:
+        return None
+    ref = _mission_ref(issue, mission)
+    if ref is None:
+        return None
+    payload: dict[str, object] = {
+        "kind": kind,
+        "ts": _stamp(read_at),
+        "repository": _repository(repository),
+        "decision": decision,
+        "reason": reason,
+        "event": event_id,
+    }
+    payload.update(ref)
+    if type(pull) is int and pull > 0:
+        payload["pull"] = pull
+    if len(sha) == 40 and all(char in "0123456789abcdef" for char in sha):
+        payload["sha"] = sha
+    _emit(payload)
+    target = _persistable(connection)
+    if target is not None:
+        store_payload(target, payload)
+    return payload
+
+
 def write_axel_solicitation(
     *,
     phase: str,
@@ -349,33 +407,19 @@ def write_axel_solicitation(
     Pas d'estimation. L'appelant trace une sollicitation réelle. ``read_at``
     est injecté (horloge de test ou horodatage source).
     """
-    if phase not in _AXEL_PHASE or _EVENT_ID.fullmatch(event_id) is None:
+    if phase not in _AXEL_PHASE:
         return None
-    payload: dict[str, object] = {
-        "kind": "axel",
-        "ts": _stamp(read_at),
-        "repository": _repository(repository),
-        "decision": phase,
-        "reason": "solicitation",
-        "event": event_id,
-    }
-    if type(issue) is int and issue > 0:
-        payload["issue"] = issue
-    if (
-        isinstance(mission, str)
-        and mission.strip()
-        and "://" not in mission
-        and "@" not in mission
-        and " " not in mission
-    ):
-        payload["mission"] = mission.strip()
-    if "issue" not in payload and "mission" not in payload:
-        return None
-    _emit(payload)
-    target = _persistable(connection)
-    if target is not None:
-        store_payload(target, payload)
-    return payload
+    return _write_measure(
+        kind="axel",
+        decision=phase,
+        reason="solicitation",
+        event_id=event_id,
+        repository=repository,
+        read_at=read_at,
+        issue=issue,
+        mission=mission,
+        connection=connection,
+    )
 
 
 def write_retour_arriere(
@@ -391,38 +435,21 @@ def write_retour_arriere(
     connection: object | None = None,
 ) -> Mapping[str, object] | None:
     """Enregistre un revert, rollback ou reopen de mission (mesure L4)."""
-    if kind not in _RETOUR_KIND or _EVENT_ID.fullmatch(event_id) is None:
+    if kind not in _RETOUR_KIND:
         return None
-    payload: dict[str, object] = {
-        "kind": "retour",
-        "ts": _stamp(read_at),
-        "repository": _repository(repository),
-        "decision": kind,
-        "reason": "mesure",
-        "event": event_id,
-    }
-    if type(issue) is int and issue > 0:
-        payload["issue"] = issue
-    if (
-        isinstance(mission, str)
-        and mission.strip()
-        and "://" not in mission
-        and "@" not in mission
-        and " " not in mission
-    ):
-        payload["mission"] = mission.strip()
-    if type(pull) is int and pull > 0:
-        payload["pull"] = pull
-    if len(sha) == 40 and all(char in "0123456789abcdef" for char in sha):
-        payload["sha"] = sha
-    if "issue" not in payload and "mission" not in payload:
-        return None
-    _emit(payload)
-    target = _persistable(connection)
-    if target is not None:
-        store_payload(target, payload)
-    return payload
-
+    return _write_measure(
+        kind="retour",
+        decision=kind,
+        reason="mesure",
+        event_id=event_id,
+        repository=repository,
+        read_at=read_at,
+        issue=issue,
+        mission=mission,
+        pull=pull,
+        sha=sha,
+        connection=connection,
+    )
 
 def store_payload(connection: object, payload: Mapping[str, object]) -> None:
     """Insère un payload JSONB si la table existe. Pas de CREATE (JSONB 0011)."""

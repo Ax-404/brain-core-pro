@@ -29,6 +29,8 @@ _T0 = datetime(2026, 12, 1, 10, 0, 0, tzinfo=timezone.utc)
 _T1 = datetime(2026, 12, 1, 10, 30, 0, tzinfo=timezone.utc)
 _T2 = datetime(2026, 12, 1, 11, 0, 0, tzinfo=timezone.utc)
 _T3 = datetime(2026, 12, 1, 12, 0, 0, tzinfo=timezone.utc)
+_T4 = datetime(2026, 12, 1, 13, 0, 0, tzinfo=timezone.utc)
+_T5 = datetime(2026, 12, 1, 14, 0, 0, tzinfo=timezone.utc)
 
 
 def _approved(**overrides: object) -> SeuilsPalier:
@@ -42,6 +44,14 @@ def _approved(**overrides: object) -> SeuilsPalier:
     }
     base.update(overrides)
     return SeuilsPalier(**base)  # type: ignore[arg-type]
+
+
+def _require(payload: object) -> dict[str, object]:
+    if payload is None:
+        raise AssertionError("payload de mesure manquant")
+    if not isinstance(payload, dict):
+        raise AssertionError("payload de mesure illisible")
+    return dict(payload)
 
 
 def _pair(issue: int, start: datetime, end: datetime, tag: str) -> list[dict[str, object]]:
@@ -59,8 +69,7 @@ def _pair(issue: int, start: datetime, end: datetime, tag: str) -> list[dict[str
         read_at=end,
         issue=issue,
     )
-    assert a is not None and b is not None
-    return [dict(a), dict(b)]
+    return [_require(a), _require(b)]
 
 
 class TestL4MesuresPaliersAcceptance(unittest.TestCase):
@@ -80,14 +89,15 @@ class TestL4MesuresPaliersAcceptance(unittest.TestCase):
         self.assertEqual(rapport.palier_actuel, "A1")
 
     def test_partial_data_keeps_current_level(self) -> None:
-        start = write_axel_solicitation(
-            phase="start",
-            event_id="only-start",
-            repository="owner/repo",
-            read_at=_T0,
-            issue=7,
+        start = _require(
+            write_axel_solicitation(
+                phase="start",
+                event_id="only-start",
+                repository="owner/repo",
+                read_at=_T0,
+                issue=7,
+            )
         )
-        assert start is not None
         rapport = propose_palier([start], palier_actuel="A0", seuils=_approved())
         self.assertEqual(rapport.donnees, "partielle")
         self.assertEqual(rapport.palier_propose, "A0")
@@ -102,21 +112,24 @@ class TestL4MesuresPaliersAcceptance(unittest.TestCase):
         self.assertEqual(first.temps_axel_total_s, 1800)
 
     def test_out_of_order_and_bad_clock(self) -> None:
-        end_first = write_axel_solicitation(
-            phase="end",
-            event_id="oo-end",
-            repository="owner/repo",
-            read_at=_T0,
-            issue=4,
+        end_first = _require(
+            write_axel_solicitation(
+                phase="end",
+                event_id="oo-end",
+                repository="owner/repo",
+                read_at=_T0,
+                issue=4,
+            )
         )
-        start_late = write_axel_solicitation(
-            phase="start",
-            event_id="oo-start",
-            repository="owner/repo",
-            read_at=_T1,
-            issue=4,
+        start_late = _require(
+            write_axel_solicitation(
+                phase="start",
+                event_id="oo-start",
+                repository="owner/repo",
+                read_at=_T1,
+                issue=4,
+            )
         )
-        assert end_first is not None and start_late is not None
         bad = {
             "kind": "axel",
             "ts": "2026-12-01 10:00:00",
@@ -134,6 +147,38 @@ class TestL4MesuresPaliersAcceptance(unittest.TestCase):
         self.assertIn(rapport.donnees, {"partielle", "insuffisante"})
         self.assertEqual(rapport.palier_propose, "A0")
         self.assertTrue({"out_of_order", "bad_clock"} & set(rapport.motif))
+
+    def test_valid_pair_then_inverted_stays_partial(self) -> None:
+        """Paire valide puis sollicitation inversée : pas de montée."""
+        rows = (
+            _pair(1, _T0, _T1, "ok1")
+            + _pair(2, _T2, _T3, "ok2")
+            + [
+                _require(
+                    write_axel_solicitation(
+                        phase="end",
+                        event_id="inv-end",
+                        repository="owner/repo",
+                        read_at=_T4,
+                        issue=1,
+                    )
+                ),
+                _require(
+                    write_axel_solicitation(
+                        phase="start",
+                        event_id="inv-start",
+                        repository="owner/repo",
+                        read_at=_T5,
+                        issue=1,
+                    )
+                ),
+            ]
+        )
+        rapport = propose_palier(rows, palier_actuel="A0", seuils=_approved())
+        self.assertEqual(rapport.donnees, "partielle")
+        self.assertIn("out_of_order", rapport.motif)
+        self.assertEqual(rapport.palier_propose, "A0")
+        self.assertEqual(rapport.palier_actuel, "A0")
 
     def test_complete_with_approved_seuils_can_propose_one_step(self) -> None:
         rows = _pair(1, _T0, _T1, "m1") + _pair(2, _T2, _T3, "m2")
@@ -154,14 +199,15 @@ class TestL4MesuresPaliersAcceptance(unittest.TestCase):
 
     def test_retours_are_counted_environment_rollback_ignored(self) -> None:
         rows = _pair(9, _T0, _T1, "r1")
-        retour = write_retour_arriere(
-            kind="revert",
-            event_id="rev-1",
-            repository="owner/repo",
-            read_at=_T2,
-            issue=9,
+        retour = _require(
+            write_retour_arriere(
+                kind="revert",
+                event_id="rev-1",
+                repository="owner/repo",
+                read_at=_T2,
+                issue=9,
+            )
         )
-        assert retour is not None
         env = {
             "kind": "environment",
             "ts": "2026-12-01T11:00:00Z",
@@ -171,7 +217,7 @@ class TestL4MesuresPaliersAcceptance(unittest.TestCase):
             "environment": "staging",
         }
         rapport = propose_palier(
-            rows + [dict(retour), env],
+            rows + [retour, env],
             palier_actuel="A1",
             seuils=_approved(retours_arriere_max=0),
         )
@@ -182,14 +228,15 @@ class TestL4MesuresPaliersAcceptance(unittest.TestCase):
 
     def test_clock_is_injected_not_wall_clock(self) -> None:
         fixed = datetime(2020, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
-        payload = write_axel_solicitation(
-            phase="start",
-            event_id="clock",
-            repository="owner/repo",
-            read_at=fixed,
-            mission="m-clock",
+        payload = _require(
+            write_axel_solicitation(
+                phase="start",
+                event_id="clock",
+                repository="owner/repo",
+                read_at=fixed,
+                mission="m-clock",
+            )
         )
-        assert payload is not None
         self.assertEqual(payload["ts"], "2020-01-02T03:04:05Z")
 
     def test_propose_does_not_write_policy_or_autonomy_level(self) -> None:

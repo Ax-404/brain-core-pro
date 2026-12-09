@@ -97,16 +97,17 @@ def propose_palier(
     """Mesure et propose. Fonction pure : pas d'horloge, pas d'écriture."""
     current = _level(palier_actuel)
     motifs: list[str] = []
-    starts, ends, retours, ignored, bad_clock, out_of_order = _collect(payloads)
+    starts, ends, retours, ignored, bad_clock, collect_order = _collect(payloads)
 
     if ignored:
         motifs.append("payload_ignore")
     if bad_clock:
         motifs.append("bad_clock")
+
+    durations, open_starts, orphan_ends, pair_order = _pair(starts, ends)
+    out_of_order = collect_order + pair_order
     if out_of_order:
         motifs.append("out_of_order")
-
-    durations, open_starts, orphan_ends = _pair(starts, ends)
     if open_starts:
         motifs.append("axel_ouvert")
     if orphan_ends:
@@ -285,7 +286,6 @@ def _collect(
     for mission, rows in list(ends.items()):
         ends[mission] = sorted(rows, key=lambda item: item[0])
 
-    # Detect out-of-order pairs without consuming (informational for pairing).
     for mission, start_rows in starts.items():
         end_rows = ends.get(mission, [])
         if start_rows and end_rows and end_rows[0][0] < start_rows[0][0]:
@@ -310,10 +310,11 @@ def _mission_key(payload: Mapping[str, object]) -> str | None:
 def _pair(
     starts: Mapping[str, list[tuple[str, str]]],
     ends: Mapping[str, list[tuple[str, str]]],
-) -> tuple[list[int], int, int]:
+) -> tuple[list[int], int, int, int]:
     durations: list[int] = []
     open_starts = 0
     orphan_ends = 0
+    out_of_order = 0
     for mission in sorted(set(starts) | set(ends)):
         start_q = list(starts.get(mission, ()))
         end_q = list(ends.get(mission, ()))
@@ -322,12 +323,12 @@ def _pair(
             ts_end, _ = end_q.pop(0)
             delta = _seconds(ts_start, ts_end)
             if delta is None or delta < 0:
-                # désordonné : on consomme la paire sans durée
+                out_of_order += 1
                 continue
             durations.append(delta)
         open_starts += len(start_q)
         orphan_ends += len(end_q)
-    return durations, open_starts, orphan_ends
+    return durations, open_starts, orphan_ends, out_of_order
 
 
 def _seconds(start: str, end: str) -> int | None:
@@ -413,16 +414,18 @@ def _proposer(
     counts: Mapping[str, int],
     seuils: SeuilsPalier,
 ) -> tuple[str, list[str]]:
-    assert seuils.missions_min is not None
-    assert seuils.temps_axel_median_max_s is not None
-    assert seuils.retours_arriere_max is not None
+    missions_min = seuils.missions_min
+    median_max = seuils.temps_axel_median_max_s
+    retours_max = seuils.retours_arriere_max
+    if missions_min is None or median_max is None or retours_max is None:
+        raise AssertionError("seuils incomplets pour proposer")
     total_retours = sum(counts.values())
     motifs: list[str] = []
     if (
         median is not None
-        and missions >= seuils.missions_min
-        and median <= seuils.temps_axel_median_max_s
-        and total_retours <= seuils.retours_arriere_max
+        and missions >= missions_min
+        and median <= median_max
+        and total_retours <= retours_max
     ):
         nxt = _next_level(current)
         if nxt is None:
