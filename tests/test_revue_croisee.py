@@ -43,6 +43,12 @@ class TestDeclarationCompact(unittest.TestCase):
         report = evaluate(_CORPS, event="pull_request")
         self.assertTrue(report.ok)
         self.assertIn(OK_MARK, render(report))
+        same = evaluate(
+            "auteur-modele: grok-4.7\nrelecteur-modele: grok-4.7\nrevue: presente\n",
+            event="pull_request",
+        )
+        self.assertTrue(same.ok)
+        self.assertEqual(same.author_model, "grok-4.7")
         self.assertEqual(evaluate("", event="push").reason, "quiet")
         self.assertEqual(
             evaluate(

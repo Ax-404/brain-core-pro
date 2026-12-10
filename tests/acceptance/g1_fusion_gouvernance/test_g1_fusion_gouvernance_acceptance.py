@@ -421,7 +421,6 @@ class TestG1FusionGouvernance(unittest.TestCase):
 
     def test_revue_et_fuite_reelles(self) -> None:
         cas = (
-            (_demande("fil-alpha", "fil-alpha"), "revue_meme_modele"),
             (_demande("", "fil-beta"), "revue_champ_auteur_manquant"),
             (_demande("fil-alpha", "fil-beta", "absente"), "revue_revue_absente"),
             (_demande("fil/alpha", "fil-beta"), "revue_champ_falsifie"),

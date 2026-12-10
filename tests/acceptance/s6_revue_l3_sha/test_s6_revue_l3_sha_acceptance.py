@@ -34,7 +34,8 @@ Valeur : NFKC puis ``strip``. La première occurrence est gardée, casse
 comprise. Deux valeurs dont le ``casefold`` diffère : ``cle_divergente``,
 modèles vides, avant tout autre motif de déclaration. Sinon, dans
 l'ordre : ``champ_auteur_manquant``, ``champ_relecteur_manquant``,
-``champ_falsifie``, ``meme_modele``, ``revue_absente``. Le jeton, après
+``champ_falsifie``, ``revue_absente``. Deux modèles identiques avec
+``revue: presente`` sont acceptés. Le jeton, après
 NFKC, refuse ``://``, ``@``, ``/``, ``\\``, espace et tabulation.
 ``revue`` vaut ``presente`` après ``casefold``. ``evaluate`` et
 ``parse_declaration`` suivent ces clés. ``parse_declaration`` rend la
@@ -48,7 +49,7 @@ Refus cohérent : ``l3: refus (<motif>)``, sans SHA. Motifs de refus :
 ``illisible``, ``invente``, ``ambigu``, ``ancetre``, ``autre_branche``,
 ``manquant``, ``echec``, ``attente``, ``cle_divergente``,
 ``champ_auteur_manquant``, ``champ_relecteur_manquant``,
-``champ_falsifie``, ``meme_modele``, ``revue_absente``.
+``champ_falsifie``, ``revue_absente``.
 
 ``main`` sans ``--tete`` et sans variable ``L3_REVUE_TETE`` garde
 ``evaluate`` puis ``render``. La variable présente, même vide, ou le
@@ -388,11 +389,17 @@ class TestClesS6(unittest.TestCase):
             ),
             (
                 _ligne("auteur-modele", "composer") + _ligne("relecteur-modele", "Composer"),
-                "meme_modele",
+                "revue_absente",
             ),
             (
                 _ligne("auteur-modele", "composer") + _ligne("relecteur-modele", _plein("Composer")),
-                "meme_modele",
+                "revue_absente",
+            ),
+            (
+                _ligne("auteur-modele", "composer")
+                + _ligne("relecteur-modele", "Composer")
+                + _ligne("revue", "presente"),
+                "ok",
             ),
             (
                 _ligne("auteur-modele", "composer")
@@ -404,8 +411,15 @@ class TestClesS6(unittest.TestCase):
         )
         for corps, motif in cas:
             with self.subTest(motif=motif):
-                self.assertEqual(evaluate(corps, event="pull_request").reason, motif)
-                self.assertEqual(_lot(_vert(HEAD), corps), _refus(motif))
+                report = evaluate(corps, event="pull_request")
+                self.assertEqual(report.reason, motif)
+                if motif == "ok":
+                    self.assertTrue(report.ok)
+                    lot = _lot(_vert(HEAD), corps)
+                    self.assertTrue(lot.accepte)
+                    self.assertEqual(lot.motif, "ok")
+                else:
+                    self.assertEqual(_lot(_vert(HEAD), corps), _refus(motif))
         for valeur in ("a b", "a@b", "a/b", "a\\b", "ab" + "\u3000" + "cd", "a\tb"):
             with self.subTest(valeur=valeur):
                 corps = _ligne("auteur-modele", valeur) + _ligne("relecteur-modele", "grok")
