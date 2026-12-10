@@ -22,7 +22,7 @@ from brain_core.contracts import (
     VerificationOutcome,
     evaluate_closure_proof,
 )
-from brain_core.orchestrateur.errors import InvalidOrchestrateurError
+from brain_core.orchestrateur.errors import InvalidOrchestrateurError, MissingRuntimeIdError
 
 
 class LoopPhase(StrEnum):
@@ -114,12 +114,32 @@ def advance(
     current = replace(loop, mission=mission)
     if current.finished:
         raise InvalidOrchestrateurError("Une boucle terminée n'avance plus.")
-    if current.phase is LoopPhase.AUTHORIZATION or (
+    if (
+        current.phase is LoopPhase.EXECUTION
+        and current.execution is None
+        and not current.runtime_id
+    ):
+        raise MissingRuntimeIdError(
+            "La boucle en exécution ne porte pas d'identifiant de tâche."
+        )
+    if current.phase is LoopPhase.AUTHORIZATION:
+        return _after_execute(current, execute(mission))
+    if (
         current.phase is LoopPhase.EXECUTION
         and current.runtime_id
         and current.execution is None
     ):
-        return _after_execute(current, execute(mission))
+        loop_after, execution = _after_execute(current, execute(mission))
+        if loop_after.execution is not None and not loop_after.execution.in_progress:
+            passed = _verification_passed(loop_after.execution)
+            loop_after = replace(
+                loop_after,
+                phase=LoopPhase.VERIFICATION,
+                verification_passed=passed,
+                summary="Vérification de l'exécution.",
+            )
+            execution = None
+        return loop_after, execution
     if current.phase is LoopPhase.EXECUTION:
         passed = _verification_passed(current.execution)
         return (

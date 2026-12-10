@@ -9,3 +9,7 @@ class OrchestrateurError(Exception):
 
 class InvalidOrchestrateurError(OrchestrateurError, ValueError):
     """Levée lorsqu'un argument du tick est invalide."""
+
+
+class MissingRuntimeIdError(InvalidOrchestrateurError):
+    """Boucle en exécution sans identifiant de tâche : reprise refusée."""
