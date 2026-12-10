@@ -6,6 +6,7 @@ import threading
 import unittest
 from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 from brain_core.contracts import (
     DEFAULT_AUTHORIZED_AUTHOR,
@@ -29,6 +30,7 @@ from brain_core.garde import (
     config_from_env,
     human_event,
 )
+from brain_core.harnais.brief import ControleFiche, controler_fiche
 from brain_core.commande import run
 from brain_core.lecture import InvalidLectureError
 from brain_core.orchestrateur import Orchestrateur
@@ -548,3 +550,40 @@ class TestGuardRules(unittest.TestCase):
         self.assertEqual(sorted(found), ["plafond_journalier", "premier"])
         self.assertEqual(sum(1 for row in gate.rows if row[1] == "launched"), 1)
         self.assertEqual(sum(1 for row in gate.rows if row[1] == "stopped"), 1)
+
+
+class TestOpenedControlerFiche(unittest.TestCase):
+    def test_a_complete_brief_launches_with_the_supplied_reason(self) -> None:
+        guard = MemoryGuard()
+        decision = _ask(guard, "premier", number=7)
+        self.assertEqual((decision.outcome, decision.reason), ("launched", "premier"))
+        self.assertTrue(controler_fiche(BODY).accepte)
+
+    def test_an_incomplete_brief_is_refused_as_brief_incomplet(self) -> None:
+        guard = MemoryGuard()
+        incomplete = IssueView(
+            title="Titre",
+            body="### OBJECTIF\nseul\n",
+            state="open",
+            labels=(MISSION_GO_LABEL,),
+        )
+        decision = _ask(guard, "incomplet", number=8, view=incomplete)
+        self.assertEqual((decision.outcome, decision.reason), ("refused", "brief_incomplet"))
+
+    def test_a_rejected_fiche_never_exposes_controler_motifs(self) -> None:
+        guard = MemoryGuard()
+        with patch(
+            "brain_core.garde.controler_fiche",
+            return_value=ControleFiche(False, "fiche_absente", "objectif"),
+        ):
+            decision = _ask(guard, "trace", number=9)
+        self.assertEqual((decision.outcome, decision.reason), ("refused", "brief_incomplet"))
+        self.assertEqual(guard.records[0].reason, "brief_incomplet")
+
+    def test_controler_fiche_errors_are_not_swallowed(self) -> None:
+        def _boom(_body: object) -> ControleFiche:
+            raise RuntimeError("controle-fiche")
+
+        with patch("brain_core.garde.controler_fiche", side_effect=_boom):
+            with self.assertRaises(RuntimeError):
+                _ask(MemoryGuard(), "erreur", number=10)
