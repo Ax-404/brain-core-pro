@@ -58,8 +58,11 @@ class JournalAlert:
     """Écrit la ligne stable. Aucun envoi réseau."""
 
     def emit(self, avis: CorrectionEscalation | None = None, **champs: object) -> None:
-        del avis, champs
-        _LOG.warning("event=alerte reason=plafond_corrections")
+        escalation = _escalation_from_emit(avis, champs)
+        if escalation is None:
+            _LOG.warning("event=alerte reason=plafond_corrections")
+            return
+        _LOG.warning("%s", _journal_escalation(escalation))
 
 
 @dataclass(frozen=True)
@@ -318,8 +321,51 @@ def _escalation(request: CorrectionRequest) -> CorrectionEscalation:
     )
 
 
-def _sanitize_summary(request: CorrectionRequest) -> str:
-    text = request.attempt
+def _escalation_from_emit(
+    avis: CorrectionEscalation | None,
+    champs: Mapping[str, object] | object,
+) -> CorrectionEscalation | None:
+    if isinstance(avis, CorrectionEscalation):
+        return avis
+    if not isinstance(champs, Mapping) or not champs:
+        return None
+    reason = champs.get("reason", REASON)
+    target_kind = champs.get("target_kind")
+    target_number = champs.get("target_number")
+    attempts = champs.get("attempts")
+    source = champs.get("source")
+    summary = champs.get("summary")
+    if not isinstance(reason, str):
+        return None
+    if target_kind not in _KINDS or not isinstance(source, str) or source not in _SOURCES:
+        return None
+    if type(target_number) is not int or type(attempts) is not int:
+        return None
+    if not isinstance(summary, str) or not summary.strip():
+        return None
+    return CorrectionEscalation(
+        reason,
+        str(target_kind),
+        target_number,
+        attempts,
+        source,
+        _journal_summary(summary),
+    )
+
+
+def _journal_escalation(escalation: CorrectionEscalation) -> str:
+    summary = _journal_summary(escalation.summary)
+    return (
+        f"event=alerte reason={escalation.reason} "
+        f"target_kind={escalation.target_kind} "
+        f"target_number={escalation.target_number} "
+        f"attempts={escalation.attempts} "
+        f"source={escalation.source} "
+        f"summary={summary}"
+    )
+
+
+def _journal_summary(text: str) -> str:
     cleaned = "".join(character for character in text if character >= " " and character not in "\r\n\t")
     cleaned = _EMAIL.sub("", cleaned)
     cleaned = _IP.sub("", cleaned)
@@ -328,6 +374,11 @@ def _sanitize_summary(request: CorrectionRequest) -> str:
     folded = " ".join(part for part in parts if part and "@" not in part and "/" not in part).strip()
     if len(folded) > _SUMMARY_LEN:
         folded = folded[:_SUMMARY_LEN].rstrip()
+    return folded
+
+
+def _sanitize_summary(request: CorrectionRequest) -> str:
+    folded = _journal_summary(request.attempt)
     if not folded:
         folded = f"{request.source}:{request.kind}:{request.number}"
     return folded
