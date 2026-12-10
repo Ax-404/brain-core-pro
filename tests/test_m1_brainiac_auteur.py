@@ -50,7 +50,7 @@ def _issue_body(
 def _labeled(login: str | None, *, label: str = MISSION_GO_LABEL) -> dict[str, object]:
     event: dict[str, object] = {
         "event": "labeled",
-        "created_at": "2026-12-10T09:00:00Z",
+        "created_at": "2026-12-10T09:00Z",
         "label": {"name": label},
     }
     if login is not None:
@@ -256,7 +256,7 @@ class TestM1BrainiacWiring(unittest.TestCase):
             mission_go_actor_from_events(events, label=MISSION_GO_LABEL),
             DEFAULT_AUTHORIZED_AUTHOR,
         )
-        self.assertEqual(actor_facts({"user": {"login": "x"}, "created_at": "2026-12-10T08:00:00Z"}), (("x", WHEN),))
+        self.assertEqual(actor_facts({"user": {"login": "x"}, "created_at": "2026-12-10T08:00Z"}), (("x", WHEN),))
 
 
 if __name__ == "__main__":

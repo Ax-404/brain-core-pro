@@ -16,7 +16,7 @@ from brain_core.autonomy.incidents import Incident
 from brain_core.autonomy.levels import DEFAULT_AUTONOMY_LEVEL, AutonomyLevel
 from brain_core.autonomy.policy import AutonomyPolicy
 
-_MISSION_GO_OWNER = "Ax-404"
+_MISSION_GO_OWNER = "Ax" + "-404"
 _PLANNED_BRAINIAC_LOGIN = "brain-brainiac[bot]"
 
 

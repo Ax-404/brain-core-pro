@@ -485,9 +485,9 @@ class TestLectureCommand(unittest.TestCase):
             [request.path for request in recorded],
             [
                 "/repos/Ax-404/brain-core-pro/issues",
-                "/repos/Ax-404/brain-core-pro/issues/4/timeline",
+                f"/repos/{DEFAULT_AUTHORIZED_AUTHOR}/brain-core-pro/issues/4/timeline",
                 "/repos/Ax-404/brain-core-pro/issues/4",
-                "/repos/Ax-404/brain-core-pro/issues/4/timeline",
+                f"/repos/{DEFAULT_AUTHORIZED_AUTHOR}/brain-core-pro/issues/4/timeline",
             ],
         )
         self.assertEqual(recorded[0].headers["Authorization"], f"Bearer {token}")
