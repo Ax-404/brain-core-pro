@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from brain_core.harnais.brief import read_brief
+from brain_core.harnais.brief import controler_fiche
 
 _LOG = logging.getLogger("brain_core.garde")
 DEFAULT_MIN_INTERVAL_SECONDS = 21600
@@ -334,7 +334,7 @@ def _last_launch(records: tuple[GuardRecord, ...], issue_number: int) -> GuardRe
 
 
 def _opened(claim: GuardClaim, reason: str) -> tuple[GuardDecision, bool]:
-    if read_brief(claim.view.body) is None:
+    if not controler_fiche(claim.view.body).accepte:
         return _decision(claim.issue_number, "refused", "brief_incomplet"), True
     return _decision(claim.issue_number, "launched", reason), True
 
