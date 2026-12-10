@@ -478,10 +478,16 @@ class TestGuardRules(unittest.TestCase):
                 {"user": {"login": DEFAULT_AUTHORIZED_AUTHOR}, "created_at": "2026-12-03T11:30:00Z"},
             ],
         }
+        def transport(request: object) -> object:
+            path = getattr(request, "path", "")
+            if isinstance(path, str) and path.endswith("/timeline"):
+                return []
+            return payload
+
         issue = GitHubForge(
             owner="Ax-404",
             repo="exemple",
-            transport=lambda _request: payload,
+            transport=transport,
             token="jeton-factice",  # nosec B106 # valeur factice
         ).get_issue(26)
         moments = {stamp for _login, stamp in issue.actors}

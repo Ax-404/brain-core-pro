@@ -161,6 +161,7 @@ def evaluate_mission(
     - ``brain/stop`` (ou ``global_stop=True``) coupe immédiatement la boucle.
     - Une mission exige une issue ouverte, un auteur autorisé (``Ax-404`` par
       défaut) et l'étiquette ``brain/mission-go``.
+    - Un acteur vide sur ``brain/mission-go`` est refusé.
     - ``brain/proposition`` attend le propriétaire et n'est pas une mission.
     """
     if not isinstance(issue, IssueSnapshot):
@@ -222,9 +223,19 @@ def evaluate_mission(
             mission=None,
         )
 
-    if issue.mission_go_actor is not None and issue.effective_autonomy is not None:
+    actor = issue.mission_go_actor
+    if isinstance(actor, str) and not actor.strip():
+        return MissionDecision(
+            status=MissionStatus.REJECTED,
+            eligible=False,
+            halted=False,
+            reasons=("unauthorized_mission_go_actor",),
+            mission=None,
+        )
+
+    if actor is not None and issue.effective_autonomy is not None:
         if not authorize_mission_go_actor(
-            issue.mission_go_actor,
+            actor,
             effective=issue.effective_autonomy,
         ):
             return MissionDecision(
