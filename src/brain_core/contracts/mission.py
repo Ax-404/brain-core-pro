@@ -7,14 +7,20 @@ from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 
+from brain_core.autonomy.levels import AutonomyLevel
 from brain_core.contracts.errors import InvalidContractError
 from brain_core.contracts.refs import IssueRef, require_strict_bool
+from brain_core.identities import BRAINIAC_GITHUB_APP_LOGIN
 
 
 MISSION_GO_LABEL = "brain/mission-go"
 PROPOSITION_LABEL = "brain/proposition"
 STOP_LABEL = "brain/stop"
 DEFAULT_AUTHORIZED_AUTHOR = "Ax-404"
+DEFAULT_AUTHORIZED_AUTHORS: tuple[str, ...] = (
+    DEFAULT_AUTHORIZED_AUTHOR,
+    BRAINIAC_GITHUB_APP_LOGIN,
+)
 OPEN_ISSUE_STATE = "open"
 ACCEPTANCE_ROOT = "tests/acceptance"
 _MISSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
@@ -50,6 +56,8 @@ class IssueSnapshot:
     author: str
     state: str = OPEN_ISSUE_STATE
     labels: tuple[str, ...] = ()
+    mission_go_actor: str | None = None
+    effective_autonomy: AutonomyLevel | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.ref, IssueRef):
@@ -69,6 +77,16 @@ class IssueSnapshot:
         ):
             raise InvalidContractError(
                 "Le champ 'labels' doit être un tuple de chaînes."
+            )
+        if self.mission_go_actor is not None and not isinstance(self.mission_go_actor, str):
+            raise InvalidContractError(
+                "Le champ 'mission_go_actor' doit être une chaîne ou None."
+            )
+        if self.effective_autonomy is not None and not isinstance(
+            self.effective_autonomy, AutonomyLevel
+        ):
+            raise InvalidContractError(
+                "Le champ 'effective_autonomy' doit être un palier ou None."
             )
 
 
@@ -99,6 +117,27 @@ class MissionDecision:
     mission: Mission | None = None
 
 
+def launch_effective_autonomy_for_snapshot() -> AutonomyLevel:
+    """Palier effectif courant pour qualifier ``brain/mission-go`` à la lecture."""
+    from brain_core.autonomy.mission import evaluate_mission_launch
+
+    return evaluate_mission_launch().effective
+
+
+def allowed_mission_go_actors(*, effective: AutonomyLevel) -> frozenset[str]:
+    """Logins autorisés à poser ``brain/mission-go`` (aligné sur ``autonomy.mission``)."""
+    from brain_core.autonomy.mission import allowed_mission_go_actors as _allowed
+
+    return _allowed(effective=effective)
+
+
+def authorize_mission_go_actor(actor: str, *, effective: AutonomyLevel) -> bool:
+    """Indique si ``actor`` peut poser ``brain/mission-go`` à ce palier."""
+    from brain_core.autonomy.mission import authorize_mission_go_actor as _authorize
+
+    return _authorize(actor, effective=effective)
+
+
 def is_stop_active(
     labels: Iterable[str] = (),
     *,
@@ -114,7 +153,7 @@ def is_stop_active(
 def evaluate_mission(
     issue: IssueSnapshot,
     *,
-    authorized_authors: Collection[str] = (DEFAULT_AUTHORIZED_AUTHOR,),
+    authorized_authors: Collection[str] = DEFAULT_AUTHORIZED_AUTHORS,
     global_stop: bool = False,
 ) -> MissionDecision:
     """Qualifie une issue selon les règles de la boucle.
@@ -182,6 +221,19 @@ def evaluate_mission(
             reasons=("missing_mission_go_label",),
             mission=None,
         )
+
+    if issue.mission_go_actor is not None and issue.effective_autonomy is not None:
+        if not authorize_mission_go_actor(
+            issue.mission_go_actor,
+            effective=issue.effective_autonomy,
+        ):
+            return MissionDecision(
+                status=MissionStatus.REJECTED,
+                eligible=False,
+                halted=False,
+                reasons=("unauthorized_mission_go_actor",),
+                mission=None,
+            )
 
     return MissionDecision(
         status=MissionStatus.ELIGIBLE,

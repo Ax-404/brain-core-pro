@@ -29,6 +29,8 @@ from brain_core.statut import (
     sha_ok,
 )
 from brain_core.forge.app_token import InstallationTokens
+from brain_core.contracts.mission import MISSION_GO_LABEL
+from brain_core.identities import mission_go_actor_from_events
 from brain_core.forge.ports import (
     ForgeComment,
     ForgeError,
@@ -202,6 +204,10 @@ def _parse_github_issue(raw: Mapping[str, Any]) -> ForgeIssue:
         else str(item)
         for item in raw_labels
     )
+    events = raw.get("events")
+    timeline: tuple[Mapping[str, object], ...] = ()
+    if isinstance(events, list):
+        timeline = tuple(item for item in events if isinstance(item, Mapping))
     return ForgeIssue(
         number=int(raw["number"]),
         title=str(raw["title"]),
@@ -212,6 +218,7 @@ def _parse_github_issue(raw: Mapping[str, Any]) -> ForgeIssue:
         is_pull_request="pull_request" in raw,
         updated_at=parse_updated_at(raw.get("updated_at")),
         actors=actor_facts(raw),
+        mission_go_actor=mission_go_actor_from_events(timeline, label=MISSION_GO_LABEL),
     )
 
 

@@ -297,6 +297,13 @@ def _qualify(
 ) -> QualifiedIssue:
     labels = _require_labels(issue.labels)
     ref = IssueRef(repository=repository, number=issue.number)
+    from brain_core.contracts.mission import launch_effective_autonomy_for_snapshot
+
+    effective = (
+        launch_effective_autonomy_for_snapshot()
+        if issue.mission_go_actor is not None
+        else None
+    )
     snapshot = IssueSnapshot(
         ref=ref,
         title=issue.title,
@@ -304,6 +311,8 @@ def _qualify(
         author=issue.author,
         state=issue.state,
         labels=labels,
+        mission_go_actor=issue.mission_go_actor,
+        effective_autonomy=effective,
     )
     if authorized_authors is None:
         decision = evaluate_mission(snapshot)

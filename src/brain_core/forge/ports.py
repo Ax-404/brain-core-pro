@@ -111,6 +111,7 @@ class ForgeIssue:
     pr_metadata: PullRequestMetadata | None = None
     updated_at: datetime | None = None
     actors: tuple[tuple[str, datetime], ...] = ()
+    mission_go_actor: str | None = None
 
 
 @dataclass(frozen=True)
