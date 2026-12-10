@@ -7,6 +7,7 @@ est refusée. Le port d'alerte écrit une ligne et n'ouvre aucun envoi.
 from __future__ import annotations
 
 import logging
+import re
 import threading
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -25,6 +26,9 @@ _SIGNAL_KINDS = frozenset({"comment", "change", "commit"})
 _HUMAN_KINDS = frozenset({"comment", "change"})
 _AGENTS = frozenset({"cursor-agent"})
 _OUTCOMES = frozenset({"counted", "stopped"})
+_EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+_IP = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+_SUMMARY_LEN = 120
 
 
 class CorrectionError(Exception):
@@ -34,14 +38,27 @@ class CorrectionError(Exception):
 class AlertPort(Protocol):
     """Port neutre. Une autre implémentation peut remplacer l'écriture locale."""
 
-    def emit(self) -> None:
+    def emit(self, avis: CorrectionEscalation | None = None, **champs: object) -> None:
         """Signale le plafond, sans réseau."""
+
+
+@dataclass(frozen=True)
+class CorrectionEscalation:
+    """Escalade immuable au passage à ``stopped``."""
+
+    reason: str
+    target_kind: str
+    target_number: int
+    attempts: int
+    source: str
+    summary: str
 
 
 class JournalAlert:
     """Écrit la ligne stable. Aucun envoi réseau."""
 
-    def emit(self) -> None:
+    def emit(self, avis: CorrectionEscalation | None = None, **champs: object) -> None:
+        del avis, champs
         _LOG.warning("event=alerte reason=plafond_corrections")
 
 
@@ -91,6 +108,7 @@ class Transition:
     decision: CorrectionDecision
     alert: bool
     changed: bool
+    escalation: CorrectionEscalation | None = None
 
 
 @dataclass(frozen=True)
@@ -158,6 +176,8 @@ def decide(
     if existing is not None:
         return _replay(attempts, last_at, blocked, existing, changed)
     if attempts >= CEILING:
+        if blocked:
+            return _held_blocked(attempts, last_at, request)
         return _stop(attempts, request)
     return _count(attempts, request)
 
@@ -210,9 +230,9 @@ class MemoryCorrectionLedger(_Book):
 
     def note(self, request: CorrectionRequest) -> CorrectionDecision:
         with self._lock:
-            decision, alert = self._note(request)
-        if alert:
-            self._alert.emit()
+            decision, escalation = self._note(request)
+        if escalation is not None:
+            self._alert.emit(escalation)
         return decision
 
     def observe(self, kind: str, number: int, signals: tuple[CorrectionSignal, ...]) -> None:
@@ -226,7 +246,7 @@ class MemoryCorrectionLedger(_Book):
                 return None
             return self.remember(issue_number)
 
-    def _note(self, request: CorrectionRequest) -> tuple[CorrectionDecision, bool]:
+    def _note(self, request: CorrectionRequest) -> tuple[CorrectionDecision, CorrectionEscalation | None]:
         key = (_kind(request.kind), _number(request.number))
         state = self._states.get(key, _State(0, None, False))
         existing = self._seen.get((*key, request.attempt))
@@ -234,7 +254,8 @@ class MemoryCorrectionLedger(_Book):
         self._states[key] = _State(result.attempts, result.last_at, result.blocked)
         if result.record is not None:
             self._seen[(*key, result.record.attempt)] = result.record
-        return result.decision, result.alert
+        escalation = result.escalation if result.alert else None
+        return result.decision, escalation
 
     def _observe(self, kind: str, number: int, signals: tuple[CorrectionSignal, ...]) -> None:
         key = (_kind(kind), _number(number))
@@ -260,19 +281,56 @@ def _replay(
         attempts,
         not stopped,
     )
-    return Transition(attempts, last_at, blocked, None, decision, False, changed)
+    return Transition(attempts, last_at, blocked, None, decision, False, changed, None)
 
 
 def _stop(attempts: int, request: CorrectionRequest) -> Transition:
     record = AttemptRecord(request.attempt, request.source, "stopped", request.now)
     decision = CorrectionDecision("stopped", REASON, attempts, False)
-    return Transition(attempts, request.now, True, record, decision, True, True)
+    escalation = _escalation(request)
+    return Transition(attempts, request.now, True, record, decision, True, True, escalation)
+
+
+def _held_blocked(
+    attempts: int,
+    last_at: datetime | None,
+    request: CorrectionRequest,
+) -> Transition:
+    record = AttemptRecord(request.attempt, request.source, "stopped", request.now)
+    decision = CorrectionDecision("stopped", REASON, attempts, False)
+    return Transition(attempts, last_at, True, record, decision, False, True, None)
 
 
 def _count(attempts: int, request: CorrectionRequest) -> Transition:
     record = AttemptRecord(request.attempt, request.source, "counted", request.now)
     decision = CorrectionDecision("counted", request.source, attempts + 1, True)
-    return Transition(attempts + 1, request.now, False, record, decision, False, True)
+    return Transition(attempts + 1, request.now, False, record, decision, False, True, None)
+
+
+def _escalation(request: CorrectionRequest) -> CorrectionEscalation:
+    return CorrectionEscalation(
+        REASON,
+        request.kind,
+        request.number,
+        CEILING,
+        request.source,
+        _sanitize_summary(request),
+    )
+
+
+def _sanitize_summary(request: CorrectionRequest) -> str:
+    text = request.attempt
+    cleaned = "".join(character for character in text if character >= " " and character not in "\r\n\t")
+    cleaned = _EMAIL.sub("", cleaned)
+    cleaned = _IP.sub("", cleaned)
+    cleaned = cleaned.replace("://", "")
+    parts = cleaned.split()
+    folded = " ".join(part for part in parts if part and "@" not in part and "/" not in part).strip()
+    if len(folded) > _SUMMARY_LEN:
+        folded = folded[:_SUMMARY_LEN].rstrip()
+    if not folded:
+        folded = f"{request.source}:{request.kind}:{request.number}"
+    return folded
 
 
 def _request(request: CorrectionRequest) -> None:

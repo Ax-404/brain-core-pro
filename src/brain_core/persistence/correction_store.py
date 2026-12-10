@@ -9,6 +9,7 @@ from brain_core.corrections import (
     AttemptRecord,
     CorrectionDecision,
     CorrectionError,
+    CorrectionEscalation,
     CorrectionRequest,
     CorrectionSignal,
     JournalAlert,
@@ -69,9 +70,9 @@ class PostgresCorrectionStore(_Book):
 
     def note(self, request: CorrectionRequest) -> CorrectionDecision:
         with transaction(self._connection):
-            decision, alert = self._note(request)
-        if alert:
-            self._alert.emit()
+            decision, escalation = self._note(request)
+        if escalation is not None:
+            self._alert.emit(escalation)
         return decision
 
     def observe(self, kind: str, number: int, signals: tuple[CorrectionSignal, ...]) -> None:
@@ -88,7 +89,7 @@ class PostgresCorrectionStore(_Book):
             return None
         return self.remember(issue_number)
 
-    def _note(self, request: CorrectionRequest) -> tuple[CorrectionDecision, bool]:
+    def _note(self, request: CorrectionRequest) -> tuple[CorrectionDecision, CorrectionEscalation | None]:
         cursor = self._connection.cursor()
         try:
             cursor.execute(_LOCK)
@@ -103,7 +104,8 @@ class PostgresCorrectionStore(_Book):
             self._save(cursor, request.kind, request.number, result)
         finally:
             cursor.close()
-        return result.decision, result.alert
+        escalation = result.escalation if result.alert else None
+        return result.decision, escalation
 
     def _observe(self, kind: str, number: int, signals: tuple[CorrectionSignal, ...]) -> None:
         cursor = self._connection.cursor()

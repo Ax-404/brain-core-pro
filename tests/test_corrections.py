@@ -42,9 +42,14 @@ SHA = "a" * 40
 class _Capture:
     def __init__(self) -> None:
         self.calls = 0
+        self.avis: list[object] = []
 
-    def emit(self) -> None:
+    def emit(self, avis: object | None = None, **champs: object) -> None:
         self.calls += 1
+        if avis is not None:
+            self.avis.append(avis)
+        elif champs:
+            self.avis.append(champs)
 
 
 class _RecetteLedger:
