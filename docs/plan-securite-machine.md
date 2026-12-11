@@ -180,19 +180,19 @@ Ce n’est pas un second refus unique pour toute la liste.
 
 **Nominaux**
 
-- [ ] Rapport / preuve de lot : job `test` success pour le SHA court et long de la tête.
-- [ ] Rejeu de preuve : le SHA déclaré = `git rev-parse HEAD` de la livraison.
+- [x] Rapport / preuve de lot : job `test` success pour le SHA court et long de la tête. *(implémenté sur branche ; en vigueur à la fusion Axel)*
+- [x] Rejeu de preuve : le SHA déclaré = `git rev-parse HEAD` de la livraison. *(implémenté sur branche ; en vigueur à la fusion Axel)*
 
 **Négatifs**
 
-- [ ] Succès CI sur un ancêtre ou une autre branche présenté comme preuve de la tête → refus.
-- [ ] SHA tronqué ambigu ou inventé → refus.
+- [x] Succès CI sur un ancêtre ou une autre branche présenté comme preuve de la tête → refus. *(implémenté sur branche ; en vigueur à la fusion Axel)*
+- [x] SHA tronqué ambigu ou inventé → refus. *(implémenté sur branche ; en vigueur à la fusion Axel)*
 
-**Fichiers / modules (prévus) :** documentation de preuve (faits durables / fiche story § Preuves), éventuel script de contrôle sous `scripts/ci/` ; `tests/acceptance/s5_ci_tete_exacte/` ; pas de nouveau workflow obligatoire.
+**Fichiers / modules :** documentation de preuve (faits durables / fiche story § Preuves), éventuel script de contrôle sous `scripts/ci/` ; `tests/acceptance/s5_ci_tete_exacte/` ; pas de nouveau workflow obligatoire.
 
 **Hors périmètre :** nouveau check required, ruleset, settings.
 
-**Tests :** `tests/acceptance/s5_ci_tete_exacte/` (nouveau dossier mission, absent de `main`) ; cas déterministes de comparaison SHA ; pas d’appel forge obligatoire dans l’oracle unitaire.
+**Tests :** `tests/acceptance/s5_ci_tete_exacte/` ; cas déterministes de comparaison SHA ; pas d’appel forge obligatoire dans l’oracle unitaire.
 
 #### S6 — preuve revue L3 liée au SHA de tête
 
@@ -200,23 +200,23 @@ Ce n’est pas un second refus unique pour toute la liste.
 
 **Nominaux**
 
-- [ ] Corps PR avec clés L3 valides (après NFKC) ; le même modèle peut figurer deux fois → passage `scripts/ci/revue_croisee.py` sur le job de la tête.
-- [ ] Preuve de lot : sortie CI L3 + SHA tête (court et long) coïncident avec `git rev-parse HEAD`.
-- [ ] Événement `pull_request` de type `edited` relance le contrôle L3 sur le corps à jour.
-- [ ] Clés L3 présentées sous formes Unicode équivalentes (NFKC) sont traitées comme les mêmes clés.
+- [x] Corps PR avec clés L3 valides (après NFKC) ; le même modèle peut figurer deux fois → passage `scripts/ci/revue_croisee.py` sur le job de la tête. *(implémenté sur branche ; en vigueur à la fusion Axel)*
+- [x] Preuve de lot : sortie CI L3 + SHA tête (court et long) coïncident avec `git rev-parse HEAD`. *(implémenté sur branche ; en vigueur à la fusion Axel)*
+- [x] Événement `pull_request` de type `edited` relance le contrôle L3 sur le corps à jour. *(implémenté sur branche ; en vigueur à la fusion Axel)*
+- [x] Clés L3 présentées sous formes Unicode équivalentes (NFKC) sont traitées comme les mêmes clés. *(implémenté sur branche ; en vigueur à la fusion Axel)*
 
 **Négatifs**
 
-- [ ] Champ manquant, jeton falsifié, `revue` absente → refus.
-- [ ] Preuve L3 d’un ancêtre / autre SHA présentée comme preuve de la tête → refus.
-- [ ] Même clé L3 répétée avec des valeurs divergentes → refus.
-- [ ] Hors `pull_request` sans corps : sortie calme (comportement actuel conservé).
+- [x] Champ manquant, jeton falsifié, `revue` absente → refus. *(implémenté sur branche ; en vigueur à la fusion Axel)*
+- [x] Preuve L3 d’un ancêtre / autre SHA présentée comme preuve de la tête → refus. *(implémenté sur branche ; en vigueur à la fusion Axel)*
+- [x] Même clé L3 répétée avec des valeurs divergentes → refus. *(implémenté sur branche ; en vigueur à la fusion Axel)*
+- [x] Hors `pull_request` sans corps : sortie calme (comportement actuel conservé). *(implémenté sur branche ; en vigueur à la fusion Axel)*
 
-**Fichiers / modules (prévus) :** `src/brain_core/revue_croisee.py`, `scripts/ci/revue_croisee.py`, `.github/workflows/ci.yml` (types `pull_request` dont `edited`), `tests/acceptance/s6_revue_l3_sha/`.
+**Fichiers / modules :** `src/brain_core/revue_croisee.py`, `scripts/ci/revue_croisee.py`, `.github/workflows/ci.yml` (types `pull_request` dont `edited`), `tests/acceptance/s6_revue_l3_sha/`.
 
 **Hors périmètre :** ruleset ; settings ; nouveau check required.
 
-**Tests :** `tests/acceptance/s6_revue_l3_sha/` (nouveau dossier mission, absent de `main` ; ne pas ajouter sous `tests/acceptance/l3-revue-croisee/`) ; CI job `test` ; aucun appel modèle.
+**Tests :** `tests/acceptance/s6_revue_l3_sha/` (ne pas ajouter sous `tests/acceptance/l3-revue-croisee/`) ; CI job `test` ; aucun appel modèle.
 
 ### Jalons proposés (non approuvés) — fiches courtes
 
