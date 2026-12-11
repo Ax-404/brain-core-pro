@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess  # nosec B404 # liste fixe
 import sys
 from pathlib import Path
@@ -12,6 +13,7 @@ from brain_core.identite_agent import controler_plage, rendre
 
 
 _FORMAT = "%an <%ae>%x1f%cn <%ce>"
+_TETE = "IDENTITE_TETE"
 
 
 def main(argv: list[str] | None = None, root: Path | None = None) -> int:
@@ -23,7 +25,7 @@ def main(argv: list[str] | None = None, root: Path | None = None) -> int:
     repo = root if root is not None else Path(__file__).resolve().parents[2]
     try:
         base = _choose_base(repo, _requested_base(args))
-        texte = _git_texte(repo, base)
+        texte = _git_texte(repo, base, _borne(repo))
     except (OSError, ValueError) as error:
         sys.stdout.write(_public_motif(error) + "\n")
         return 2
@@ -38,9 +40,21 @@ def _usage_refuse(args: list[str]) -> bool:
     return len(args) != 2 or args[0] != "--base"
 
 
-def _git_texte(root: Path, base: str) -> str:
+def _borne(root: Path) -> str:
+    """Tête de la demande, ou HEAD hors pull request.
+
+    Sur une pull request, checkout pose HEAD sur le commit de fusion
+    de la forge. La plage s'arrête à la tête citée, pas à ce commit.
+    """
+    brut = os.environ.get(_TETE, "").strip()
+    if not brut or set(brut) <= {"0"}:
+        return "HEAD"
+    return _choose_base(root, brut)
+
+
+def _git_texte(root: Path, base: str, tete: str) -> str:
     result = subprocess.run(  # nosec B603, B607 # liste fixe
-        ["git", "log", "--reverse", "--format=" + _FORMAT, f"{base}..HEAD"],
+        ["git", "log", "--reverse", "--format=" + _FORMAT, f"{base}..{tete}"],
         cwd=root,
         capture_output=True,
         check=False,

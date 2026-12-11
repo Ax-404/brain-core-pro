@@ -39,6 +39,11 @@ class TestIdentiteAgentCi(unittest.TestCase):
         flux = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("\n        run: python scripts/ci/identite_agent.py\n", flux)
         self.assertIn("DIFF_CONTROL_BASE:", flux)
+        self.assertIn(
+            "IDENTITE_TETE: ${{ github.event.pull_request.head.sha }}\n"
+            "        run: python scripts/ci/identite_agent.py\n",
+            flux,
+        )
         source = SCRIPT.read_text(encoding="utf-8")
         self.assertIn("from brain_core.identite_agent import controler_plage, rendre", source)
         for mot in _RESEAU:
@@ -81,6 +86,38 @@ class TestIdentiteAgentCi(unittest.TestCase):
         self.assertIn("base absente", sortie)
         self.assertNotIn("/home", sortie)
 
+    def test_fusion_hors_tete_de_demande(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            base = self._base(repo)
+            self._branche(repo)
+            self._commit(repo, "lot conforme", LOGIN, LOGIN)
+            tete = self._sha(repo)
+            subprocess.run(  # nosec B603, B607 # liste fixe
+                ["git", "-C", repo, "checkout", "-q", "main"],
+                check=True,
+            )
+            self._merge(repo, "fusion de la forge", LOGIN, "forge")
+            code, sortie = self._run(repo, ["--base", base], tete=tete)
+            self.assertEqual((code, sortie), (0, ""))
+            code, sortie = self._run(repo, ["--base", base])
+            self.assertEqual((code, sortie), (1, "ecart\n"))
+
+    def test_commit_hors_login_reste_refuse(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            base = self._base(repo)
+            self._branche(repo)
+            self._commit(repo, "identite hors login", "cursor-agent", "cursor-agent")
+            tete = self._sha(repo)
+            subprocess.run(  # nosec B603, B607 # liste fixe
+                ["git", "-C", repo, "checkout", "-q", "main"],
+                check=True,
+            )
+            self._merge(repo, "fusion de la forge", LOGIN, "forge")
+            code, sortie = self._run(repo, ["--base", base], tete=tete)
+        self.assertEqual((code, sortie), (1, "login\n"))
+
     def test_plage_vide(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
@@ -89,8 +126,11 @@ class TestIdentiteAgentCi(unittest.TestCase):
         self.assertEqual(code, 1, msg=sortie)
         self.assertEqual(sortie, "illisible\n")
 
-    def _run(self, repo: Path, args: list[str]) -> tuple[int, str]:
+    def _run(self, repo: Path, args: list[str], *, tete: str | None = None) -> tuple[int, str]:
         previous = os.environ.pop("DIFF_CONTROL_BASE", None)
+        precedente = os.environ.pop("IDENTITE_TETE", None)
+        if tete is not None:
+            os.environ["IDENTITE_TETE"] = tete
         buf = io.StringIO()
         try:
             with redirect_stdout(buf):
@@ -98,6 +138,10 @@ class TestIdentiteAgentCi(unittest.TestCase):
         finally:
             if previous is not None:
                 os.environ["DIFF_CONTROL_BASE"] = previous
+            if precedente is None:
+                os.environ.pop("IDENTITE_TETE", None)
+            else:
+                os.environ["IDENTITE_TETE"] = precedente
         return code, buf.getvalue()
 
     def _base(self, repo: Path) -> str:
@@ -111,10 +155,31 @@ class TestIdentiteAgentCi(unittest.TestCase):
         )
         (repo / "note.md").write_text("base\n", encoding="utf-8")
         self._commit(repo, "commit de base", "base", "base")
+        return self._sha(repo)
+
+    def _branche(self, repo: Path) -> None:
+        subprocess.run(  # nosec B603, B607 # liste fixe
+            ["git", "-C", repo, "checkout", "-q", "-b", "demande"],
+            check=True,
+        )
+
+    def _sha(self, repo: Path) -> str:
         return subprocess.check_output(  # nosec B603, B607 # liste fixe
             ["git", "-C", repo, "rev-parse", "HEAD"],
             text=True,
         ).strip()
+
+    def _merge(self, repo: Path, message: str, author: str, committer: str) -> None:
+        env = os.environ.copy()
+        env["GIT_AUTHOR_NAME"] = author
+        env["GIT_COMMITTER_NAME"] = committer
+        env["GIT_AUTHOR_EMAIL"] = "bot@" + HOST
+        env["GIT_COMMITTER_EMAIL"] = "bot@" + HOST
+        subprocess.run(  # nosec B603, B607 # liste fixe
+            ["git", "-C", repo, "merge", "--no-ff", "-q", "-m", message, "demande"],
+            check=True,
+            env=env,
+        )
 
     def _commit(self, repo: Path, message: str, author: str, committer: str) -> None:
         note = repo / "note.md"
