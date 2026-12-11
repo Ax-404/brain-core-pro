@@ -106,15 +106,15 @@ Ordre imposé : S1 → S2 → S3 → S4 → S5 → S6. Chaque jalon = **une PR d
 
 **Nominaux**
 
-- [ ] Les suites d’acceptation et contrôles CI du dépôt passent sans socket sortant ni client modèle.
-- [ ] Un test qui tenterait un appel modèle / HTTP sortant échoue de façon déterministe (garde ou mock d’interdiction).
+- [x] Les suites d’acceptation et contrôles CI du dépôt passent sans socket sortant ni client modèle. *(implémenté sur branche ; en vigueur à la fusion Axel)*
+- [x] Un test qui tenterait un appel modèle / HTTP sortant échoue de façon déterministe (garde ou mock d’interdiction). *(implémenté sur branche ; en vigueur à la fusion Axel)*
 
 **Négatifs**
 
-- [ ] Présence d’une URL réelle ou d’un SDK modèle sur le chemin CI → refus documenté.
-- [ ] Contournement par variable d’environnement « opt-in réseau » absente du contrat → refus.
+- [x] Présence d’une URL réelle ou d’un SDK modèle sur le chemin CI → refus documenté. *(implémenté sur branche ; en vigueur à la fusion Axel)*
+- [x] Contournement par variable d’environnement « opt-in réseau » absente du contrat → refus. *(implémenté sur branche ; en vigueur à la fusion Axel)*
 
-**Fichiers / modules (prévus) :** scripts sous `scripts/ci/`, `tests/acceptance/s2_pas_reseau_ci/`, documentation dans ce plan.
+**Fichiers / modules :** `src/brain_core/pas_reseau_ci.py` (`controler_chemin`, `activer_garde`, `rendre`), entrée `scripts/ci/pas_reseau_ci.py`, `tests/conftest.py`, `tests/test_pas_reseau_ci.py`, `tests/acceptance/s2_pas_reseau_ci/` ; étape du job `test` dans `.github/workflows/ci.yml`. Le chemin est ce job : scripts CI, modules locaux importés, conftest et ce workflow. `docs/gouvernance.yml` inchangé (`scripts/ci/` déjà préfixe).
 
 **Hors périmètre :** évals hors CI (Brainiac modèle hors CI, J3), ruleset, settings.
 
