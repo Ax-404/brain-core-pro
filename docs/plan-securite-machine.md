@@ -47,7 +47,7 @@ Cible alignée perso (mise en œuvre = jalon S6, pas d’implémentation dans ce
 
 ## L4 — mesures et paliers (en vigueur)
 
-L0 à L3 restent en vigueur. Le temps Axel par mission et les retours arrière sont mesurés dans `cycle_journal` (payloads JSONB, kinds `axel` / `retour` ; `start` / `end` et `revert` / `rollback` / `reopen` sont des `decision`, pas des kinds). Les sollicitations Axel passent par un point d'entrée explicite (`write_axel_solicitation`) : pas d'estimation. Un rapport propose un palier ; il n'écrit jamais `AutonomyLevel` ni `docs/politique-autonomie.yml`. Les seuils vivent dans `docs/seuils-paliers-l4.yml` (liste de gouvernance), marqués `proposes_non_approuves` tant qu'Axel ne les a pas approuvés : tant que le statut n'est pas `approuves`, `palier_propose` = `palier_actuel` même avec des données complètes. Données partielles ou insuffisantes : `palier_propose` = `palier_actuel`. Aucune migration nouvelle : JSONB `0011` suffit. Aucun déploiement.
+L0 à L3 restent en vigueur. Le temps Axel par mission et les retours arrière sont mesurés dans `cycle_journal` (payloads JSONB, kinds `axel` / `retour` ; `start` / `end` et `revert` / `rollback` / `reopen` sont des `decision`, pas des kinds). Les sollicitations Axel passent par un point d'entrée explicite (`write_axel_solicitation`) : pas d'estimation. Un rapport propose un palier ; il n'écrit jamais `AutonomyLevel` ni `docs/politique-autonomie.yml`. Les seuils de `docs/seuils-paliers-l4.yml` (liste de gouvernance) sont décidés, statut `approuves` : missions_min 15, temps_axel_median_max_s 3600, retours_arriere_max 2. Le rapport propose seulement. Tant que le statut n'est pas `approuves`, `palier_propose` = `palier_actuel`, y compris avec des données complètes. Données partielles ou insuffisantes : `palier_propose` = `palier_actuel`. Aucune migration nouvelle : JSONB `0011` suffit. Aucun déploiement.
 
 ## Plus tard — harnais et Brainiac
 
@@ -287,4 +287,4 @@ Statut **PROPOSÉ** partout. Pas d’implémentation ici. Pas de ruleset / setti
 1. **Ordre J3 vs S1–S6** — Brainiac (J3) avant, après, ou entrelacé avec les jalons gouvernance S1–S6 ?
 2. **Identité S3** — tranchée le 11/12/2026 : l’identité de commit du lot est le login `brain-pro-dev-bot[bot]`.
 3. **Installer Antigravity / Claude Code / modèle maison** — oui/non, lesquels, et sous quelles frontières (registre fail-closed ci-dessus).
-4. **Approbation des seuils L4** — passer `docs/seuils-paliers-l4.yml` de `proposes_non_approuves` à `approuves` (et fixer les clés numériques) par PR de gouvernance, ou laisser non approuvés.
+4. **Approbation des seuils L4** — tranchée le 2026-12-11 : `docs/seuils-paliers-l4.yml` a le statut `approuves`, missions_min 15, temps_axel_median_max_s 3600, retours_arriere_max 2.
