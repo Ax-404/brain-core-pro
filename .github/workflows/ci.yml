@@ -62,6 +62,12 @@ jobs:
       - name: Controler le reseau des oracles
         run: python scripts/ci/pas_reseau_ci.py
 
+      - name: Controler l'identite de commit
+        env:
+          DIFF_CONTROL_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          IDENTITE_TETE: ${{ github.event.pull_request.head.sha }}
+        run: python scripts/ci/identite_agent.py
+
       - name: Analyser les secrets
         run: python scripts/ci/scan_secrets.py
 
