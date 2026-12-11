@@ -1,0 +1,9 @@
+{
+  "depot": "exemple/depot",
+  "forge": "github",
+  "evenements": [
+    {"cle": "cle-a", "kind": "push", "code": "ok", "empreinte": "a"},
+    {"cle": "cle-a", "kind": "comment", "code": "ko", "empreinte": "b"},
+    {"cle": "cle-b", "kind": "push", "code": "ok", "empreinte": "c"}
+  ]
+}
