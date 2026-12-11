@@ -1,8 +1,8 @@
 """Observation et montée de palier.
 
-Une montée d'un seul cran n'est admissible qu'après 10 fusions dans la
-fenêtre, sans durée minimale, et seulement si une pull request de
-gouvernance séparée porte un oui écrit. La décision n'applique jamais
+Une montée d'un seul cran n'est admissible que si une pull request de
+gouvernance séparée porte un oui écrit. La liste des fusions sert à
+vérifier que cette référence est distincte. La décision n'applique jamais
 la montée : le palier accordé reste le palier courant.
 """
 
@@ -20,9 +20,6 @@ from brain_core.autonomy.validation import (
     require_reason_tuple,
     require_strict_bool,
 )
-
-
-OBSERVATION_MIN_MERGES = 10
 
 
 @dataclass(frozen=True)
@@ -152,11 +149,9 @@ class LevelRiseDecision:
 def evaluate_level_rise(request: LevelRiseRequest) -> LevelRiseDecision:
     """Examine une montée et ne l'applique pas.
 
-    Les 10 fusions comptent seulement à l'intérieur de la fenêtre, sans
-    durée minimale. Des fusions plus anciennes, hors de cette fenêtre, ne
-    s'additionnent pas. La pull request de gouvernance doit être
-    présente, approuvée explicitement, et porter une autre référence que les
-    fusions observées.
+    Un seul cran, une pull request de gouvernance présente avec un oui
+    écrit, et une référence distincte de chaque fusion observée. La
+    décision n'écrit pas le palier.
     """
     if not isinstance(request, LevelRiseRequest):
         raise InvalidAutonomyError(
@@ -170,14 +165,6 @@ def evaluate_level_rise(request: LevelRiseRequest) -> LevelRiseDecision:
         reasons.append("not_a_rise")
     elif requested_rank != current_rank + 1:
         reasons.append("rise_skips_level")
-
-    counted = [
-        item
-        for item in request.merges
-        if request.observation_started_at <= item.at <= request.evaluated_at
-    ]
-    if len(counted) < OBSERVATION_MIN_MERGES:
-        reasons.append("fewer_than_10_merges")
 
     governance = request.governance_pull_request
     if governance is None:

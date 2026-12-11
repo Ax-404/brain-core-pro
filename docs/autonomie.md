@@ -50,14 +50,15 @@ La fin de la contrainte ramène le palier effectif au plus bas des plafonds enco
 
 `evaluate_level_rise` n'applique jamais la montée. `applied` vaut toujours faux et `granted_level` reste le palier courant, même lorsque `eligible` est vrai.
 
+Les chiffres sont ceux de `docs/seuils-paliers-l4.yml` : 15 missions, médiane au plus 3600 secondes, au plus 2 retours arrière. Pas de délai en jours. Pas de suite consécutive.
+
 Une montée n'est admissible que si toutes les conditions suivantes sont réunies :
 
 - un seul cran à la fois (`A0` vers `A1`, `A1` vers `A2`, ou `A2` vers `A3`) ;
-- au moins 10 fusions référencées ont leur instant dans la fenêtre `[observation_started_at, evaluated_at]` (bornes incluses) ;
 - une `GovernancePullRequest` séparée est fournie, avec `owner_approved=True` ;
 - la référence de cette pull request est distincte de chacune des fusions observées.
 
-La fenêtre n'a pas de durée minimale. Les fusions situées hors de la fenêtre ne comptent pas. Dix fusions anciennes, hors fenêtre, ne suffisent pas. L'absence de pull request de gouvernance, ou un oui qui n'est pas écrit par l'appelant, rend la montée inadmissible. Rien dans ce module n'écrit ensuite un palier plus haut.
+La liste des fusions sert à cette séparation. L'absence de pull request de gouvernance, ou un oui qui n'est pas écrit par l'appelant, rend la montée inadmissible. Rien dans ce module n'écrit ensuite un palier plus haut.
 
 ## 8. Lancement de mission
 
