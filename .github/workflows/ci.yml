@@ -59,6 +59,9 @@ jobs:
       - name: Lancer pytest
         run: pytest
 
+      - name: Controler le reseau des oracles
+        run: python scripts/ci/pas_reseau_ci.py
+
       - name: Analyser les secrets
         run: python scripts/ci/scan_secrets.py
 
