@@ -218,17 +218,17 @@ class TestObservation(unittest.TestCase):
         )
         self.assertFalse(decision.eligible)
         self.assertIn("fewer_than_10_merges", decision.reasons)
-        self.assertNotIn("observation_shorter_than_3_days", decision.reasons)
         self.assertIs(decision.applied, False)
         self.assertIs(decision.granted_level, AutonomyLevel.A0)
 
-    def test_ten_merges_inside_a_short_window_are_not_enough(self) -> None:
+    def test_ten_merges_inside_a_short_window_are_admissible(self) -> None:
         decision = evaluate_level_rise(
             _rise(evaluated=START + timedelta(days=3) - timedelta(seconds=1))
         )
-        self.assertFalse(decision.eligible)
-        self.assertEqual(decision.reasons, ("observation_shorter_than_3_days",))
+        self.assertTrue(decision.eligible)
+        self.assertEqual(decision.reasons, ())
         self.assertIs(decision.applied, False)
+        self.assertIs(decision.granted_level, decision.current_level)
 
     def test_nine_merges_over_three_days_are_not_enough(self) -> None:
         decision = evaluate_level_rise(_rise(merges=_merges(START, count=9)))

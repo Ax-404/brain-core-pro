@@ -23,7 +23,6 @@ from brain_core.autonomy.merge_guard import (
 )
 from brain_core.autonomy.mission import MissionLaunchDecision, evaluate_mission_launch
 from brain_core.autonomy.observation import (
-    OBSERVATION_MIN_DAYS,
     OBSERVATION_MIN_MERGES,
     GovernancePullRequest,
     LevelRiseDecision,
@@ -51,7 +50,6 @@ __all__ = [
     "MergeActor",
     "MergeGuardDecision",
     "MissionLaunchDecision",
-    "OBSERVATION_MIN_DAYS",
     "OBSERVATION_MIN_MERGES",
     "ObservedMerge",
     "ProductionDecision",

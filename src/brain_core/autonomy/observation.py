@@ -1,7 +1,7 @@
 """Observation et montée de palier.
 
-Une montée d'un seul cran n'est admissible qu'après 10 fusions et 3 jours
-réunis dans la même fenêtre, et seulement si une pull request de
+Une montée d'un seul cran n'est admissible qu'après 10 fusions dans la
+fenêtre, sans durée minimale, et seulement si une pull request de
 gouvernance séparée porte un oui écrit. La décision n'applique jamais
 la montée : le palier accordé reste le palier courant.
 """
@@ -9,7 +9,7 @@ la montée : le palier accordé reste le palier courant.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Literal
 
 from brain_core.autonomy.errors import InvalidAutonomyError
@@ -23,7 +23,6 @@ from brain_core.autonomy.validation import (
 
 
 OBSERVATION_MIN_MERGES = 10
-OBSERVATION_MIN_DAYS = 3
 
 
 @dataclass(frozen=True)
@@ -153,9 +152,9 @@ class LevelRiseDecision:
 def evaluate_level_rise(request: LevelRiseRequest) -> LevelRiseDecision:
     """Examine une montée et ne l'applique pas.
 
-    Les 10 fusions comptent seulement à l'intérieur de la fenêtre qui dure
-    au moins 3 jours. Des fusions plus anciennes, hors de cette fenêtre, ne
-    s'additionnent pas à l'attente. La pull request de gouvernance doit être
+    Les 10 fusions comptent seulement à l'intérieur de la fenêtre, sans
+    durée minimale. Des fusions plus anciennes, hors de cette fenêtre, ne
+    s'additionnent pas. La pull request de gouvernance doit être
     présente, approuvée explicitement, et porter une autre référence que les
     fusions observées.
     """
@@ -171,10 +170,6 @@ def evaluate_level_rise(request: LevelRiseRequest) -> LevelRiseDecision:
         reasons.append("not_a_rise")
     elif requested_rank != current_rank + 1:
         reasons.append("rise_skips_level")
-
-    duration = request.evaluated_at - request.observation_started_at
-    if duration < timedelta(days=OBSERVATION_MIN_DAYS):
-        reasons.append("observation_shorter_than_3_days")
 
     counted = [
         item

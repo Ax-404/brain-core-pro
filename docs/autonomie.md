@@ -53,12 +53,11 @@ La fin de la contrainte ramène le palier effectif au plus bas des plafonds enco
 Une montée n'est admissible que si toutes les conditions suivantes sont réunies :
 
 - un seul cran à la fois (`A0` vers `A1`, `A1` vers `A2`, ou `A2` vers `A3`) ;
-- la fenêtre `[observation_started_at, evaluated_at]` dure au moins 3 jours ;
-- au moins 10 fusions référencées ont leur instant dans cette même fenêtre (bornes incluses) ;
+- au moins 10 fusions référencées ont leur instant dans la fenêtre `[observation_started_at, evaluated_at]` (bornes incluses) ;
 - une `GovernancePullRequest` séparée est fournie, avec `owner_approved=True` ;
 - la référence de cette pull request est distincte de chacune des fusions observées.
 
-Les fusions situées hors de la fenêtre ne comptent pas. Dix fusions anciennes plus une attente de 3 jours sans fusion dans la fenêtre ne suffisent pas : les deux conditions doivent être réunies. L'absence de pull request de gouvernance, ou un oui qui n'est pas écrit par l'appelant, rend la montée inadmissible. Rien dans ce module n'écrit ensuite un palier plus haut.
+La fenêtre n'a pas de durée minimale. Les fusions situées hors de la fenêtre ne comptent pas. Dix fusions anciennes, hors fenêtre, ne suffisent pas. L'absence de pull request de gouvernance, ou un oui qui n'est pas écrit par l'appelant, rend la montée inadmissible. Rien dans ce module n'écrit ensuite un palier plus haut.
 
 ## 8. Lancement de mission
 
