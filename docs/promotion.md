@@ -125,6 +125,6 @@ Les migrations passent par `MigrationRunner(connection).upgrade(...)`. Elles uti
 
 Le nouveau code refuse de démarrer en `prod` sans ligne `prod` (`promotion_incomplete`). D'où l'écriture de cette ligne avant le redémarrage.
 
-### 8.4 Limitation connue de `--dry-run`
+### 8.4 Sortie de `--dry-run`
 
-`--dry-run` sort avec le code 0 même si une des cinq conditions vaut 0. La preuve utile est la ligne journal `event=promouvoir` qui porte les cinq codes à `1` ou `0`. Correctif prévu dans un lot de code ultérieur, pas dans la pull request qui documente cette limitation.
+Après la ligne journal `event=promouvoir`, une condition à 0 fait sortir 2. Les cinq à 1 font sortir 0. Rien n'est écrit.
