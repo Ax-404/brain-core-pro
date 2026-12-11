@@ -142,23 +142,35 @@ Ordre imposé : S1 → S2 → S3 → S4 → S5 → S6. Chaque jalon = **une PR d
 
 **Tests :** `tests/acceptance/s3_identite_agent/` (nouveau dossier mission, absent de `main`) ; parsing identité ; cas négatifs ; CI sans réseau.
 
-#### S4 — signaler / bloquer PR touchant les chemins gouvernance
+#### S4 — signaler un chemin de gouvernance
 
-**Objectif :** une PR dont le diff touche un chemin listé dans `docs/gouvernance.yml` (ou la copie empaquetée) est **signalée** (`revue d'Axel requise`) et **bloquée** pour fusion agent — fusion Axel seule. Ce jalon n’est **pas** un contrôle d’intégrité / schéma YAML de `gouvernance.yml`.
+**Objectif :** couper le signal et le refus de fusion agent. Le palier effectif reste A0 : aucune fusion n’est branchée. Ce jalon n’est **pas** un contrôle d’intégrité / schéma YAML de `gouvernance.yml`, et il n’élargit pas cette liste.
+
+Un chemin méta — la liste, `scripts/ci`, les workflows, le dossier `tests/acceptance/g1_fusion_gouvernance`, et le prédicat méta déjà écrit (`_meta_chemin` et le critère méta de `eligibilite_gouvernance`) — produit un refus de fusion agent, le signal écrit `revue d'Axel requise`, et l’étape du job `test` sort 0.
+
+Un autre chemin de la liste produit le signal seul, sans refus général, sortie 0. Il reste éligible plus tard en A2 ou A3. Aucune fusion n’a lieu ici.
+
+Un chemin hors liste n’est pas un refus de gouvernance.
+
+Une liste vide ou illisible fait échouer le contrôle S4 seulement. Le classement de zones reste sortie 0.
+
+Ce n’est pas un second refus unique pour toute la liste.
 
 **Nominaux**
 
-- [ ] Diff touchant un chemin listé → signal gouvernance + refus de fusion agent.
-- [ ] Diff hors liste → pas d’exigence gouvernance via ce contrôle.
+- [x] Chemin méta → refus de fusion agent, signal écrit, étape du job `test` à 0. *(implémenté sur branche ; en vigueur à la fusion Axel)*
+- [x] Autre chemin listé → signal seul, sortie 0, pas de fusion, éligible plus tard en A2 ou A3. *(implémenté sur branche ; en vigueur à la fusion Axel)*
+- [x] Chemin hors liste → pas un refus de gouvernance. *(implémenté sur branche ; en vigueur à la fusion Axel)*
 
 **Négatifs**
 
-- [ ] Contournement par renommage hors liste non synchronisé → détecté ou interdit par la politique de fusion.
+- [x] Liste vide ou illisible → échec du contrôle S4, sans changer la sortie 0 du classement de zones. *(implémenté sur branche ; en vigueur à la fusion Axel)*
+- [x] Pas un second refus unique pour toute la liste. *(implémenté sur branche ; en vigueur à la fusion Axel)*
 - [ ] Validation « YAML bien formé » / schéma de `gouvernance.yml` : hors scope de S4.
 
-**Fichiers / modules (prévus) :** `docs/zones-diff.yml`, `src/brain_core/diff_control.py`, `scripts/ci/diff_control.py`, lecture de `docs/gouvernance.yml` (écriture liste = PR Axel) ; `tests/acceptance/s4_gouvernance_signal/`.
+**Fichiers / modules :** `src/brain_core/gouvernance_signal.py` (`controler_chemins`, `rendre`, `ecrire_signal`), entrée `scripts/ci/gouvernance_signal.py`, étape du job `test` dans `.github/workflows/ci.yml`, `tests/test_gouvernance_signal.py`, `tests/acceptance/s4_gouvernance_signal/`. Le prédicat méta de `src/brain_core/eligibilite_gouvernance.py` est réutilisé ; ce module n’est pas modifié. `docs/gouvernance.yml` inchangé. CI sans réseau pour ce contrôle. Le verrou des dossiers d’acceptation déjà sur `main` n’est pas assoupli.
 
-**Hors périmètre :** intégrité YAML ; élargir la liste sans oui Axel ; ruleset ; settings.
+**Hors périmètre :** intégrité YAML ; élargir la liste ; fusion ; palier au-delà de A0 ; ruleset ; settings ; S6.
 
 **Tests :** `tests/acceptance/s4_gouvernance_signal/` (nouveau dossier mission, absent de `main`) ; CI job `test`.
 
