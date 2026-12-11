@@ -16,7 +16,7 @@ Les tests du dépôt passent. Le flux d'intégration lance pytest sur cet état.
 
 L'analyse des secrets passe. `scripts/ci/scan_secrets.py` parcourt les fichiers suivis et signale un marqueur sans recopier la valeur trouvée. Un marqueur empêche la publication. L'absence de secret est un constat sur le contenu suivi : aucun jeton, aucune clé, aucun mot de passe assigné dans la demande.
 
-L'identité du commit est celle du dépôt. L'auteur et le committer sont `brain-pro-dev-bot[bot] <362340953+brain-pro-dev-bot[bot]@users.noreply.github.com>`, l'identité écrite dans `docs/faits-durables.md`. Une autre identité empêche la publication.
+L'identité du commit est celle du dépôt. L'auteur et le committer sont `brain-pro-dev-bot[bot]`, l'identité écrite dans `docs/faits-durables.md`. Une autre identité empêche la publication.
 
 Le relecteur ne fusionne pas pour faire ces constats. Lire, lancer les tests et lire l'analyse ne sont pas une fusion.
 

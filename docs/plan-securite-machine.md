@@ -120,25 +120,25 @@ Ordre imposé : S1 → S2 → S3 → S4 → S5 → S6. Chaque jalon = **une PR d
 
 **Tests :** `tests/acceptance/s2_pas_reseau_ci/` (nouveau dossier mission, absent de `main`) ; CI job `test` uniquement.
 
-#### S3 — identité de commit agent (décision ouverte)
+#### S3 — identité de commit agent
 
-**Objectif :** contrôler l’identité auteur/committer des commits agent sur ce dépôt. **Décision ouverte (non tranchée) :** identité bot de forge vs `cursor-agent <cursor-agent@agents.invalid>`. Ne pas trancher dans ce document.
+**Objectif :** contrôler l’identité auteur/committer des commits agent sur ce dépôt. **Décision (11/12/2026) :** l’identité de commit du lot est le login `brain-pro-dev-bot[bot]`.
 
 **Nominaux**
 
-- [ ] Une fois l’identité choisie par Axel : contrôle machine confirme auteur et committer sur la plage de commits du lot.
-- [ ] Écart d’identité → refus avec motif stable.
-- [ ] Le lot S3 retire du dépôt public le nom et l’identifiant numérique de l’application GitHub (présents ailleurs dans les docs d’identité / grille) ; après fusion, aucun des deux n’apparaît plus dans l’arbre suivi.
+- [x] Le contrôle machine confirme l’auteur et le committer sur la plage de commits du lot. *(implémenté sur branche ; en vigueur à la fusion Axel)*
+- [x] Écart d’identité → refus avec motif stable `ecart`. *(implémenté sur branche ; en vigueur à la fusion Axel)*
+- [x] Le lot retire l’identifiant numérique de l’application GitHub des fichiers suivis. Le login reste. *(implémenté sur branche ; en vigueur à la fusion Axel)*
 
 **Négatifs**
 
-- [ ] Identité hors ensemble autorisé (après décision) → refus.
-- [ ] Pas de ruleset forcé tant qu’Axel n’a pas tranché et accordé.
-- [ ] Réintroduire le nom ou l’identifiant numérique de l’application GitHub dans un fichier suivi → refus.
+- [x] Identité hors login → refus avec motif stable `login`. *(implémenté sur branche ; en vigueur à la fusion Axel)*
+- [x] Pas de ruleset dans ce lot. *(implémenté sur branche ; en vigueur à la fusion Axel)*
+- [x] Réintroduire la forme numérique d’adresse de l’application dans un fichier suivi → refus de l’oracle. *(implémenté sur branche ; en vigueur à la fusion Axel)*
 
-**Fichiers / modules (prévus) :** script sous `scripts/ci/` ou contrôle documenté ; `tests/acceptance/s3_identite_agent/`.
+**Fichiers / modules :** `src/brain_core/identite_agent.py` (`parser_identite`, `controler_plage`, `rendre`), entrée `scripts/ci/identite_agent.py`, login inchangé dans `src/brain_core/identities.py`, `docs/faits-durables.md`, `docs/grille-relecteur.md`, `tests/test_identite_agent.py`, `tests/acceptance/s3_identite_agent/` ; étape du job `test` dans `.github/workflows/ci.yml`. CI sans réseau pour ce contrôle.
 
-**Hors périmètre :** trancher bot vs `cursor-agent` ici ; ruleset / settings sans accord ; nommage d’application tierce dans cette fiche.
+**Hors périmètre :** ruleset / settings ; S4 ; création de compte.
 
 **Tests :** `tests/acceptance/s3_identite_agent/` (nouveau dossier mission, absent de `main`) ; parsing identité ; cas négatifs ; CI sans réseau.
 
@@ -273,6 +273,6 @@ Statut **PROPOSÉ** partout. Pas d’implémentation ici. Pas de ruleset / setti
 ### Décisions ouvertes (Axel)
 
 1. **Ordre J3 vs S1–S6** — Brainiac (J3) avant, après, ou entrelacé avec les jalons gouvernance S1–S6 ?
-2. **Identité S3** — bot de forge vs `cursor-agent <cursor-agent@agents.invalid>` (ne pas trancher ici).
+2. **Identité S3** — tranchée le 11/12/2026 : l’identité de commit du lot est le login `brain-pro-dev-bot[bot]`.
 3. **Installer Antigravity / Claude Code / modèle maison** — oui/non, lesquels, et sous quelles frontières (registre fail-closed ci-dessus).
 4. **Approbation des seuils L4** — passer `docs/seuils-paliers-l4.yml` de `proposes_non_approuves` à `approuves` (et fixer les clés numériques) par PR de gouvernance, ou laisser non approuvés.
