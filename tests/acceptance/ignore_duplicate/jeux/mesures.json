@@ -1,0 +1,10 @@
+{
+  "depot": "exemple/depot",
+  "mission": "mission-exemple",
+  "kind": "axel",
+  "evenements": [
+    {"cle": "cle-a", "decision": "start", "ordre": 1},
+    {"cle": "cle-a", "decision": "end", "ordre": 2},
+    {"cle": "cle-b", "decision": "end", "ordre": 2}
+  ]
+}
