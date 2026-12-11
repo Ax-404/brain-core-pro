@@ -23,28 +23,29 @@ _REFUS = "refus fusion agent"
 _RESEAU = ("socket", "urllib", "httpx", "requests", "urlopen", "curl ")
 
 
-def _load():
-    spec = importlib.util.spec_from_file_location("gouvernance_signal_ci", SCRIPT)
-    if spec is None or spec.loader is None:
-        raise AssertionError(SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
+def _ouvrir():
+    nom = "lot_signal_ci"
+    origine = importlib.util.spec_from_file_location(nom, SCRIPT)
+    chargeur = None if origine is None else origine.loader
+    if origine is None or chargeur is None:
+        raise RuntimeError(nom)
+    module = importlib.util.module_from_spec(origine)
+    sys.modules[nom] = module
+    chargeur.exec_module(module)
     return module
 
 
-def _git(repo: Path, *args: str) -> None:
-    subprocess.run(  # nosec B603, B607 # liste fixe
-        ["git", "-C", repo.as_posix(), *args],
-        check=True,
-        capture_output=True,
-    )
+def _commande(repo: Path, *morceaux: str) -> None:
+    appel = ["git", "-C", str(repo), *morceaux]
+    fini = subprocess.run(appel, check=False, capture_output=True)  # nosec B603
+    if fini.returncode != 0:
+        raise RuntimeError(morceaux[0])
 
 
 class TestGouvernanceSignal(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.mod = _load()
+        cls.mod = _ouvrir()
 
     def test_usage_et_base_absente(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -65,10 +66,10 @@ class TestGouvernanceSignal(unittest.TestCase):
             cible = repo / "docs" / "gouvernance.yml"
             cible.parent.mkdir()
             cible.write_text("chemins:\n  - README.md\n", encoding="utf-8")
-            _git(repo, "add", "-A")
-            _git(repo, "commit", "-q", "-m", "liste")
-            _git(repo, "mv", "docs/gouvernance.yml", "README.md")
-            _git(repo, "commit", "-q", "-m", "sortie")
+            _commande(repo, "add", "-A")
+            _commande(repo, "commit", "-q", "-m", "liste")
+            _commande(repo, "mv", "docs/gouvernance.yml", "README.md")
+            _commande(repo, "commit", "-q", "-m", "sortie")
             code, texte = self._run(repo)
         self.assertEqual(code, 0, msg=texte)
         self.assertIn(_REFUS, texte)
@@ -84,8 +85,8 @@ class TestGouvernanceSignal(unittest.TestCase):
             self._base(repo)
             (repo / "docs").mkdir()
             (repo / "docs" / "politique.md").write_text("note\n", encoding="utf-8")
-            _git(repo, "add", "-A")
-            _git(repo, "commit", "-q", "-m", "liste")
+            _commande(repo, "add", "-A")
+            _commande(repo, "commit", "-q", "-m", "liste")
             previous = os.environ.get("GITHUB_STEP_SUMMARY")
             os.environ["GITHUB_STEP_SUMMARY"] = synthese.as_posix()
             try:
@@ -127,12 +128,12 @@ class TestGouvernanceSignal(unittest.TestCase):
         return code, buf.getvalue()
 
     def _base(self, repo: Path) -> None:
-        _git(repo, "init", "-q", "-b", "main")
-        _git(repo, "config", "user.email", "bot@" + "example.invalid")
-        _git(repo, "config", "user.name", "bot")
+        _commande(repo, "init", "-q", "-b", "main")
+        _commande(repo, "config", "user.email", "bot@" + "example.invalid")
+        _commande(repo, "config", "user.name", "bot")
         (repo / "note.txt").write_text("base\n", encoding="utf-8")
-        _git(repo, "add", "note.txt")
-        _git(repo, "commit", "-q", "-m", "base")
+        _commande(repo, "add", "note.txt")
+        _commande(repo, "commit", "-q", "-m", "base")
 
 
 def _section_s4() -> str:
