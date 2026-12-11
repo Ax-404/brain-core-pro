@@ -1,9 +1,9 @@
 """Adaptateur d'exécution branché sur le port de harnais.
 
-``execute`` démarre puis interroge. Tant que la tâche est en création ou
-en cours, le résultat reste ouvert et la lecture suivante interroge le
-même identifiant. Le résultat rendu ne contient pas le modèle demandé
-au transport.
+``execute`` résout l'identifiant, lit le quota, puis appelle start et
+query. Tant que la tâche est en création ou en cours, le résultat reste
+ouvert et la lecture suivante interroge le même identifiant. Le résultat
+rendu ne contient pas le modèle demandé au transport.
 """
 
 from __future__ import annotations
@@ -26,8 +26,11 @@ from brain_core.harnais.port import (
 )
 from brain_core.harnais.routing import (
     DEFAULT_HARNESS_ID,
+    HarnessRegistry,
     author_route,
     known_harness_ids,
+    load_harness_registry,
+    require_admissible_quota,
     resolve_harness_id,
     validate_known,
 )
@@ -54,19 +57,21 @@ class HarnessExecutionAdapter:
         default_harness: str = DEFAULT_HARNESS_ID,
         known: frozenset[str] | None = None,
         credit_limited: bool = True,
+        registry: HarnessRegistry | None = None,
     ) -> None:
         if not isinstance(authorization, Authorization):
             raise HarnessRefusedError()
         if type(credit_limited) is not bool:
             raise HarnessRefusedError()
-        registry = validate_known(known_harness_ids() if known is None else known)
-        if default_harness not in registry:
+        known_ids = validate_known(known_harness_ids() if known is None else known)
+        if default_harness not in known_ids:
             raise HarnessRefusedError()
         self._port = HarnessPort(transport)
         self._authorization = authorization
         self._default_harness = default_harness
-        self._known = registry
+        self._known = known_ids
         self._credit_limited = credit_limited
+        self._registry = registry
 
     def __repr__(self) -> str:
         return (
@@ -84,11 +89,13 @@ class HarnessExecutionAdapter:
                 "Le paramètre 'request' doit être une instance de ExecutionRequest."
             )
         labels = request.mission.labels
+        default_id, entries = load_harness_registry(self._registry)
         harness_id = resolve_harness_id(
             labels,
-            default=self._default_harness,
+            default=default_id,
             known=self._known,
         )
+        require_admissible_quota(harness_id, entries)
         task = Task(
             harness_id=harness_id,
             issue_number=request.mission.issue.number,
