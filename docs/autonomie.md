@@ -50,7 +50,7 @@ La fin de la contrainte ramène le palier effectif au plus bas des plafonds enco
 
 `evaluate_level_rise` n'applique jamais la montée. `applied` vaut toujours faux et `granted_level` reste le palier courant, même lorsque `eligible` est vrai.
 
-Les chiffres sont ceux de `docs/seuils-paliers-l4.yml` : 15 missions, médiane au plus 3600 secondes, au plus 2 retours arrière. Pas de délai en jours. Pas de suite consécutive.
+Les chiffres sont ceux de `docs/seuils-paliers-l4.yml` : 15 missions, médiane au plus 3600 secondes, au plus 2 retours arrière. 15 demandes de fusion égalent 15 missions. Une mission comptée est une demande de fusion. Les trois conditions sont ensemble. La pull request de gouvernance qui porte le oui reste distincte de ces 15. Pas de délai en jours. Pas de suite consécutive.
 
 Une montée n'est admissible que si toutes les conditions suivantes sont réunies :
 

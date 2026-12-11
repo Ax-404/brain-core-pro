@@ -309,6 +309,7 @@ class TestAutonomyPackageBoundaries(unittest.TestCase):
         self.assertIn("15 missions", text)
         self.assertIn("3600", text)
         self.assertIn("2 retours", text)
+        self.assertIn("une mission comptée est une demande de fusion", text)
         self.assertNotIn("10 fusions", text)
         self.assertNotIn("3 jours", text)
         self.assertIn("preuve « staging validé »", text)
