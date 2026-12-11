@@ -97,6 +97,11 @@ jobs:
           DIFF_CONTROL_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: python scripts/ci/diff_control.py zones
 
+      - name: Signaler la gouvernance du diff
+        env:
+          DIFF_CONTROL_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python scripts/ci/gouvernance_signal.py
+
       - name: Lire l'etat du job
         id: etat_job
         if: github.event_name != 'pull_request'
