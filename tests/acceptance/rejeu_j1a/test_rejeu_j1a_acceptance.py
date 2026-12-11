@@ -93,7 +93,7 @@ class TestRejeuJ1aAcceptance(unittest.TestCase):
                 self.assertIn("illisible", verdict.ecarts)
                 self.assertEqual(dict(verdict.observations)["kind-inconnu"], "illisible")
 
-    def test_palier_seuils_non_approuves_sans_ecriture(self) -> None:
+    def test_palier_seuils_approuves_sans_ecriture(self) -> None:
         payloads = load_payloads(FIXTURES / "palier_non_approuves.json")
         scenario = load_scenario(SCENARIOS / "palier_non_approuves.json")
         if payloads is None or scenario is None:
@@ -101,7 +101,7 @@ class TestRejeuJ1aAcceptance(unittest.TestCase):
         before_docs = POLICY.read_bytes()
         before_pkg = POLICY_PKG.read_bytes()
         seuils = load_seuils()
-        self.assertFalse(seuils.approuves)
+        self.assertTrue(seuils.approuves)
         verdict = rejeu_cycle_journal(
             payloads,
             scenario,

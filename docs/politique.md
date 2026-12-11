@@ -16,7 +16,7 @@ La fusion humaine reste à Axel. L'automatisme est A2 et ne peut être fait que 
 
 La politique chargée, le garde-fou et la commande appliquent ces conditions. Une condition manquante refuse l'automatisme. `merges` reste faux. Les conditions sont cumulatives et toutes obligatoires. La demande ne touche aucun fichier de gouvernance : politique d'autonomie, faits durables, workflows CI, ruleset, docs de gouvernance. Les contrôles `test` et le scan des secrets sont verts sur le SHA de tête. Le statut `brain-pro-ci/verification` est `success`, posé par l'app attendue. La branche est à jour avec `main`. Le verdict de revue indépendante est `PRÊT`. Il n'y a pas de migration destructive. Un retour arrière est possible. L'acteur est Agent Git CI. `BRAIN_AUTO_MERGE` absente ou vide arrête. Seule la valeur exacte `oui` autorise. Axel révoque en retirant cette valeur. `oui` n'est pas un secret. Tant que le Brain pro n'est pas redéployé et que le statut n'est pas réellement posé, la fusion automatique reste inopérante.
 
-Une montée n'est possible qu'après 10 fusions et 3 jours d'observation réunis, et seulement par une pull request de gouvernance séparée, fusionnée par le propriétaire.
+Une montée n'est possible que selon les chiffres de `docs/seuils-paliers-l4.yml` : 15 demandes de fusion égalent 15 missions, médiane au plus 3600 secondes, au plus 2 retours arrière, les trois conditions ensemble, sans délai en jours. Une mission comptée est une demande de fusion. La pull request de gouvernance qui porte le oui reste distincte de ces 15, et cette pull request séparée est fusionnée par le propriétaire.
 
 Le lancement de mission reste en `A0`.
 

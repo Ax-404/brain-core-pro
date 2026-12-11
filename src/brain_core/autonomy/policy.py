@@ -2,8 +2,7 @@
 
 Le palier par défaut est A0. La fusion automatique est refusée : aucune
 valeur vraie n'est acceptée, ni à la construction ni à la lecture du texte.
-La lecture n'applique pas les 10 fusions ni les 3 jours : elle ne change
-aucun palier.
+La lecture n'écrit aucun palier.
 """
 
 from __future__ import annotations

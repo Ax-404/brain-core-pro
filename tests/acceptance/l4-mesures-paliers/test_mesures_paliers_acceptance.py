@@ -73,14 +73,18 @@ def _pair(issue: int, start: datetime, end: datetime, tag: str) -> list[dict[str
 
 
 class TestL4MesuresPaliersAcceptance(unittest.TestCase):
-    def test_repo_seuils_are_proposed_not_approved(self) -> None:
+    def test_repo_seuils_are_approved(self) -> None:
         seuils = load_seuils()
-        self.assertEqual(seuils.statut, "proposes_non_approuves")
-        self.assertFalse(seuils.approuves)
-        self.assertIsNone(seuils.missions_min)
+        self.assertEqual(seuils.statut, "approuves")
+        self.assertTrue(seuils.approuves)
+        self.assertEqual(seuils.missions_min, 15)
+        self.assertEqual(seuils.temps_axel_median_max_s, 3600)
+        self.assertEqual(seuils.retours_arriere_max, 2)
         text = SEUILS.read_text(encoding="utf-8")
-        self.assertIn("proposes_non_approuves", text)
-        self.assertIn("non approuv", text.casefold())
+        self.assertIn("missions_min", text)
+        self.assertIn("temps_axel_median_max_s", text)
+        self.assertIn("retours_arriere_max", text)
+        self.assertNotIn("absentes ici à dessein", text)
 
     def test_insufficient_data_keeps_current_level(self) -> None:
         rapport = propose_palier((), palier_actuel="A1", seuils=_approved())
@@ -191,11 +195,12 @@ class TestL4MesuresPaliersAcceptance(unittest.TestCase):
         self.assertIn("palier_propose: A1", text)
         self.assertIn("donnees: complete", text)
 
-    def test_unapproved_repo_seuils_never_raise(self) -> None:
+    def test_approved_repo_seuils_stay_current_below_minimum(self) -> None:
         rows = _pair(1, _T0, _T1, "u1") + _pair(2, _T2, _T3, "u2")
         rapport = propose_palier(rows, palier_actuel="A0", seuils=load_seuils())
         self.assertEqual(rapport.palier_propose, "A0")
-        self.assertIn("seuils_non_approuves", rapport.motif)
+        self.assertIn("seuils_non_atteints", rapport.motif)
+        self.assertNotIn("seuils_non_approuves", rapport.motif)
 
     def test_retours_are_counted_environment_rollback_ignored(self) -> None:
         rows = _pair(9, _T0, _T1, "r1")

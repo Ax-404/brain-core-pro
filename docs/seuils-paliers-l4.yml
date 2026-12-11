@@ -1,7 +1,10 @@
 # Seuils L4 — proposition de palier à partir des mesures cycle_journal.
-# Marqués « proposés, non approuvés » : aucune valeur numérique n'est décidée.
-# Les candidats éventuels seront fixés par une PR de gouvernance. Axel décide.
+# Approuvés le 2026-12-11 : le rapport propose seulement, il n'écrit pas le palier.
 # Tant que statut n'est pas approuves, palier_propose reste égal à palier_actuel.
-statut: proposes_non_approuves
-# Clés numériques (absentes ici à dessein) : missions_min, temps_axel_median_max_s,
-# retours_arriere_max. Présentes seulement après approbation explicite.
+# 15 demandes de fusion égalent 15 missions. Une mission comptée est une demande de fusion.
+# Les trois conditions sont ensemble. La pull request de gouvernance qui porte le oui
+# reste distincte de ces 15.
+statut: approuves
+missions_min: 15
+temps_axel_median_max_s: 3600
+retours_arriere_max: 2

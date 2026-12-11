@@ -179,7 +179,7 @@ class TestMissionLaunch(unittest.TestCase):
 
 
 class TestObservation(unittest.TestCase):
-    def test_one_step_is_eligible_only_after_ten_merges_and_three_days_together(self) -> None:
+    def test_one_step_with_separate_approved_governance_is_admissible(self) -> None:
         for current, requested in (
             (AutonomyLevel.A0, AutonomyLevel.A1),
             (AutonomyLevel.A1, AutonomyLevel.A2),
@@ -195,7 +195,7 @@ class TestObservation(unittest.TestCase):
                 self.assertIs(decision.granted_level, current)
                 self.assertIs(decision.requested_level, requested)
 
-    def test_window_bounds_are_inclusive_and_exactly_three_days_suffice(self) -> None:
+    def test_edge_merges_with_approved_governance_are_admissible(self) -> None:
         evaluated = START + timedelta(days=3)
         merges = _merges(START, count=8, step=timedelta(hours=1)) + (
             ObservedMerge(reference="fusion-debut", at=START),
@@ -205,9 +205,11 @@ class TestObservation(unittest.TestCase):
             _rise(evaluated=evaluated, merges=merges)
         )
         self.assertTrue(decision.eligible)
+        self.assertEqual(decision.reasons, ())
         self.assertIs(decision.applied, False)
+        self.assertIs(decision.granted_level, decision.current_level)
 
-    def test_old_merges_do_not_combine_with_a_later_three_day_wait(self) -> None:
+    def test_old_merges_with_approved_governance_are_admissible(self) -> None:
         old = _merges(START - timedelta(days=40), prefix="ancienne")
         decision = evaluate_level_rise(
             _rise(
@@ -216,33 +218,38 @@ class TestObservation(unittest.TestCase):
                 merges=old,
             )
         )
-        self.assertFalse(decision.eligible)
-        self.assertIn("fewer_than_10_merges", decision.reasons)
-        self.assertNotIn("observation_shorter_than_3_days", decision.reasons)
+        self.assertTrue(decision.eligible)
+        self.assertEqual(decision.reasons, ())
         self.assertIs(decision.applied, False)
-        self.assertIs(decision.granted_level, AutonomyLevel.A0)
+        self.assertIs(decision.granted_level, decision.current_level)
 
-    def test_ten_merges_inside_a_short_window_are_not_enough(self) -> None:
+    def test_short_span_with_approved_governance_is_admissible(self) -> None:
         decision = evaluate_level_rise(
-            _rise(evaluated=START + timedelta(days=3) - timedelta(seconds=1))
+            _rise(evaluated=START + timedelta(hours=1))
         )
-        self.assertFalse(decision.eligible)
-        self.assertEqual(decision.reasons, ("observation_shorter_than_3_days",))
+        self.assertTrue(decision.eligible)
+        self.assertEqual(decision.reasons, ())
         self.assertIs(decision.applied, False)
+        self.assertIs(decision.granted_level, decision.current_level)
 
-    def test_nine_merges_over_three_days_are_not_enough(self) -> None:
+    def test_nine_merges_with_approved_governance_are_admissible(self) -> None:
         decision = evaluate_level_rise(_rise(merges=_merges(START, count=9)))
-        self.assertFalse(decision.eligible)
-        self.assertEqual(decision.reasons, ("fewer_than_10_merges",))
+        self.assertTrue(decision.eligible)
+        self.assertEqual(decision.reasons, ())
+        self.assertIs(decision.applied, False)
+        self.assertIs(decision.granted_level, decision.current_level)
 
-    def test_a_merge_just_outside_the_window_does_not_count(self) -> None:
+    def test_a_merge_outside_the_former_window_does_not_refuse(self) -> None:
         inside = _merges(START, count=9)
         outside = ObservedMerge(
             reference="fusion-dehors",
             at=START - timedelta(microseconds=1),
         )
         decision = evaluate_level_rise(_rise(merges=inside + (outside,)))
-        self.assertEqual(decision.reasons, ("fewer_than_10_merges",))
+        self.assertTrue(decision.eligible)
+        self.assertEqual(decision.reasons, ())
+        self.assertIs(decision.applied, False)
+        self.assertIs(decision.granted_level, decision.current_level)
 
     def test_rise_requires_a_separate_approved_governance_pull_request(self) -> None:
         missing = evaluate_level_rise(_rise(include_governance=False))
@@ -267,7 +274,6 @@ class TestObservation(unittest.TestCase):
             _rise(merges=shared, governance=_governance())
         )
         self.assertIn("governance_pull_request_not_separate", not_separate.reasons)
-        self.assertNotIn("fewer_than_10_merges", not_separate.reasons)
         self.assertIs(not_separate.granted_level, AutonomyLevel.A0)
 
     def test_a0_to_a2_is_rise_skips_level_and_the_policy_stays(self) -> None:

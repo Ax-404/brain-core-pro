@@ -45,3 +45,5 @@ chemins:
   - tests/acceptance/l3-revue-croisee/test_revue_croisee_acceptance.py
   - tests/acceptance/s6_revue_l3_sha/test_s6_revue_l3_sha_acceptance.py
   - tests/acceptance/g1_fusion_gouvernance/test_g1_fusion_gouvernance_acceptance.py
+  - tests/acceptance/l4-mesures-paliers/test_mesures_paliers_acceptance.py
+  - tests/acceptance/rejeu_j1a/test_rejeu_j1a_acceptance.py

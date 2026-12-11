@@ -70,7 +70,7 @@ Sans cela, une régression de garde-fou, de mesure L4 ou de consigne agent ne se
 | ID | Besoin |
 | --- | --- |
 | F1 | Rejouer une fenêtre de payloads et comparer décisions / agrégats à un attendu versionné. |
-| F2 | Rejouer `propose_palier` sur fixtures L4 (seuils injectés ; statut dépôt `proposes_non_approuves` : `palier_propose` = `palier_actuel` même si données complètes, tant qu’Axel n’approuve pas). |
+| F2 | Rejouer `propose_palier` sur fixtures L4 (seuils injectés ; statut dépôt `approuves`, missions_min 15, temps_axel_median_max_s 3600, retours_arriere_max 2). |
 | F3 | Idempotence de lecture : même entrée → même verdict ; pas d’écriture base ni fichier hors chemin de verdict autorisé. |
 | F4 | Jeu Brainiac borné (ordre de grandeur : petit, maintenable) avec oracles pass/fail. |
 | F5 | Refus explicite si fixture hors contrat (champ interdit, horloge non UTC). Les kinds `status` / `environment` / `event` sont en vigueur dans `cycle_journal` mais **sans oracle de rejeu au cadrage** : le harnais de rejeu les traite comme **kind inconnu** (écart `illisible`). Note L4 : `propose_palier` les **saute** (`continue`) **sans** incrémenter `payload_ignore` — comportement distinct du rejeu, à ne pas confondre. |
@@ -227,7 +227,7 @@ Chaque jalon = branche dédiée et **toute PR** (y compris docs) porte dans le c
 | --- | --- |
 | L4 mesures / `propose_palier` / kinds `axel`/`retour` (`decision` start/end, revert/rollback/reopen) | En vigueur |
 | `cycle_journal` + JSONB `0011` | En vigueur |
-| `docs/seuils-paliers-l4.yml` | `proposes_non_approuves` — le rejeu doit respecter ce statut |
+| `docs/seuils-paliers-l4.yml` | `approuves` — missions_min 15, temps_axel_median_max_s 3600, retours_arriere_max 2 ; le rejeu respecte ce statut |
 | Job `test` existant / L1–L3 | En vigueur ; pas de ruleset touché |
 | `docs/recette.md` | Orthogonal ; codes d’écart réutilisés ; pas de fusion des CLI |
 | Approbation Axel de ce PRD | Tranchée le 2026-12-09 |
@@ -294,7 +294,7 @@ Chaque jalon = branche dédiée et **toute PR** (y compris docs) porte dans le c
 - `docs/plan-securite-machine.md` — L0–L4 ; section Plus tard
 - `docs/faits-durables.md` — journal de cycle, L4, harnais d’exécution
 - `docs/harnais.md` — harnais d’exécution (distinct)
-- `docs/seuils-paliers-l4.yml` — seuils proposés non approuvés
+- `docs/seuils-paliers-l4.yml` — seuils approuvés, missions_min 15, temps_axel_median_max_s 3600, retours_arriere_max 2
 - `docs/gouvernance.yml` — liste gouvernance (non modifiée par ce jalon)
 - `src/brain_core/cycle_journal.py` — écriture / lecture payloads
 - `src/brain_core/mesures_paliers.py` — `propose_palier` pur
