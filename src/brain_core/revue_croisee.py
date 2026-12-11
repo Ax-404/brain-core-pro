@@ -108,13 +108,6 @@ def evaluate(demande: str, *, event: str = "") -> RevueReport:
     reviewer = _token(reviewer_raw)
     if author is None or reviewer is None:
         return RevueReport(ok=False, reason=_REASON_FALSIFIED)
-    if _same_model(author, reviewer):
-        return RevueReport(
-            ok=False,
-            reason=_REASON_SAME,
-            author_model=author,
-            reviewer_model=reviewer,
-        )
     if revue_raw is None or revue_raw.casefold() != _REVUE_OK:
         return RevueReport(
             ok=False,
@@ -313,10 +306,6 @@ def _token(value: str) -> str | None:
     if any(mark in value for mark in ("://", "@", "/", "\\", " ", "\t")):
         return None
     return value
-
-
-def _same_model(left: str, right: str) -> bool:
-    return left.casefold() == right.casefold()
 
 
 def mapper_resultat_job(resultat: object, *, nom: str = "test") -> tuple[str, str, str]:

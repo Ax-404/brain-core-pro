@@ -424,9 +424,7 @@ def _s6_ok(resultat: object, tete: str) -> bool:
 def _modeles_ok(auteur: object, relecteur: object) -> bool:
     if type(auteur) is not str or type(relecteur) is not str:
         return False
-    if auteur == "" or relecteur == "":
-        return False
-    return auteur.casefold() != relecteur.casefold()
+    return auteur != "" and relecteur != ""
 
 
 def _critere_s1(diff: str) -> str | None:

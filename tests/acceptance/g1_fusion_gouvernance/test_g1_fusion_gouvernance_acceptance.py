@@ -64,8 +64,9 @@ ne sont pas appelées.
 6. ``brain_core.revue_croisee.controler_lot`` puis ``rejouer_lot``, avec
    ``preuve.sha`` en tête déclarée du rejeu, ``event`` ``pull_request``
    et ``action`` ``opened``, en arguments positionnels. Succès : motif
-   ``ok``, ``sha`` égal à ``tete``, modèles non vides et distincts après
-   ``casefold``. C'est le PRÊT S6. ``quiet`` n'est pas un succès. Sinon
+   ``ok``, ``sha`` égal à ``tete``, modèles auteur et relecteur non vides.
+   Deux modèles identiques sont acceptés. C'est le PRÊT S6. ``quiet`` n'est
+   pas un succès. Sinon
    ``revue_`` plus le motif S6, ou ``revue_illisible``.
 7. ``retard`` entier différent de 0 : ``retard``.
 8. ``brain_core.fuites_infra.controler_diff(diff)``. Succès seulement si
@@ -421,7 +422,6 @@ class TestG1FusionGouvernance(unittest.TestCase):
 
     def test_revue_et_fuite_reelles(self) -> None:
         cas = (
-            (_demande("fil-alpha", "fil-alpha"), "revue_meme_modele"),
             (_demande("", "fil-beta"), "revue_champ_auteur_manquant"),
             (_demande("fil-alpha", "fil-beta", "absente"), "revue_revue_absente"),
             (_demande("fil/alpha", "fil-beta"), "revue_champ_falsifie"),

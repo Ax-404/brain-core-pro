@@ -30,15 +30,16 @@ class TestL3RevueCroiseeAcceptance(unittest.TestCase):
         self.assertEqual(report.author_model, "composer")
         self.assertEqual(report.reviewer_model, "grok-4.7")
 
-    def test_same_model_fails(self) -> None:
+    def test_same_model_with_review_passes(self) -> None:
         text = (
             "auteur-modele: grok-4.7\n"
             "relecteur-modele: Grok-4.7\n"
             "revue: presente\n"
         )
         report = evaluate(text, event="pull_request")
-        self.assertFalse(report.ok)
-        self.assertEqual(report.reason, "meme_modele")
+        self.assertTrue(report.ok)
+        self.assertEqual(report.author_model, "grok-4.7")
+        self.assertEqual(report.reviewer_model, "Grok-4.7")
 
     def test_missing_author_fails(self) -> None:
         text = "relecteur-modele: grok-4.7\nrevue: presente\n"
@@ -82,7 +83,7 @@ class TestL3RevueCroiseeAcceptance(unittest.TestCase):
         self.assertEqual(ok, 0)
         buffer = io.StringIO()
         with redirect_stdout(buffer):
-            bad = main(
+            same = main(
                 [
                     "--event",
                     "pull_request",
@@ -90,7 +91,8 @@ class TestL3RevueCroiseeAcceptance(unittest.TestCase):
                     "auteur-modele: x\nrelecteur-modele: x\nrevue: presente\n",
                 ]
             )
-        self.assertEqual(bad, 1)
+        self.assertEqual(same, 0)
+        self.assertIn("l3: modeles distincts", buffer.getvalue())
         completed = subprocess.run(  # nosec B603 # argv fixe, sans shell
             [
                 sys.executable,

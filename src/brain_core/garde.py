@@ -9,11 +9,11 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from brain_core.harnais.brief import controler_fiche
+from brain_core.identities import SERVICE_ACTOR, is_non_human_forge_login  # noqa: F401
 
 _LOG = logging.getLogger("brain_core.garde")
 DEFAULT_MIN_INTERVAL_SECONDS = 21600
 DEFAULT_DAILY_CAP = 3
-SERVICE_ACTOR = "brain-pro-dev-bot[bot]"
 MIN_ENV = "BRAIN_RELAUNCH_MIN_SECONDS"
 CAP_ENV = "BRAIN_RELAUNCH_DAILY_CAP"
 _UNLIMITED = frozenset(
@@ -134,7 +134,7 @@ def human_event(view: IssueView, *, launched_at: datetime) -> bool:
     if not isinstance(launched_at, datetime) or launched_at.tzinfo is None:
         return False
     for login, acted_at in view.actors:
-        if login.casefold() == SERVICE_ACTOR.casefold():
+        if is_non_human_forge_login(login):
             continue
         if acted_at > launched_at:
             return True

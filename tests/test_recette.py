@@ -267,6 +267,8 @@ class _Router:
         if method == "PATCH":
             self.patches.append((path, getattr(request, "json_body", None)))
             return {"status": 502, "body": SECRET}
+        if path.endswith("/timeline"):
+            return []
         if path.endswith("/commits/main"):
             return {"sha": SHA_A}
         if path.endswith("/comments"):
@@ -300,6 +302,8 @@ class _BriefTransport:
 
     def __call__(self, request: object) -> object:
         path = str(getattr(request, "path", ""))
+        if path.endswith("/timeline"):
+            return []
         if self.fail == "list" and path.endswith("/issues"):
             return {"status": 500, "body": SECRET}
         if self.fail == "issue" and "/issues/" in path and not path.endswith("/comments"):

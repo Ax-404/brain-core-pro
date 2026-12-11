@@ -450,6 +450,8 @@ class TestLectureCommand(unittest.TestCase):
 
         def transport(request: TransportRequest) -> object:
             recorded.append(request)
+            if request.path.endswith("/timeline"):
+                return []
             if request.method == "GET" and request.path.endswith("/issues"):
                 return [
                     {
@@ -483,7 +485,9 @@ class TestLectureCommand(unittest.TestCase):
             [request.path for request in recorded],
             [
                 "/repos/Ax-404/brain-core-pro/issues",
+                f"/repos/{DEFAULT_AUTHORIZED_AUTHOR}/brain-core-pro/issues/4/timeline",
                 "/repos/Ax-404/brain-core-pro/issues/4",
+                f"/repos/{DEFAULT_AUTHORIZED_AUTHOR}/brain-core-pro/issues/4/timeline",
             ],
         )
         self.assertEqual(recorded[0].headers["Authorization"], f"Bearer {token}")

@@ -131,6 +131,8 @@ class TestGitHubAdapter(unittest.TestCase):
 
         def fake_transport(req: TransportRequest) -> object:
             recorded.append(req)
+            if req.method == "GET" and req.path.endswith("/timeline"):
+                return []
             if req.method == "GET" and req.path.endswith("/issues"):
                 return [
                     {
@@ -174,7 +176,8 @@ class TestGitHubAdapter(unittest.TestCase):
             base="main",
         )
         self.assertEqual(pr.number, 9)
-        self.assertEqual(recorded[1].path, "/repos/Ax-404/brain-core-pro/pulls")
+        self.assertEqual(recorded[1].path, f"/repos/{forge.owner}/{forge.repo}/issues/5/timeline")
+        self.assertEqual(recorded[2].path, f"/repos/{forge.owner}/{forge.repo}/pulls")
 
     def test_refuses_open_pull_request_when_head_equals_base_without_calling_transport(self) -> None:
         called = False

@@ -17,7 +17,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from brain_core.statut import (
@@ -29,6 +29,8 @@ from brain_core.statut import (
     sha_ok,
 )
 from brain_core.forge.app_token import InstallationTokens
+from brain_core.contracts.mission import MISSION_GO_LABEL
+from brain_core.identities import mission_go_actor_from_events
 from brain_core.forge.ports import (
     ForgeComment,
     ForgeError,
@@ -186,6 +188,39 @@ def _redact(message: str, secret: str) -> str:
     return message.replace(secret, "***")
 
 
+def _issue_payload(payload: object) -> Mapping[str, object]:
+    if not isinstance(payload, Mapping):
+        raise ForgeError("Réponse GitHub invalide : issue illisible.")
+    return payload
+
+
+def _payload_number(raw: Mapping[str, object]) -> int:
+    number = raw.get("number")
+    if type(number) is not int:
+        raise ForgeError("Réponse GitHub invalide : numéro d'issue illisible.")
+    return number
+
+
+def _with_events(
+    raw: Mapping[str, object],
+    timeline: tuple[Mapping[str, object], ...],
+) -> dict[str, object]:
+    merged = dict(raw)
+    merged["events"] = list(timeline)
+    return merged
+
+
+def _issue_from_timeline(
+    raw: Mapping[str, object],
+    timeline: tuple[Mapping[str, object], ...],
+) -> ForgeIssue:
+    """Passe la chronologie au parseur. Sans login, l'acteur d'étiquette reste vide."""
+    issue = _parse_github_issue(_with_events(raw, timeline))
+    if MISSION_GO_LABEL in issue.labels and issue.mission_go_actor is None:
+        return replace(issue, mission_go_actor="")
+    return issue
+
+
 def _parse_github_issue(raw: Mapping[str, Any]) -> ForgeIssue:
     user = raw.get("user")
     author = ""
@@ -202,6 +237,10 @@ def _parse_github_issue(raw: Mapping[str, Any]) -> ForgeIssue:
         else str(item)
         for item in raw_labels
     )
+    events = raw.get("events")
+    timeline: tuple[Mapping[str, object], ...] = ()
+    if isinstance(events, list):
+        timeline = tuple(item for item in events if isinstance(item, Mapping))
     return ForgeIssue(
         number=int(raw["number"]),
         title=str(raw["title"]),
@@ -212,6 +251,7 @@ def _parse_github_issue(raw: Mapping[str, Any]) -> ForgeIssue:
         is_pull_request="pull_request" in raw,
         updated_at=parse_updated_at(raw.get("updated_at")),
         actors=actor_facts(raw),
+        mission_go_actor=mission_go_actor_from_events(timeline, label=MISSION_GO_LABEL),
     )
 
 
@@ -322,13 +362,24 @@ class GitHubForge:
     def read_json(self, path: str, params: Mapping[str, str] | None = None) -> object:
         return self._request(method="GET", path=path, params=params)
 
+    def _read_issue_timeline(self, number: int) -> tuple[Mapping[str, object], ...]:
+        """Lit la chronologie GitHub de l'issue."""
+        payload = self._request(
+            method="GET",
+            path=f"/repos/{self._owner}/{self._repo}/issues/{number}/timeline",
+            params={"per_page": "100"},
+        )
+        if not isinstance(payload, list):
+            raise ForgeError("Réponse GitHub invalide : chronologie illisible.")
+        return tuple(item for item in payload if isinstance(item, Mapping))
+
     def list_issues(
         self,
         *,
         state: str = "open",
         labels: Sequence[str] | None = None,
     ) -> list[ForgeIssue]:
-        """Liste les issues du dépôt GitHub."""
+        """Liste les issues du dépôt et lit la chronologie de chacune."""
         params: dict[str, str] = {"state": state}
         if labels:
             params["labels"] = ",".join(labels)
@@ -337,15 +388,23 @@ class GitHubForge:
             path=f"/repos/{self._owner}/{self._repo}/issues",
             params=params,
         )
-        return [_parse_github_issue(item) for item in payload]
+        if not isinstance(payload, list):
+            raise ForgeError("Réponse GitHub invalide : liste d'issues illisible.")
+        issues: list[ForgeIssue] = []
+        for item in payload:
+            raw = _issue_payload(item)
+            timeline = self._read_issue_timeline(_payload_number(raw))
+            issues.append(_issue_from_timeline(raw, timeline))
+        return issues
 
     def get_issue(self, number: int) -> ForgeIssue:
-        """Récupère une issue GitHub par son numéro."""
+        """Récupère une issue GitHub et lit sa chronologie."""
         payload = self._request(
             method="GET",
             path=f"/repos/{self._owner}/{self._repo}/issues/{number}",
         )
-        return _parse_github_issue(payload)
+        timeline = self._read_issue_timeline(number)
+        return _issue_from_timeline(_issue_payload(payload), timeline)
 
     def read_check_runs(self, commit_sha: str) -> Any:
         """Lit l'état des contrôles d'un commit par le transport injecté."""

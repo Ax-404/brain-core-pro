@@ -14,7 +14,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
-from brain_core.garde import SERVICE_ACTOR, GuardDecision, GuardNote
+from brain_core.garde import GuardDecision, GuardNote
+from brain_core.identities import is_non_human_forge_login
 
 
 _LOG = logging.getLogger("brain_core.corrections")
@@ -24,7 +25,6 @@ _SOURCES = frozenset({"tests", "recette"})
 _KINDS = frozenset({"issue", "pull"})
 _SIGNAL_KINDS = frozenset({"comment", "change", "commit"})
 _HUMAN_KINDS = frozenset({"comment", "change"})
-_AGENTS = frozenset({"cursor-agent"})
 _OUTCOMES = frozenset({"counted", "stopped"})
 _EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 _IP = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
@@ -140,12 +140,9 @@ def human_actor(login: str) -> bool:
     """Vrai si le login n'est ni le service ni une identité d'agent."""
     if not isinstance(login, str):
         return False
-    folded = login.strip().casefold()
-    if not folded or folded.endswith("[bot]"):
+    if not login.strip():
         return False
-    if folded == SERVICE_ACTOR.casefold() or folded in _AGENTS:
-        return False
-    return True
+    return not is_non_human_forge_login(login)
 
 
 def resets(last_at: datetime | None, signals: tuple[CorrectionSignal, ...]) -> bool:
