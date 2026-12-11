@@ -754,11 +754,13 @@ class TestPostgresLocalInstance(unittest.TestCase):
                 )
         self.assertEqual(caught.exception.code, 2)
         with self.assertLogs("brain_core.commande", level="INFO") as dry:
-            promote_main(
-                "exemple", "depot", environ={ENV_VAR: "prod"}, connection=conn,
-                clock=lambda: datetime(2026, 12, 8, tzinfo=timezone.utc),
-                installed="a" * 40, lecture=_GreenLecture(), dry_run=True,
-            )
+            with self.assertRaises(SystemExit) as caught:
+                promote_main(
+                    "exemple", "depot", environ={ENV_VAR: "prod"}, connection=conn,
+                    clock=lambda: datetime(2026, 12, 8, tzinfo=timezone.utc),
+                    installed="a" * 40, lecture=_GreenLecture(), dry_run=True,
+                )
+        self.assertEqual(caught.exception.code, 2)
         self.assertIn("dry_run=1", "\n".join(dry.output))
         self.assertEqual(self._public_tables(conn), set())
 

@@ -714,6 +714,8 @@ def promote_main(
         parts = " ".join(f"{name}={1 if states.get(name) else 0}" for name in ORDER)
         _LOG.info("event=promouvoir%s %s", " dry_run=1" if dry_run else "", parts)
         if dry_run:
+            if any(not states.get(name) for name in ORDER):
+                raise SystemExit(2)
             return
         missing = first_missing(states)
         if missing:
