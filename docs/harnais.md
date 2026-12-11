@@ -8,7 +8,7 @@ Le port expose trois opérations : démarrer, interroger, annuler. Le domaine po
 
 ## 2. Choix du harnais
 
-Sans étiquette, l'identifiant est `cursor`, la valeur de `harnais_par_defaut`. Une étiquette `brain/harness-<identifiant>` remplace ce défaut lorsqu'elle désigne un identifiant connu. Un identifiant inconnu, une étiquette vide ou deux étiquettes de harnais refusent la demande avant tout démarrage. Le titre et le corps ne sont pas lus pour ce choix.
+Sans étiquette, l'identifiant est `cursor`, la valeur de `harnais_par_defaut`. Une étiquette `brain/harness-<identifiant>` remplace ce défaut lorsqu'elle désigne un identifiant connu. Un identifiant inconnu, une étiquette vide ou deux étiquettes de harnais refusent la demande avant tout démarrage. Le titre et le corps ne sont pas lus pour ce choix. Le registre et le quota sont lus avant start.
 
 ## 3. Adaptateur d'exécution
 

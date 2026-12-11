@@ -281,10 +281,12 @@ class TestAdapter(unittest.TestCase):
         self.assertEqual(fake.calls, [])
 
     def test_known_label_replaces_the_default_before_start(self) -> None:
-        mission = _mission(labels=(MISSION_GO_LABEL, "brain/harness-exemple"))
-        adapter, fake = self._adapter(known=frozenset({"cursor", "exemple"}))
+        mission = _mission(labels=(MISSION_GO_LABEL, "brain/harness-antigravity"))
+        adapter, fake = self._adapter(known=frozenset({"cursor", "antigravity"}))
         adapter.execute(_request(mission))
-        self.assertEqual(fake.tasks[0].harness_id, "exemple")  # type: ignore[attr-defined]
+        task = fake.tasks[0]
+        self.assertIsInstance(task, Task)
+        self.assertEqual(task.harness_id, "antigravity")
 
     def test_unlimited_credit_does_not_ask_for_the_difficult_profile(self) -> None:
         mission = _mission(labels=(MISSION_GO_LABEL, DIFFICULTY_MARK))
