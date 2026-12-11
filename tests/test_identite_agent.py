@@ -30,6 +30,15 @@ def _load():
     return module
 
 
+def _git_env(author: str, committer: str, courriel: str, autre: str | None) -> dict[str, str]:
+    env = os.environ.copy()
+    env["GIT_AUTHOR_NAME"] = author
+    env["GIT_COMMITTER_NAME"] = committer
+    env["GIT_AUTHOR_EMAIL"] = courriel + "@" + HOST
+    env["GIT_COMMITTER_EMAIL"] = (autre or courriel) + "@" + HOST
+    return env
+
+
 class TestIdentiteAgentCi(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -234,15 +243,10 @@ class TestIdentiteAgentCi(unittest.TestCase):
         courriel: str = "bot",
         autre: str | None = None,
     ) -> None:
-        env = os.environ.copy()
-        env["GIT_AUTHOR_NAME"] = author
-        env["GIT_COMMITTER_NAME"] = committer
-        env["GIT_AUTHOR_EMAIL"] = courriel + "@" + HOST
-        env["GIT_COMMITTER_EMAIL"] = (autre or courriel) + "@" + HOST
         subprocess.run(  # nosec B603, B607 # liste fixe
             ["git", "-C", repo, "merge", "--no-ff", "-q", "-m", message, "demande"],
             check=True,
-            env=env,
+            env=_git_env(author, committer, courriel, autre),
         )
 
     def _commit(
@@ -258,11 +262,7 @@ class TestIdentiteAgentCi(unittest.TestCase):
         note = repo / "note.md"
         deja = note.read_text(encoding="utf-8") if note.is_file() else ""
         note.write_text(deja + message + "\n", encoding="utf-8")
-        env = os.environ.copy()
-        env["GIT_AUTHOR_NAME"] = author
-        env["GIT_COMMITTER_NAME"] = committer
-        env["GIT_AUTHOR_EMAIL"] = courriel + "@" + HOST
-        env["GIT_COMMITTER_EMAIL"] = (autre or courriel) + "@" + HOST
+        env = _git_env(author, committer, courriel, autre)
         subprocess.run(  # nosec B603, B607 # liste fixe
             ["git", "-C", repo, "add", "-A"],
             check=True,
