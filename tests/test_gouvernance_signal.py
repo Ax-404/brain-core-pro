@@ -37,7 +37,7 @@ def _ouvrir():
 
 def _commande(repo: Path, *morceaux: str) -> None:
     appel = ["git", "-C", str(repo), *morceaux]
-    fini = subprocess.run(appel, check=False, capture_output=True)  # nosec B603
+    fini = subprocess.run(appel, check=False, capture_output=True)  # nosec B603 # commande git, arguments choisis par le test
     if fini.returncode != 0:
         raise RuntimeError(morceaux[0])
 
