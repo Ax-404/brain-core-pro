@@ -118,6 +118,61 @@ class TestIdentiteAgentCi(unittest.TestCase):
             code, sortie = self._run(repo, ["--base", base], tete=tete)
         self.assertEqual((code, sortie), (1, "login\n"))
 
+    def test_push_fusion_humaine_hors_lot(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            base = self._base(repo)
+            self._branche(repo)
+            self._commit(repo, "lot conforme", LOGIN, LOGIN)
+            tete = self._sha(repo)
+            subprocess.run(  # nosec B603, B607 # liste fixe
+                ["git", "-C", repo, "checkout", "-q", "main"],
+                check=True,
+            )
+            self._merge(repo, "fusion humaine", "ZtoH", "GitHub", courriel="humain", autre="forge")
+            code, sortie = self._run(repo, ["--base", base])
+            self.assertEqual((code, sortie), (0, ""))
+            code, sortie = self._run(repo, ["--base", base], tete=tete)
+        self.assertEqual((code, sortie), (0, ""))
+
+    def test_push_commit_simple_hors_login(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            base = self._base(repo)
+            self._branche(repo)
+            self._commit(repo, "identite hors login", "cursor-agent", "cursor-agent")
+            subprocess.run(  # nosec B603, B607 # liste fixe
+                ["git", "-C", repo, "checkout", "-q", "main"],
+                check=True,
+            )
+            self._merge(repo, "fusion humaine", "ZtoH", "GitHub", courriel="humain", autre="forge")
+            code, sortie = self._run(repo, ["--base", base])
+        self.assertEqual((code, sortie), (1, "login\n"))
+        self.assertNotIn("cursor-agent", sortie)
+        self.assertNotIn("ZtoH", sortie)
+
+    def test_commit_simple_ecart_reste_refuse(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            base = self._base(repo)
+            self._commit(repo, "ecart simple", "ZtoH", "GitHub", courriel="humain", autre="forge")
+            code, sortie = self._run(repo, ["--base", base])
+        self.assertEqual((code, sortie), (1, "ecart\n"))
+
+    def test_fusion_meme_identite_hors_login_reste_refuse(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            base = self._base(repo)
+            self._branche(repo)
+            self._commit(repo, "lot conforme", LOGIN, LOGIN)
+            subprocess.run(  # nosec B603, B607 # liste fixe
+                ["git", "-C", repo, "checkout", "-q", "main"],
+                check=True,
+            )
+            self._merge(repo, "fusion meme identite", "cursor-agent", "cursor-agent")
+            code, sortie = self._run(repo, ["--base", base])
+        self.assertEqual((code, sortie), (1, "login\n"))
+
     def test_plage_vide(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
@@ -169,27 +224,45 @@ class TestIdentiteAgentCi(unittest.TestCase):
             text=True,
         ).strip()
 
-    def _merge(self, repo: Path, message: str, author: str, committer: str) -> None:
+    def _merge(
+        self,
+        repo: Path,
+        message: str,
+        author: str,
+        committer: str,
+        *,
+        courriel: str = "bot",
+        autre: str | None = None,
+    ) -> None:
         env = os.environ.copy()
         env["GIT_AUTHOR_NAME"] = author
         env["GIT_COMMITTER_NAME"] = committer
-        env["GIT_AUTHOR_EMAIL"] = "bot@" + HOST
-        env["GIT_COMMITTER_EMAIL"] = "bot@" + HOST
+        env["GIT_AUTHOR_EMAIL"] = courriel + "@" + HOST
+        env["GIT_COMMITTER_EMAIL"] = (autre or courriel) + "@" + HOST
         subprocess.run(  # nosec B603, B607 # liste fixe
             ["git", "-C", repo, "merge", "--no-ff", "-q", "-m", message, "demande"],
             check=True,
             env=env,
         )
 
-    def _commit(self, repo: Path, message: str, author: str, committer: str) -> None:
+    def _commit(
+        self,
+        repo: Path,
+        message: str,
+        author: str,
+        committer: str,
+        *,
+        courriel: str = "bot",
+        autre: str | None = None,
+    ) -> None:
         note = repo / "note.md"
         deja = note.read_text(encoding="utf-8") if note.is_file() else ""
         note.write_text(deja + message + "\n", encoding="utf-8")
         env = os.environ.copy()
         env["GIT_AUTHOR_NAME"] = author
         env["GIT_COMMITTER_NAME"] = committer
-        env["GIT_AUTHOR_EMAIL"] = "bot@" + HOST
-        env["GIT_COMMITTER_EMAIL"] = "bot@" + HOST
+        env["GIT_AUTHOR_EMAIL"] = courriel + "@" + HOST
+        env["GIT_COMMITTER_EMAIL"] = (autre or courriel) + "@" + HOST
         subprocess.run(  # nosec B603, B607 # liste fixe
             ["git", "-C", repo, "add", "-A"],
             check=True,
