@@ -3,8 +3,8 @@
 Le fichier du dépôt porte exactement sept identifiants, le défaut
 cursor et un quota admissible, sans adresse. Un fichier absent, un
 texte illisible, un identifiant absent ou un quota epuise refuse avant
-start. Une entrée admissible laisse start. Le titre et le corps ne
-choisissent pas le harnais.
+start. Le défaut admissible laisse start. antigravity admissible refuse
+sans client. Le titre et le corps ne choisissent pas le harnais.
 """
 
 from __future__ import annotations
@@ -131,10 +131,12 @@ class TestRegistreHarnaisQuota(unittest.TestCase):
         self.assertEqual(entries[0], ("cursor", "epuise"))
         self._refuse(registry=HarnessRegistry(text=text))
 
-    def test_admissible_antigravity_starts(self) -> None:
-        transport = self._execute(("brain/harness-antigravity",))
-        self.assertEqual(transport.calls, ["start", "query"])
-        self.assertEqual(transport.harness_id, "antigravity")
+    def test_admissible_antigravity_refuses_without_client(self) -> None:
+        transport, adapter = self._pair(None)
+        with self.assertRaises(HarnessRefusedError) as caught:
+            adapter.execute(self._request(("brain/harness-antigravity",), "Titre", "Corps"))
+        self.assertEqual(caught.exception.motif, "configuration_absente")
+        self.assertEqual(transport.calls, [])
 
     def test_title_and_body_stay_on_cursor(self) -> None:
         transport = self._execute(
