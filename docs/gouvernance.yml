@@ -48,3 +48,4 @@ chemins:
   - tests/acceptance/l4-mesures-paliers/test_mesures_paliers_acceptance.py
   - tests/acceptance/rejeu_j1a/test_rejeu_j1a_acceptance.py
   - tests/acceptance/registre_harnais_quota/test_registre_harnais_quota_acceptance.py
+  - tests/acceptance/paliers_a0_a3/test_paliers_a0_a3_acceptance.py

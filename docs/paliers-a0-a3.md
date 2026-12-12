@@ -58,9 +58,9 @@ Les seuils déjà en vigueur sont ceux de `docs/seuils-paliers-l4.yml` : 15 miss
 
 Aucune n'est appliquée.
 
-1. Aucune clé n'est A3. Ce qu'A3 autorise en plus d'A2 n'est pas écrit.
-2. docs/faits-durables.md dit que A2 reste refusé pour code. Le parseur accepte A0, A1 ou A2 pour cette clé. La phrase qui tient n'est pas tranchée.
-3. Tant que code est A0, rien n'est lancé. Les docs ne disent pas qu'A1 lance le harnais.
-4. Tant que approve est A0, add_comment n'est pas appelé. Les docs ne disent pas à quel palier l'appel devient permis.
-5. Le plafond de deux corrections automatiques, motif plafond_corrections, n'est rattaché à aucun palier.
-6. deploy, policy_change, scope_change et mission_launch restent A0, et deploys reste faux. Ce qu'un palier effectif plus haut changerait pour ces actions n'est pas écrit.
+1. A3 n'ajoute aucune action. C'est un plafond.
+2. code s'arrête à A1. A2 reste la fusion, pour Agent Git CI seulement, et le module ne fusionne pas.
+3. A1 lance le harnais. C'est déjà le cas parce que code est A1. mission_launch reste A0. L'auteur d'une mission reste le propriétaire.
+4. approve reste A0. add_comment n'est pas appelé.
+5. Le plafond de deux corrections, motif plafond_corrections, reste hors palier.
+6. deploy, policy_change, scope_change et mission_launch restent A0. deploys reste faux. La montée du palier effectif vers A2 ou A3 est dite par Axel, ou Axel dit à Grok Bot de la transmettre à Brainiac. Le document ne donne pas ce mot à Brainiac ni à un agent.

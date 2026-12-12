@@ -17,28 +17,23 @@ _GOUVERNANCE = _REPO / "docs" / "gouvernance.yml"
 _POLITIQUE = _REPO / "docs" / "politique-autonomie.yml"
 
 _DECISIONS = (
-    "Aucune clé n'est A3. Ce qu'A3 autorise en plus d'A2 n'est pas écrit.",
+    "A3 n'ajoute aucune action. C'est un plafond.",
     (
-        "docs/faits-durables.md dit que A2 reste refusé pour code. "
-        "Le parseur accepte A0, A1 ou A2 pour cette clé. "
-        "La phrase qui tient n'est pas tranchée."
+        "code s'arrête à A1. A2 reste la fusion, pour Agent Git CI seulement, "
+        "et le module ne fusionne pas."
     ),
     (
-        "Tant que code est A0, rien n'est lancé. "
-        "Les docs ne disent pas qu'A1 lance le harnais."
+        "A1 lance le harnais. C'est déjà le cas parce que code est A1. "
+        "mission_launch reste A0. L'auteur d'une mission reste le propriétaire."
     ),
+    "approve reste A0. add_comment n'est pas appelé.",
+    "Le plafond de deux corrections, motif plafond_corrections, reste hors palier.",
     (
-        "Tant que approve est A0, add_comment n'est pas appelé. "
-        "Les docs ne disent pas à quel palier l'appel devient permis."
-    ),
-    (
-        "Le plafond de deux corrections automatiques, motif plafond_corrections, "
-        "n'est rattaché à aucun palier."
-    ),
-    (
-        "deploy, policy_change, scope_change et mission_launch restent A0, "
-        "et deploys reste faux. "
-        "Ce qu'un palier effectif plus haut changerait pour ces actions n'est pas écrit."
+        "deploy, policy_change, scope_change et mission_launch restent A0. "
+        "deploys reste faux. "
+        "La montée du palier effectif vers A2 ou A3 est dite par Axel, "
+        "ou Axel dit à Grok Bot de la transmettre à Brainiac. "
+        "Le document ne donne pas ce mot à Brainiac ni à un agent."
     ),
 )
 
