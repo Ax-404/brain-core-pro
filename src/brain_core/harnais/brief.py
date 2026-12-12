@@ -77,16 +77,13 @@ def read_brief(body: str) -> tuple[str, str, str] | None:
 
 def agent_text(body: str) -> str | None:
     """Brief envoyé à l'agent. Rien si le corps n'est pas un brief."""
-    fields = read_brief(body)
-    if fields is None:
+    if not isinstance(body, str) or body.strip() == "":
         return None
-    objectif, fini, jamais = fields
-    return (
-        f"{_CONSIGNE}\n\n"
-        f"### OBJECTIF\n{objectif}\n"
-        f"### FINI QUAND\n{fini}\n"
-        f"### JAMAIS\n{jamais}"
-    )
+    parsed = _parse(body)
+    if parsed is None or len(parsed) != len(_TITLES):
+        return None
+    blocs = [f"{titre}\n{texte}" for titre, texte in zip(_TITLES, parsed)]
+    return f"{_CONSIGNE}\n\n" + "\n".join(blocs)
 
 
 def _parse(body: str) -> tuple[str, ...] | None:

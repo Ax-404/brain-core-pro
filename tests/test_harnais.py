@@ -569,7 +569,11 @@ class TestCursorTransport(unittest.TestCase):
             "Reformule l'objectif, le critère de fin et les interdits avant de coder.\n\n"
             "### OBJECTIF\nTexte public.\n"
             "### FINI QUAND\ntermine\n"
-            "### JAMAIS\nrien",
+            "### JAMAIS\nrien\n"
+            "### CRITÈRES D'ACCEPTATION\nun critère\n"
+            "### FICHIERS CONCERNÉS\npaquet/exemple.py\n"
+            "### HORS PÉRIMÈTRE\nhors de ce lot\n"
+            "### TESTS ATTENDUS\npytest du lot",
         )
         self.assertNotIn("Titre public", body["prompt"]["text"])
         self.assertEqual(body["model"], "grok-4.7")
