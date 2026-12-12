@@ -34,6 +34,7 @@ from brain_core.harnais.routing import (
     resolve_harness_id,
     validate_known,
 )
+from brain_core.harnais.transports_injectes import IDENTIFIANTS_INJECTES, TransportInjecte
 
 
 _SUCCEEDED = "Le harnais a terminé la tâche."
@@ -108,8 +109,11 @@ class HarnessExecutionAdapter:
             ),
             reviewer=ReviewerAssignment(),
         )
-        runtime = self._port.start(task, self._authorization)
-        outcome = self._port.query(runtime)
+        port = self._port
+        if harness_id in IDENTIFIANTS_INJECTES:
+            port = HarnessPort(TransportInjecte(harness_id))
+        runtime = port.start(task, self._authorization)
+        outcome = port.query(runtime)
         return _execution_result(request, outcome.status, runtime.runtime_id)
 
     def query_runtime(self, request: ExecutionRequest, runtime_id: str) -> ExecutionResult:

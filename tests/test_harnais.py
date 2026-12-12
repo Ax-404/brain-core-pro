@@ -283,10 +283,10 @@ class TestAdapter(unittest.TestCase):
     def test_known_label_replaces_the_default_before_start(self) -> None:
         mission = _mission(labels=(MISSION_GO_LABEL, "brain/harness-antigravity"))
         adapter, fake = self._adapter(known=frozenset({"cursor", "antigravity"}))
-        adapter.execute(_request(mission))
-        task = fake.tasks[0]
-        self.assertIsInstance(task, Task)
-        self.assertEqual(task.harness_id, "antigravity")
+        with self.assertRaises(HarnessRefusedError) as caught:
+            adapter.execute(_request(mission))
+        self.assertEqual(caught.exception.motif, "configuration_absente")
+        self.assertEqual(fake.calls, [])
 
     def test_unlimited_credit_does_not_ask_for_the_difficult_profile(self) -> None:
         mission = _mission(labels=(MISSION_GO_LABEL, DIFFICULTY_MARK))
@@ -774,6 +774,7 @@ class TestHarnessBoundaries(unittest.TestCase):
             "brain_core.harnais.port",
             "brain_core.harnais.routing",
             "brain_core.harnais.transport",
+            "brain_core.harnais.transports_injectes",
         }
         transport_allowed = allowed | {
             "base64",
