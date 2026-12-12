@@ -100,13 +100,18 @@ class TestReadBrief(unittest.TestCase):
 
     def test_the_agent_text_starts_with_oui_chef_and_omits_the_title(self) -> None:
         text = agent_text(READY)
+        self.assertEqual(text, agent_text(READY))
         self.assertIsNotNone(text)
         assert text is not None  # nosec B101 # assertion de test
         self.assertTrue(text.startswith("Oui chef\n"))
         self.assertIn("Reformule l'objectif, le critère de fin et les interdits avant de coder.", text)
         self.assertIn("### OBJECTIF\nfaire\n", text)
         self.assertIn("### FINI QUAND\ntermine\n", text)
-        self.assertIn("### JAMAIS\nrien", text)
+        _avant, separateur, apres = text.partition("### JAMAIS\n")
+        attendu = "\n".join(
+            f"{titre}\n{valeur}" for titre, valeur in zip(_TITLES[2:], _TEXTS[2:])
+        )
+        self.assertEqual(f"{separateur}{apres}", attendu)
         self.assertNotIn(TITLE, text)
 
 
