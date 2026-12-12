@@ -49,3 +49,27 @@ Dépendances. Le verdict constate si chaque dépendance a une version épinglée
 Journaux. Le verdict constate si les journaux portent des données sensibles. Un journal qui porte un secret, un jeton ou le contenu d'une issue est un refus.
 
 Le relecteur écrit ces constats dans le verdict. Il ne réécrit pas la demande pour effacer un point. Il ne fusionne pas.
+
+## 6. Grille revue OWASP
+
+Cette section reprend les constats déjà écrits à la section 5. Le contrôle exigé reste `brain-pro-ci/verification`. Le palier effectif reste A0. Cette fiche n'installe aucun harnais.
+
+Entrées non fiables. Catégorie : injection de prompt. Le constat est déjà celui de la section 5.
+
+Injection SQL et shell. Catégorie Top 10 : Injection. Le constat est déjà celui de la section 5.
+
+Droits minimaux. Catégorie : droit d'accès minimal. Le constat est déjà celui de la section 5.
+
+Secrets. Catégorie : secret. Le constat est déjà celui de la section 5.
+
+Dépendances. Catégorie : dépendance épinglée. Le constat est déjà celui de la section 5.
+
+Journaux. Catégorie : journal sans donnée sensible. Le constat est déjà celui de la section 5.
+
+Une catégorie OWASP, ASVS ou Top 10 qui n'est pas déjà un constat de la section 5, ni d'un fichier de ce dépôt, n'est pas nommée.
+
+Cette fiche n'exige aucun scan externe payant.
+
+Elle ne contient pas de secret.
+
+Elle n'ajoute ni ruleset ni contrôle obligatoire.
