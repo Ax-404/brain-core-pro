@@ -2,3 +2,7 @@ harnais_par_defaut: cursor
 cursor: admissible
 antigravity: admissible
 claude-code: admissible
+opencode: admissible
+codex: admissible
+t3code: admissible
+orca: admissible

@@ -224,7 +224,7 @@ Statut **PROPOSÉ** partout. Pas d’implémentation ici. Pas de ruleset / setti
 
 #### Registre harnais / relais quota (fail-closed)
 
-**Objectif :** registre versionné des harnais / relais de quota (Antigravity, Claude Code, Cursor, modèle maison) ; hors registre ou illisible → **fail-closed** (refus de lancement).
+**Objectif :** registre versionné des harnais / relais de quota (Antigravity, Claude Code, Cursor, modèle maison, opencode, codex, t3code, orca) ; hors registre ou illisible → **fail-closed** (refus de lancement).
 
 **Nominaux :** entrée connue + quota admissible → passage ; registre lu de façon déterministe.  
 **Négatifs :** entrée absente / illisible / quota épuisé → refus ; pas d’appel modèle en CI pour ce contrôle.  
