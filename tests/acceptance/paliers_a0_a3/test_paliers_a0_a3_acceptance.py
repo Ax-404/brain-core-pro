@@ -24,7 +24,7 @@ _DECISIONS = (
     ),
     (
         "A1 lance le harnais. C'est déjà le cas parce que code est A1. "
-        "mission_launch reste A0. L'auteur d'une mission reste Ax-404."
+        "mission_launch reste A0. L'auteur d'une mission reste le propriétaire."
     ),
     "approve reste A0. add_comment n'est pas appelé.",
     "Le plafond de deux corrections, motif plafond_corrections, reste hors palier.",
