@@ -47,3 +47,4 @@ chemins:
   - tests/acceptance/g1_fusion_gouvernance/test_g1_fusion_gouvernance_acceptance.py
   - tests/acceptance/l4-mesures-paliers/test_mesures_paliers_acceptance.py
   - tests/acceptance/rejeu_j1a/test_rejeu_j1a_acceptance.py
+  - tests/acceptance/registre_harnais_quota/test_registre_harnais_quota_acceptance.py

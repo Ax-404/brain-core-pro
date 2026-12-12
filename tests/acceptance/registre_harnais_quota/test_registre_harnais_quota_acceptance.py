@@ -1,6 +1,6 @@
 """Acceptation : registre des harnais lu avant le démarrage.
 
-Le fichier du dépôt porte exactement trois identifiants, le défaut
+Le fichier du dépôt porte exactement sept identifiants, le défaut
 cursor et un quota admissible, sans adresse. Un fichier absent, un
 texte illisible, un identifiant absent ou un quota epuise refuse avant
 start. Une entrée admissible laisse start. Le titre et le corps ne
@@ -38,7 +38,15 @@ ROOT = Path(__file__).resolve().parents[3]
 REGISTRY = ROOT / "docs" / "registre-harnais.yml"
 ROUTING = ROOT / "src" / "brain_core" / "harnais" / "routing.py"
 _MARQUE = "factuel-harnais"
-_IDS = ("cursor", "antigravity", "claude-code")
+_IDS = (
+    "cursor",
+    "antigravity",
+    "claude-code",
+    "opencode",
+    "codex",
+    "t3code",
+    "orca",
+)
 
 
 class _Memoire:
@@ -73,7 +81,7 @@ class _Memoire:
 
 
 class TestRegistreHarnaisQuota(unittest.TestCase):
-    def test_depot_file_lists_three_admissible_ids_and_no_address(self) -> None:
+    def test_depot_file_lists_seven_admissible_ids_and_no_address(self) -> None:
         text = REGISTRY.read_text(encoding="utf-8")
         names = sorted(path.name for path in (ROOT / "docs").glob("registre*"))
         self.assertEqual(names, ["registre-harnais.yml"])
@@ -93,8 +101,8 @@ class TestRegistreHarnaisQuota(unittest.TestCase):
         self.assertEqual(known_harness_ids(), frozenset(_IDS))
         source = ROUTING.read_text(encoding="utf-8")
         self.assertIn("cursor", source)
-        self.assertNotIn("antigravity", source)
-        self.assertNotIn("claude-code", source)
+        for absent in _IDS[1:]:
+            self.assertNotIn(absent, source)
 
     def test_absent_or_unreadable_refuses_before_start(self) -> None:
         missing = ROOT / "docs" / "registre-harnais-absent"
