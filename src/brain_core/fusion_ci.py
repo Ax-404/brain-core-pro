@@ -18,6 +18,7 @@ from brain_core.autonomy.fusion_policy import (
     FusionPolicyRequest,
     evaluate_fusion_policy,
 )
+from brain_core.autonomy.policy import AutonomyPolicy, decide_tier
 from brain_core.cycle_journal import write_events
 
 
@@ -146,6 +147,9 @@ def _head_reason(current: str) -> str:
 
 def _blocked(request: FusionPolicyRequest, unknown: object, head_sha: str = "") -> tuple[str, ...]:
     if not isinstance(unknown, tuple) or unknown:
+        return ("indeterminate",)
+    tier = decide_tier(AutonomyPolicy(), request.paths)
+    if tier.merges is not False or tier.deploys is not False:
         return ("indeterminate",)
     tied = _observations_tied_to_head(request, head_sha)
     if tied:

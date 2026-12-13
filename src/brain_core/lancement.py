@@ -72,14 +72,19 @@ class LaunchDecision:
     hold_until: datetime | None = None
     level: AutonomyLevel = DEFAULT_AUTONOMY_LEVEL
     launched: Literal[False] = False
-    promoted: Literal[False] = False
+    promoted: bool = False
 
     def __post_init__(self) -> None:
         if type(self.prepared) is not bool or type(self.held) is not bool:
             raise LaunchQueueError("La décision de lancement est invalide.")
-        if self.launched is not False or self.promoted is not False:
-            raise LaunchQueueError("Le lancement de mission ne démarre pas et ne monte pas.")
-        if self.level is not DEFAULT_AUTONOMY_LEVEL:
+        if self.launched is not False:
+            raise LaunchQueueError("Le lancement de mission ne démarre pas.")
+        if type(self.promoted) is not bool:
+            raise LaunchQueueError("Le lancement de mission ne monte pas.")
+        if self.level is AutonomyLevel.A3:
+            if self.promoted is not True:
+                raise LaunchQueueError("Le lancement A3 suit le palier écrit.")
+        elif self.level is not DEFAULT_AUTONOMY_LEVEL or self.promoted is not False:
             raise LaunchQueueError("Le lancement de mission reste au palier A0.")
         if self.held and self.prepared:
             raise LaunchQueueError("La décision de lancement est invalide.")
@@ -130,8 +135,6 @@ class LaunchQueue:
         decision = evaluate_mission_launch(
             policy, incidents=incidents, interrupteur=interrupteur
         )
-        if decision.level is not DEFAULT_AUTONOMY_LEVEL or decision.promoted is not False:
-            raise LaunchQueueError("Le lancement de mission reste au palier A0.")
         if MISSION_GO_LABEL not in demand.labels:
             return LaunchDecision(
                 prepared=False,
@@ -159,6 +162,8 @@ class LaunchQueue:
                 held=True,
                 summary=str(payload["summary"]),
                 hold_until=hold_until,
+                level=decision.level,
+                promoted=decision.promoted,
             )
         payload = _payload(
             demand,
@@ -171,6 +176,8 @@ class LaunchQueue:
             prepared=True,
             held=False,
             summary=str(payload["summary"]),
+            level=decision.level,
+            promoted=decision.promoted,
         )
 
     def _release_if_elapsed(self, now: datetime) -> dict[str, object] | None:

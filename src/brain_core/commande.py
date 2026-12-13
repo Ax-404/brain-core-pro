@@ -46,6 +46,7 @@ from importlib.resources.abc import Traversable
 from pathlib import Path
 
 from brain_core.autonomy import AutonomyLevel, AutonomyPolicy, parse_policy
+from brain_core.autonomy.policy import decide_tier
 from brain_core.autonomy.fusion_policy import (
     FusionPolicyError,
     FusionPolicyRequest,
@@ -166,9 +167,13 @@ class LectureCommandResult:
     recorded: ExecutionRunRecord | None = None
     merges: Literal[False] = False
     automation_reasons: tuple[str, ...] = ()
+    merge_permitted: bool = False
+    deploy_permitted: bool = False
 
     def __post_init__(self) -> None:
         if self.merges is not False:
+            raise InvalidLectureError("La commande ne fusionne pas.")
+        if type(self.merge_permitted) is not bool or type(self.deploy_permitted) is not bool:
             raise InvalidLectureError("La commande ne fusionne pas.")
         if not isinstance(self.automation_reasons, tuple):
             raise InvalidLectureError("Les motifs de fusion sont illisibles.")
@@ -384,6 +389,9 @@ def run(
     policy = parse_policy(
         _default_policy_text() if policy_text is None else policy_text
     )
+    tier = decide_tier(policy)
+    if tier.merges is not False or tier.deploys is not False:
+        raise InvalidLectureError("La commande ne fusionne pas.")
     try:
         switch = switch_value(source)
         fusion = evaluate_fusion_policy(absent_fusion_request(switch))
@@ -464,6 +472,8 @@ def run(
                         recorded=_record_prepared(connection, cycle),
                         merges=fusion.merges,
                         automation_reasons=automation_reasons,
+                        merge_permitted=tier.merge_permitted,
+                        deploy_permitted=tier.deploy_permitted,
                     )
                 if closed is None:
                     closed = _learned(
@@ -540,6 +550,8 @@ def run(
         launched=bool(ticks),
         merges=fusion.merges,
         automation_reasons=automation_reasons,
+        merge_permitted=tier.merge_permitted,
+        deploy_permitted=tier.deploy_permitted,
     )
 
 

@@ -17,7 +17,7 @@ from brain_core.autonomy.fusion_policy import (
     evaluate_fusion_policy,
 )
 from brain_core.autonomy.levels import AutonomyLevel
-from brain_core.autonomy.policy import AutonomyPolicy
+from brain_core.autonomy.policy import AutonomyPolicy, decide_tier
 from brain_core.autonomy.validation import (
     require_non_empty_str,
     require_reason_tuple,
@@ -57,6 +57,7 @@ class MergeGuardDecision:
     agent_may_merge: Literal[False] = False
     merges_automatically: Literal[False] = False
     reasons: tuple[str, ...] = ()
+    merge_permitted: bool = False
 
     def __post_init__(self) -> None:
         require_strict_bool(self.allowed, field_name="allowed")
@@ -64,6 +65,7 @@ class MergeGuardDecision:
             raise InvalidAutonomyError("Aucun agent ne fusionne.")
         if self.merges_automatically is not False:
             raise InvalidAutonomyError("La fusion automatique est interdite.")
+        require_strict_bool(self.merge_permitted, field_name="merge_permitted")
         require_reason_tuple(self.reasons)
         if self.allowed and self.reasons:
             raise InvalidAutonomyError(
@@ -78,6 +80,7 @@ def evaluate_merge_guard(
     automatic: bool = False,
     policy: AutonomyPolicy | None = None,
     fusion: FusionPolicyRequest | None = None,
+    paths: tuple[str, ...] = (),
 ) -> MergeGuardDecision:
     """Évalue si une fusion est compatible avec le garde-fou.
 
@@ -105,12 +108,17 @@ def evaluate_merge_guard(
         reasons.append("agent_cannot_merge")
     elif not owner_written_yes:
         reasons.append("owner_written_yes_missing")
+    tier = decide_tier(policy, paths, owner_written_yes=owner_written_yes)
+    for reason in tier.reasons:
+        if reason not in reasons:
+            reasons.append(reason)
 
     return MergeGuardDecision(
         allowed=len(reasons) == 0,
         agent_may_merge=False,
         merges_automatically=False,
         reasons=tuple(reasons),
+        merge_permitted=tier.merge_permitted,
     )
 
 

@@ -111,14 +111,20 @@ class TestLevelsAndPolicy(unittest.TestCase):
         self.assertIs(raised.level_for("code"), AutonomyLevel.A2)
         self.assertIs(raised.level_for("mission_launch"), AutonomyLevel.A0)
         self.assertIs(raised.level, AutonomyLevel.A0)
+        self.assertIs(parse_policy("deploy: A2\n").level_for("deploy"), AutonomyLevel.A2)
+        self.assertIs(parse_policy("deploy: A3\n").level_for("deploy"), AutonomyLevel.A3)
+        self.assertIs(parse_policy("merge: A3\n").level_for("merge"), AutonomyLevel.A3)
+        self.assertIs(
+            parse_policy("mission_launch: A3\n").level_for("mission_launch"),
+            AutonomyLevel.A3,
+        )
         for text in (
             "mission_launch: A2\n",
             "mission_launch: A1\n",
-            "deploy: A2\n",
+            "deploy: A1\n",
             "policy_change: A3\n",
             "scope_change: A2\n",
             "code: A3\n",
-            "merge: A3\n",
         ):
             with self.subTest(text=text):
                 with self.assertRaises(InvalidAutonomyError):
